@@ -74,6 +74,12 @@ LANE_WEB = """### Lane web
 - **Area**: frontend
 - **Scope**: the login form
 """
+LANE_API = """### Lane api
+- **Owner**: em@corp.com
+- **Area**: backend
+- **Scope**: the login API
+- **Depends on lanes**: web
+"""
 LANE_BE = """### Lane be
 - **Owner**: em@corp.com
 - **Area**: backend
@@ -283,6 +289,38 @@ class Shared:
         self.assertEqual([], payload["dependencies_added"])
         self.assertEqual(1, len(self.titled(f"external: {PLAN_PATH}#1")))
 
+    def test_external_track_bead_without_beads_sync(self):
+        self.member("chi@corp.com")
+        self.ready_repo()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual([2], [item["number"] for item in payload["tracks"]])
+        (external,) = self.titled(f"external: {PLAN_PATH}#1")
+        self.assertEqual({external["id"]}, self.blockers(payload["tracks"][0]["id"]))
+        self.assertEqual([], self.titled("API"))
+
+    def test_planned_lane_depends_on_lanes(self):
+        self.ready_repo(plan_text(API, FORM.replace("Track 1\n", "none\n"), lanes=LANE_API + "\n" + LANE_WEB))
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        (api,) = payload["tracks"]
+        (external,) = self.titled(f"external: {PLAN_PATH}#lane-web")
+        self.assertEqual({external["id"]}, self.blockers(api["id"]))
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["dependencies_added"])
+        self.assertEqual(1, len(self.titled(f"external: {PLAN_PATH}#lane-web")))
+
+    def test_no_sync_call(self):
+        self.beads_sync()
+        self.ready_repo()
+        refuse = mock.Mock(side_effect=AssertionError("gin orchestrate ran a sync"))
+        with mock.patch.object(team_beads, "sync", refuse), mock.patch.object(team_beads, "_dolt", refuse):
+            code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("recorded", payload["gate"])
+        refuse.assert_not_called()
+
     def test_external_lane_bead(self):
         self.lead_run_with_lane_be()
         self.assertEqual(1, len(self.titled(f"external: {PLAN_PATH}#lane-web")))
@@ -428,14 +466,23 @@ class MarkdownTests(Shared, Base):
                          payload["diagnostics"])
         self.assertEqual([], self.beads())
 
-    def test_no_sync_call(self):
-        self.beads_sync()
-        self.ready_repo()
-        refuse = mock.Mock(side_effect=AssertionError("gin orchestrate ran a sync"))
-        with mock.patch.object(team_beads, "sync", refuse), mock.patch.object(team_beads, "_dolt", refuse):
-            code, payload = self.orchestrate()
-        self.assertEqual(0, code, payload)
-        refuse.assert_not_called()
+    def test_lane_plan_by_another_member_without_beads_sync_is_a_finding(self):
+        self.lead_run_with_lane_be()
+        self.write(LANE_PLAN_PATH, lane_plan_text(LANE_TRACK_1))
+        self.member("chi@corp.com")
+        count = len(self.beads())
+        code, payload = self.orchestrate(plan=LANE_PLAN_PATH)
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Plan: lane be is owned by em@corp.com; without team.beads_sync only the lane owner runs "
+                          "its lane plan"], payload["diagnostics"])
+        self.assertEqual(count, len(self.beads()))
+
+    def test_lane_plan_diagnostics_name_relative_paths(self):
+        self.ready_repo(plan_text(API))
+        self.write(LANE_PLAN_PATH, lane_plan_text(LANE_TRACK_1))
+        code, payload = self.orchestrate(plan=LANE_PLAN_PATH)
+        self.assertEqual(1, code, payload)
+        self.assertIn(f"{LANE_PLAN_PATH}: lane be is not declared in {PLAN_PATH}", payload["diagnostics"])
 
     def test_member_unknown_exits_2(self):
         self.member("stranger@corp.com")

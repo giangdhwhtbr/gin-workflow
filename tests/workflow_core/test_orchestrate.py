@@ -663,6 +663,24 @@ class MarkdownTests(Shared, Base):
 class BeadsTests(Shared, Base):
     backend = "beads"
 
+    def test_next_counts_a_shipped_external_capability(self):
+        provider = self.root.parent / "prov"
+        provider.mkdir()
+        git(provider, "init", "-q")
+        init_beads(provider, "p")
+        bd = lambda root, *argv: subprocess.run(["bd", *argv], cwd=root, check=True, capture_output=True, text=True,
+                                                stdin=subprocess.DEVNULL, timeout=60).stdout
+        capability = json.loads(bd(provider, "create", "Capability", "--labels", "provides:cap", "--json"))["id"]
+        bd(self.root, "config", "set", "external_projects.prov", "../prov/.beads")
+        self.ready_repo()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        first = payload["tracks"][0]["id"]
+        bd(self.root, "dep", "add", first, "external:prov:cap")
+        self.assertEqual("Next: /clear, then /gin:execute", self.orchestrate()[1]["next"])
+        bd(provider, "close", capability)
+        self.assertEqual(f"Next: /clear, then /gin:execute {first}", self.orchestrate()[1]["next"])
+
 
 if __name__ == "__main__":
     unittest.main()

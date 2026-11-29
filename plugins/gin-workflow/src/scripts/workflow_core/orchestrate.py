@@ -353,8 +353,14 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
     lane, unplanned = None, ()
     if team is not None and (doc.tracks or doc.lanes):
         if plan_lane(path):
-            findings += check_lane_plan(team, path, root)  # includes: the lead plan declares the lane
+            # check_lane_plan reads the lead plan beside the lane plan relative to the working directory, as
+            # `gin team check-plan` does, so its findings name the paths relative to the repository
+            with contextlib.chdir(root):
+                findings += check_lane_plan(team, Path(plan_path), root)  # includes: the lead plan declares the lane
             lane = _declared_lane(path)
+            if lane is not None and not team.beads_remote and lane.owner.lower() != member:
+                findings.append(f"Plan: lane {lane.name} is owned by {lane.owner}; without team.beads_sync only the "
+                                "lane owner runs its lane plan")
         else:
             findings += check_plan(team, path)
             unplanned = _unplanned(path, doc)
@@ -527,15 +533,16 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
                 external(f"external: {checked.plan_path}#lane-{name}")
 
     lanes = {track.number: track.base.lane for track in checked.plan.tracks}
+    declared = {} if not team else {checked.lane.name: checked.lane} if checked.lane is not None else {
+        lane.name: lane for lane in checked.plan.lanes}
     for track in (track for track in checked.plan.tracks if track.number in ids):
         bead = ids[track.number]
         held = {dep.get("depends_on_id") for dep in (matched.get(track.number) or {}).get("dependencies") or []
                 if dep.get("type", "blocks") == "blocks"}
         blockers = [external(f"external: {checked.plan_path}#{number}") if team and lanes[number] != track.base.lane
                     else ids[number] for number in track.dependencies]
-        if checked.lane is not None:
-            blockers += [external(f"external: {lead_plan(checked.plan_path)}#lane-{name}")
-                         for name in checked.lane.depends]
+        if (lane := declared.get(track.base.lane)) is not None:  # the lane's Depends on lanes:
+            blockers += [external(f"external: {lead_plan(checked.plan_path)}#lane-{name}") for name in lane.depends]
         for blocker in (blocker for blocker in dict.fromkeys(blockers) if blocker not in held):
             _tracker(root, ["dep", "add", bead, blocker])
             result["dependencies_added"].append({"bead": bead, "depends_on": blocker})
@@ -577,16 +584,20 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
 
 def _ready(root: Path, epic: str) -> list[str]:
     """The open tracks of the epic, prep and lane beads left out, whose every blocker is closed, in the epic or
-    outside it. A blocker outside the epic is read with one `show` each."""
+    outside it. A blocker outside the epic is read with one `show` each; an `external:<project>:<capability>`
+    blocker is closed when that project has a closed `provides:<capability>` bead."""
     children = _children(root, epic)
     status = {str(child["id"]): child.get("status") for child in children}
 
     def closed(bead: str) -> bool:
+        if bead not in status and bead.startswith("external:"):  # external:<project>:<capability>, as task ready
+            executable = tool("bd", root)
+            status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
         if bead not in status:
             try:
                 shown = _tracker(root, ["show", bead])
             except OrchestrateError:
-                shown = None  # a blocker that cannot be read, such as an external:<project>:<capability> id, is open
+                shown = None  # a blocker that cannot be read is open
             record = shown[0] if isinstance(shown, list) and shown else shown
             status[bead] = record.get("status") if isinstance(record, Mapping) else None
         return status[bead] == "closed"
