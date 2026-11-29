@@ -57,6 +57,8 @@ class ShipCheckCase(unittest.TestCase):
         self.root.mkdir()
         self.bin = self.tmp / "bin"  # fake CLIs ahead of any installed gin-qa or bd
         fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "check"], "stdout": '{"findings": []}'}])
+        for host in ("gh", "glab", "gt", "aws", "tea"):  # a test without its own fake never reaches a real host
+            fake_cli(self.bin, host, [])
         path = mock.patch.dict(os.environ, path_with(self.bin))
         path.start()
         self.addCleanup(path.stop)
@@ -1670,12 +1672,14 @@ class TestClose(ShipCloseCase):
         self.write("src/typo.py", "# fixed\n")
         self.commit("fix: the typo")
         steps = ship.MERGE_STEPS[:-1]  # everything but the close-out
-        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": steps}):
+        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": steps}), \
+                mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
             code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(0, code, out)
         merged = git(self.root, "rev-parse", "main")
         self.assertEqual("", git(self.root, "branch", "--list", "fix/typo"))
-        code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
+            code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(1, code, out)
         self.assertIn("failed branch: HEAD is on main", out)
         self.assertIn("cause: feat/solo does not exist", out)
@@ -1753,7 +1757,8 @@ class TestClose(ShipCloseCase):
         self.write("src/late.py", "# written after the workflow started\n")
         self.commit("feat: late")
         steps = ship.MERGE_STEPS[:-1]  # a run of merge that stopped after cleanup deleted the branch
-        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": steps}):
+        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": steps}), \
+                mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
             code, out, _ = self.merge()
         self.assertEqual(0, code, out)
         merged = git(self.root, "rev-parse", "main")
