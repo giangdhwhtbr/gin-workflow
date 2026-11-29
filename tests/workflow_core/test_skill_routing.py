@@ -313,13 +313,8 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("team ready --exclude-label prep", lines[14])
         self.assertEqual(len([line for line in lines if "project.team" in line]), 1)
 
-    def test_ship_skips_prep_tasks_in_ledger_checks_and_closes_them(self):
-        text = (SRC / "skills/ship/SKILL.md").read_text(encoding="utf-8")
-        ledger = next(line for line in text.splitlines() if "review-ledger.py validate" in line)
-        self.assertIn("`prep`", ledger)
-        self.assertIn("closed without review", ledger)
-        self.assertIn("not needed: <epic> shipped", text)
-        self.assertIn("gin task ready --exclude-label prep", text)
+    def test_ship_handoff_lists_ready_tasks_without_prep(self):
+        self.assertIn("gin task ready --exclude-label prep", line_with(read("skills/ship/SKILL.md"), "Handoff:"))
 
     def test_discuss_reads_prep_tasks(self):
         text = (SRC / "skills/discuss/SKILL.md").read_text(encoding="utf-8")
@@ -394,7 +389,6 @@ class SkillRoutingTests(unittest.TestCase):
         def read(rel):
             return (SRC / rel).read_text(encoding="utf-8")
 
-        self.assertIn("gin hooks status --all-repos", read("skills/ship/SKILL.md"))
         setup = read("skills/setup/SKILL.md")
         self.assertIn("gin workspace add", setup)
         self.assertIn("gin team init --all-repos", setup)
@@ -436,7 +430,6 @@ class SkillRoutingTests(unittest.TestCase):
         review = next(l for l in read("skills/review/ledger.md").splitlines()
                       if "parent" in l and ".planning/reviews/" in l and "workspace" in l)
         self.assertIn("review-ledger.py", review)
-        self.assertIn("gin team complete <epic>", read("skills/ship/SKILL.md"))
 
 
 def read(rel: str) -> str:
@@ -534,18 +527,6 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("`Reads:` checkouts", read("skills/execute/references/delegation-policy.md"))
         self.assertTrue(line_with(read("agents/developer.md"), "`Reads:`", "read-only"))
 
-    def test_ship_runs_the_suite_once_with_push(self):
-        ship = read("skills/ship/SKILL.md")
-        self.assertNotIn("Tests follow `project.run_at`", ship)
-        self.assertNotIn("Do not run tests: the", ship)
-        merge = ship[ship.index("**Merge:**"):ship.index("**PR:**")]
-        self.assertLess(merge.index("review-ledger.py cleanup"), merge.index("gin evidence run"))
-        self.assertLess(merge.index("gin evidence run"), merge.index('git merge "$FEATURE_BRANCH"'))
-        self.assertIn("stops ship before the merge", merge)
-        pr = ship[ship.index("**PR:**"):ship.index("**Keep:**")]
-        self.assertLess(pr.index("gin evidence run"), pr.index("git push -u origin"))
-        self.assertIn("`project.run_at: push`", pr)
-
     def test_tracks_push_only_in_team_mode(self):
         execute = read("skills/execute/SKILL.md")
         self.assertTrue(line_with(execute, "In team mode a track pushes its lane branch and returns"))
@@ -564,29 +545,34 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("the `ledger.md` path", read("agents/code-reviewer.md"))
         self.assertIn("Without the ledger, answer each in your report", read("skills/review-response/SKILL.md"))
 
-    def test_ship_merge_tests_the_feature_branch_before_the_base(self):
-        ship = read("skills/ship/SKILL.md")
-        self.assertTrue(line_with(ship, "review-ledger.py cleanup", "`project.review_ledger`"))
-        merge = ship[ship.index("**Merge:**"):ship.index("**PR:**")]
-        self.assertIn("in `MAIN_ROOT` when `IS_WORKTREE=no`", merge)
-        self.assertLess(merge.index("gin evidence run"), merge.index("git checkout <base>"))
-        workspace = merge[merge.index("Workspace:"):]
-        self.assertLess(workspace.index("merge its track branches"), workspace.index("gin evidence run"))
-        self.assertLess(workspace.index("gin evidence run"), workspace.index("merge `feat/<topic>` into `<default_branch>`"))
-
-    def test_ship_merges_track_branches_outside_a_workspace(self):
-        ship = read("skills/ship/SKILL.md")
-        rule = line_with(ship, "Outside team mode and a workspace, run ship from the `feat/<topic>` checkout")
-        self.assertIn("checkout and, after these checks, merge each track branch that has its own worktree into "
-                      "`feat/<topic>`, in plan order", rule)
-        self.assertNotIn("first merge each track branch", ship)
-        self.assertIn("a conflict stops ship", rule)
-        self.assertLess(ship.index(rule), ship.index("4. Present"))
+    def test_tracks_get_worktrees_and_commit_in_them(self):
         self.assertTrue(line_with(read("skills/orchestrate/SKILL.md"),
                                   "gives each track a worktree on `feat/<topic>-t<N>` from the spec and plan branch `feat/<topic>`"))
         self.assertTrue(line_with(read("skills/worktrees/SKILL.md"),
                                   "Commit in this worktree only (push only in team mode, stage-contract Git)"))
         self.assertNotIn("Commit and push in this worktree only", read("skills/worktrees/SKILL.md"))
+
+    def test_ship_skill_calls_the_cli(self):
+        ship = read("skills/ship/SKILL.md")
+        for command in ("gin ship check", "gin ship merge", "gin ship pr", "gin ship keep",
+                        "gin ship discard --confirm discard", "gin ship close"):
+            with self.subTest(command=command):
+                self.assertIn(command, ship)
+        for gone in ("git merge", "git branch -d", "review-ledger.py", "gin task close"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, ship)
+
+    def test_ship_skill_keeps_the_review_confirmation(self):
+        step = line_with(read("skills/ship/SKILL.md"), "review", "approved or waived")
+        self.assertIn("each track", step)
+        self.assertIn("`project.review_ledger` off", step)
+
+    def test_ship_skill_passes_confirm_only_after_the_typed_word(self):
+        ship = read("skills/ship/SKILL.md")
+        step = line_with(ship, "--confirm discard", "typed")
+        self.assertIn("`discard`", step)
+        self.assertLess(step.index("typed"), step.index("--confirm discard"))
+        self.assertEqual(1, ship.count("--confirm discard"))
 
     def test_team_review_needs_no_pull_request(self):
         team = read("skills/team/SKILL.md")

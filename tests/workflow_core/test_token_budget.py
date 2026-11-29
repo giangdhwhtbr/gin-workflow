@@ -122,23 +122,6 @@ class TestBudgetLimits(unittest.TestCase):
                 self.assertIn("checks_details.rules.tool_checks", text)
                 self.assertIn("gin setup doctor --format json", text)
 
-    def test_ship_validates_every_track_ledger_in_history(self):
-        text = (SRC / "skills/ship/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("validate --bead-id <id> --in-history", text)
-        self.assertNotIn("Re-run the tests", text)
-
-    def test_ship_cleans_ledgers_on_the_feature_branch_before_merging(self):
-        text = (SRC / "skills/ship/SKILL.md").read_text(encoding="utf-8")
-        self.assertLess(text.index("review-ledger.py cleanup"), text.index('git merge "$FEATURE_BRANCH"'))
-        self.assertNotIn("usage collect", text)
-        self.assertIn("commit the deletion", text)
-        self.assertNotIn("review-ledger.py cleanup", text[text.index("7. Close out"):])
-
-    def test_ship_merge_never_rewrites_the_local_base(self):
-        text = (SRC / "skills/ship/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("git pull --ff-only", text)
-        self.assertNotIn("git pull &&", text)
-
     def test_beads_migration_targets_the_harness(self):
         text = (SRC / "skills/beads-migration/SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("/home/coder/workspace/brain", text)
