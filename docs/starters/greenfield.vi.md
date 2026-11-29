@@ -87,7 +87,7 @@ Các track điển hình:
 Duyệt plan để ghi nhận `plan-approved`.
 
 ### Execute { #execute }
-Duyệt plan sẽ chạy `gin orchestrate`, lệnh này tạo các track bead và worktree. Chạy `/gin:execute` để xây phần nền theo hướng test-first:
+Duyệt plan sẽ chạy `gin orchestrate`, lệnh này tạo các track bead và, khi `project.worktree` yêu cầu, các worktree của chúng. Chạy `/gin:execute` để xây phần nền theo hướng test-first:
 
 ```text
 /gin:execute

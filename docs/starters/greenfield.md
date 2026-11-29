@@ -87,7 +87,7 @@ Typical tracks:
 Approve the plan to record `plan-approved`.
 
 ### Execute
-Approving the plan runs `gin orchestrate`, which creates the track beads and worktrees. Run `/gin:execute` to build the foundation test-first:
+Approving the plan runs `gin orchestrate`, which creates the track beads and, when `project.worktree` asks for them, their worktrees. Run `/gin:execute` to build the foundation test-first:
 
 ```text
 /gin:execute
