@@ -1,0 +1,182 @@
+"""The plan lines `gin orchestrate` needs: for each track its dependencies, routing fields, Human gate, acceptance
+criteria, and REQ ids, plus the plan's lanes and `workers.mode`. `team.plan_tracks` and `team.plan_lanes` read the
+fields they own; this module reads the rest. A line it cannot read is a diagnostic, never a guess."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+from .team import Lane, Track, _FENCE, _TRACK, plan_lanes, plan_tracks
+
+
+@dataclass(frozen=True)
+class TrackSpec:
+    number: int
+    title: str
+    dependencies: tuple[int, ...]      # track numbers; () for none
+    provider_role: str
+    model: str
+    effort: str | None
+    why: str
+    human_gate: str                    # "" when the track has no Human gate line
+    acceptance: str
+    requirements: tuple[str, ...]      # REQ ids of an SDD plan
+    base: Track                        # the record plan_tracks returns: area, owner, files, repo, reads, lane
+
+
+@dataclass(frozen=True)
+class PlanDoc:
+    tracks: tuple[TrackSpec, ...]
+    lanes: tuple[Lane, ...]
+    workers_mode: str                  # "sequential" | "parallel" | "" when the block is missing
+    diagnostics: tuple[str, ...]       # "Track <N>: <cause>"
+
+
+_LABELS = ("Dependencies", "Provider role", "Model", "Effort", "Why", "Human gate", "Acceptance criteria",
+           "Requirements")
+# `- **Model:** x`, `- **Model**: x`, `- Model: x`
+_LABEL = re.compile(r"^-\s*(?:\*\*)?(" + "|".join(_LABELS) + r")(?::\*\*|\*\*:|:)\s*(.*)$")
+_QUOTED = re.compile(r"`([^`]*)`")
+_NOTE = re.compile(r"\s*\([^()]*\)\s*$")
+_TRACK_REFERENCE = re.compile(r"Track (\d+)")
+_ID_REFERENCE = re.compile(r"track-(\d+)")
+_REQUIREMENT = re.compile(r"\bREQ-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
+_MODES = ("sequential", "parallel")
+
+
+def _unquoted(value: str) -> str:
+    found = _QUOTED.fullmatch(value)
+    return found.group(1).strip() if found else value
+
+
+def _dependencies(value: str, number: int) -> tuple[tuple[int, ...], str | None]:
+    """The track numbers a Dependencies value names, and the diagnostic when it cannot be read."""
+    if "**" in value:
+        return (), f"Track {number}: Dependencies and other fields on one line"
+    text = _NOTE.sub("", _unquoted(value)).strip().rstrip(".").strip()
+    if text.lower() in ("none", "[]"):
+        return (), None
+    if text.startswith("[") and text.endswith("]"):
+        items, reference = text[1:-1].split(","), _ID_REFERENCE
+    else:
+        items, reference = text.split(","), _TRACK_REFERENCE
+    found = [reference.fullmatch(_unquoted(item.strip())) for item in items]
+    if not all(found):
+        return (), f"Track {number}: cannot read Dependencies '{value}'"
+    return tuple(int(match.group(1)) for match in found), None
+
+
+def _track_fields(text: str) -> list[dict[str, str]]:
+    """The first value of each label in each `### Track N:` section; fenced code is skipped as `plan_tracks` does."""
+    sections: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    fence = ""
+    for line in text.splitlines():
+        opener = _FENCE.match(line)
+        if fence:
+            fence = "" if line.strip() == fence else fence
+            continue
+        if opener:
+            fence = opener.group(1)
+            continue
+        if _TRACK.match(line) or (current is not None and line.startswith("## ")):
+            current = {} if _TRACK.match(line) else None
+            if current is not None:
+                sections.append(current)
+            continue
+        label = _LABEL.match(line.strip()) if current is not None else None
+        if label:
+            current.setdefault(label.group(1), label.group(2).strip())  # simplified: a value is its first line
+    return sections
+
+
+def _workers_mode(text: str) -> str:
+    """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`."""
+    block: list[str] | None = None
+    fence = ""
+    for line in text.splitlines():
+        opener = _FENCE.match(line)
+        if fence:
+            if line.strip() != fence:
+                if block is not None:
+                    block.append(line)
+                continue
+            fence = ""
+            if block is not None and any(item.strip() == "execution_strategy:" for item in block):
+                return _mode_in(block)
+            block = None
+            continue
+        if opener:
+            fence = opener.group(1)
+            block = [] if line.strip()[len(fence):].strip() == "yaml" else None
+    return ""
+
+
+def _mode_in(block: list[str]) -> str:
+    """The `mode:` value under the `workers:` key of a YAML block; keys are matched by indent, not parsed as YAML."""
+    workers_indent: int | None = None
+    for line in block:
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if not stripped or stripped.startswith("#"):
+            continue
+        if workers_indent is not None and indent <= workers_indent:
+            workers_indent = None
+        if stripped == "workers:":
+            workers_indent = indent
+        elif workers_indent is not None and stripped.startswith("mode:"):
+            mode = stripped.removeprefix("mode:").split("#")[0].strip().strip("'\"")
+            return mode if mode in _MODES else ""
+    return ""
+
+
+def _cycles(graph: dict[int, tuple[int, ...]]) -> list[list[int]]:
+    """Each dependency cycle once, as the track numbers from its lowest back to it, found depth first."""
+    found: list[list[int]] = []
+    done: set[int] = set()
+
+    def visit(node: int, path: list[int]) -> None:
+        if node in path:
+            cycle = path[path.index(node):]
+            start = cycle.index(min(cycle))
+            cycle = cycle[start:] + cycle[:start]
+            if cycle not in found:
+                found.append(cycle)
+            return
+        if node in done:
+            return
+        for dependency in graph[node]:
+            if dependency in graph:
+                visit(dependency, path + [node])
+        done.add(node)
+
+    for node in sorted(graph):
+        visit(node, [])
+    return [cycle + [cycle[0]] for cycle in found]
+
+
+def read_plan(path: Path, text: str | None = None) -> PlanDoc:
+    """`text` is the plan's content when it is not read from `path`."""
+    body = Path(path).read_text(encoding="utf-8") if text is None else text
+    bases = plan_tracks(path, body)
+    fields = _track_fields(body)
+    diagnostics: list[str] = []
+    specs: list[TrackSpec] = []
+    for base, values in zip(bases, fields, strict=True):
+        dependencies, problem = _dependencies(values["Dependencies"], base.number) if "Dependencies" in values else ((), None)
+        if problem:
+            diagnostics.append(problem)
+        specs.append(TrackSpec(
+            base.number, base.title, dependencies, _unquoted(values.get("Provider role", "")),
+            _unquoted(values.get("Model", "")), _unquoted(values["Effort"]) if "Effort" in values else None,
+            values.get("Why", ""), values.get("Human gate", ""), values.get("Acceptance criteria", ""),
+            tuple(dict.fromkeys(_REQUIREMENT.findall(values.get("Requirements", "")))), base))
+    numbers = {spec.number for spec in specs}
+    for spec in specs:
+        diagnostics += [f"Track {spec.number}: depends on Track {dependency}, which the plan does not have"
+                        for dependency in spec.dependencies if dependency not in numbers]
+    diagnostics += [f"Track {cycle[0]}: dependency cycle " + " -> ".join(f"Track {number}" for number in cycle)
+                    for cycle in _cycles({spec.number: spec.dependencies for spec in specs})]
+    return PlanDoc(tuple(specs), tuple(plan_lanes(path, body)), _workers_mode(body), tuple(diagnostics))
