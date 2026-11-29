@@ -77,6 +77,7 @@ class Context:
     lane: str = ""             # team mode: the lane this ship delivers; "" outside team mode and for a standalone bead
     lane_branch: str = ""      # team mode: feat/<topic>-<lane>, the branch `gin team claim` made from the track beads
     lane_repository: str = ""  # team mode in a workspace: the child path of the lane's `Repo:`; "" for the parent
+    base_given: bool = False   # --base was passed
     repository_evidence: tuple[str, ...] = ()  # workspace close: each --evidence `<repo>:<commit>` or `parent:<commit>`
     repositories: tuple[str, ...] = ()  # workspace, outside team mode: the child paths the plan's tracks name, in order
     parent: Path | None = None  # a child's context: the workspace parent, which holds the events and track worktrees
@@ -200,7 +201,8 @@ def resolve_context(start: Path, args: argparse.Namespace) -> Context:
         repository_evidence=tuple(getattr(args, "evidence", None) or ()) if repositories else (),
         new_branch=getattr(args, "branch", None), title=getattr(args, "title", None),
         body_file=getattr(args, "body_file", None), planned_branch=planned, lane=lane, lane_branch=lane_branch,
-        lane_repository=_lane_repository(children, lane) if space else "", repositories=repositories)
+        lane_repository=_lane_repository(children, lane) if space else "", repositories=repositories,
+        base_given=args.base is not None)
 
 
 def _evidence(args: argparse.Namespace, per_repository: bool) -> str | None:
@@ -326,15 +328,17 @@ def _lane_checkout(context: Context) -> Path:
 def _lane_context(context: Context) -> Context:
     """Team mode in a workspace: the lane's repository, the parent or a child, with the lane worktree under the
     parent's `.planning/worktrees/` as its checkout when it exists, the lane branch, and that repository's default
-    branch as the base."""
+    branch as the base (`--base` for a lane of the parent). `--title` and `--body-file` stay with the lane."""
     space = context.space
     checkout, entry = (context.main_root, None) if not context.lane_repository else (
         _lane_checkout(context), space.repo(context.lane_repository))
     checkout = checkout.resolve()
     tree = (space.root / ".planning/worktrees" / _lane_key(context)).resolve()
+    given = context.base_given and not context.lane_repository
     return replace(context, main_root=checkout, worktree=tree if tree.is_dir() else checkout,
-                   branch=context.lane_branch, base=team_beads.default_branch(checkout, entry), parent=space.root,
-                   repositories=(), new_branch=None, found={})
+                   branch=context.lane_branch, base=context.base if given else team_beads.default_branch(checkout, entry),
+                   parent=space.root, repositories=(), new_branch=None,
+                   found={key: context.found[key] for key in ("body",) if key in context.found})
 
 
 def _lane_gate(context: Context) -> StepResult:
@@ -1916,9 +1920,8 @@ def _run_in(context: Context, name: str, steps: Sequence[Step]) -> tuple[StepRes
     results, code = run_steps(context, steps, lambda result: None)
     if code:
         last = results[-1]
-        done = [result.name for result in results[:-1] if result.status in ("ok", "warn")]
         return StepResult(name, "failed", f"{context.main_root}: {last.name}: {last.detail}", cause=last.cause,
-                          next=last.next, applied=tuple(done)), None
+                          next=last.next, applied=tuple(applied(results[:-1]))), None
     return StepResult(name, "warn" if any(result.status == "warn" for result in results) else "ok", "\n".join(
         f"{result.name}: {result.detail}" for result in results if result.status != "skipped")), context
 
@@ -1950,9 +1953,16 @@ def parent_pull_request(context: Context) -> StepResult:
     return result
 
 
+def lane_merged(context: Context) -> StepResult:
+    """`merged` without the checkout of the base: a lane of the parent keeps the parent on its `feat/<topic>`."""
+    return _prove_merge(context)[0]
+
+
 def lane_close(context: Context) -> StepResult:
-    """Team mode in a workspace: prove the merge of the lane branch in the lane's repository, then its cleanup."""
-    result, done = _run_in(_lane_context(context), "lane close", (merged, cleanup))
+    """Team mode in a workspace: prove the merge of the lane branch in the lane's repository, then its cleanup. A
+    child's main checkout switches to its default branch as `merged` does; the parent's stays where it is."""
+    proof = lane_merged if not context.lane_repository else merged
+    result, done = _run_in(_lane_context(context), "lane close", (proof, cleanup))
     if done is not None:
         context.found.update({key: done.found[key] for key in ("merge commit", "evidence")})
     return result
@@ -2017,10 +2027,11 @@ CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep"
                          "handoff", "ship policy", "repositories merged", "lane"))
 
 
-def applied(results: Sequence[StepResult]) -> list[str]:
+def applied(results: Sequence[StepResult], parts: bool = False) -> list[str]:
     """Names of the steps that changed something, or found it already done; a check step changes nothing. A failed
-    step that applied some parts first, such as the repositories merged, is listed with them."""
-    return [result.name if result.status != "failed" else f"{result.name} ({', '.join(result.applied)})"
+    step that applied some parts first, such as the repositories merged, is listed too; with `parts`, as the text
+    `done:` line shows it, with those parts."""
+    return [f"{result.name} ({', '.join(result.applied)})" if parts and result.status == "failed" else result.name
             for result in results if result.status in ("ok", "warn") and (
                 result.name not in CHECK_NAMES or result.detail.startswith("created "))
             or result.status == "failed" and result.applied]
@@ -2049,7 +2060,7 @@ def _text_emitter() -> Callable[[StepResult], None]:
             print(f"  {line}")
         if result.status == "failed":
             print(f"cause: {result.cause}")
-            print(f"done: {', '.join(applied(seen)) or 'none'}")
+            print(f"done: {', '.join(applied(seen, parts=True)) or 'none'}")
             print(f"next: {result.next}")
         elif result.next:
             print(f"  next: {result.next}")

@@ -624,7 +624,7 @@ class TestWorkspaceSteps(WorkspaceCase):
         self.assertEqual(1, code, payload)
         step = self.step(payload, "repositories")
         self.assertIn("merged: apps/web; services/api stopped at evidence", step["detail"])
-        self.assertEqual(["repositories (apps/web)"], payload["done"])
+        self.assertEqual(["repositories"], payload["done"])  # names only; the detail names the repositories
         self.assertTrue(self.on("apps/web", "main", "src/t1.py"))
         self.assertEqual(api_main, git(self.children["services/api"], "rev-parse", "main"))
         self.assertEqual(parent, git(self.root, "rev-parse", "main"))
@@ -719,6 +719,72 @@ class TestTeamWorkspace(TeamWorkspaceCase):
         self.assertEqual(f"{APPROVAL}\n{APPROVAL}", self.step(payload, "handoff")["detail"])
         self.assertNotIn(STEWARD, json.dumps(payload))
         self.assertEqual(before, self.statuses())
+
+    def test_team_workspace_pr_body_file_and_title_apply_to_the_lane(self):
+        body = self.tmp / "body.md"
+        body.write_text("Why\n", encoding="utf-8")
+        code, payload = self.team("pr", "--lane", "api", "--body-file", str(body), "--title", "API lane")
+        self.assertEqual(0, code, payload)
+        made = [call[1:] for call in calls(self.bin) if call[:3] == ["gh", "pr", "create"]]
+        self.assertEqual([["pr", "create", "--title=API lane", "--body=Why\n"],
+                          ["pr", "create", "--title=Login", f"--body=Plan: {PLAN}\nBeads: {EPIC}.2\n"]], made)
+
+    def test_team_workspace_pr_failure_lists_only_applied_parts(self):
+        self.write_config(SUITE + WORKSPACE.replace("      shape: backend\n",
+                                                    "      shape: backend\n      verify: {checks: {test: 'false'}}\n")
+                          + TEAM.format(host="github"))
+        self.commit("chore: a failing suite in services/api")
+        code, payload = self.team("pr", "--lane", "api")
+        self.assertEqual(1, code, payload)
+        self.assertEqual("lane pull request", payload["steps"][-1]["name"])
+        self.assertEqual([], payload["done"])
+        with mock.patch("workflow_core.team_host.merged_with_text", return_value=[]), \
+                mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
+            code, out, _ = self.ship("pr", "--lane", "api")
+        self.assertEqual(1, code, out)
+        self.assertIn("done: none", out)
+
+    def parent_lane(self) -> tuple[Path, str]:
+        """Lane docs in the parent (`Repo: .`, track 4, `ep.4` closed) with its worktree and one commit."""
+        self.task("create", "--parent", EPIC, "--title", "Docs")
+        self.task("update", f"{EPIC}.4", "--description", f"Plan: {PLAN}, Track 4\nLane: docs\nRepo: .")
+        self.task("close", f"{EPIC}.4", "--reason", "done")
+        git(self.root, "branch", "feat/login-docs", "main")
+        lane = worktrees.checkout(self.root, f"{EPIC}-docs", "feat/login-docs")
+        self.write("docs/x.md", "# x\n", lane)
+        self.commit("docs: x", lane)
+        git(lane, "push", "-q", "-u", "origin", "feat/login-docs")  # a lane pushes its branch after each track
+        return lane, git(self.root, "rev-parse", "feat/login-docs")
+
+    def merge_into(self, base: str, branch: str) -> str:
+        git(self.root, "checkout", "-q", base)
+        git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #7", branch)
+        merged = git(self.root, "rev-parse", "HEAD")
+        if base == "main":
+            git(self.root, "push", "-q", "origin", "main")  # the host merged it: origin holds the merge
+        git(self.root, "checkout", "-q", "feat/login")
+        return merged
+
+    def test_team_workspace_close_of_a_parent_lane_keeps_the_parent_on_its_branch(self):
+        lane, tip = self.parent_lane()
+        merged = self.merge_into("main", "feat/login-docs")
+        code, payload = self.team("close", "--lane", "docs", found=pull_request("merged", merged, tip))
+        self.assertEqual(0, code, payload)
+        self.assertEqual("feat/login", git(self.root, "branch", "--show-current"))
+        self.assertFalse(lane.exists())
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/login-docs"))
+
+    def test_team_workspace_parent_lane_honours_base(self):
+        _, tip = self.parent_lane()
+        git(self.root, "branch", "release", "main")
+        merged = self.merge_into("release", "feat/login-docs")
+        found = pull_request("merged", merged, tip)
+        code, payload = self.team("close", "--lane", "docs", found=found)
+        self.assertEqual(1, code, payload)
+        self.assertIn("is not on main", payload["steps"][-1]["detail"])
+        code, payload = self.team("close", "--lane", "docs", "--base", "release", found=found)
+        self.assertEqual(0, code, payload)
+        self.assertEqual("feat/login", git(self.root, "branch", "--show-current"))
 
     def test_team_workspace_pr_needs_the_lane_worktree(self):
         git(self.api, "worktree", "remove", str(self.lane))
