@@ -1,0 +1,473 @@
+"""`gin orchestrate`: an approved plan becomes the epic, its track beads and their dependencies, the assignment
+manifest, the track worktrees, and the `orchestration_ready` gate, in one call.
+
+Phase 1 reads and checks, collects every finding, and writes nothing. Phase 2 creates what is missing; each step reads
+what exists first, so a run that failed halfway resumes. Phase 3 records the gate. Exit 0 done (or `--check` found
+nothing), 1 findings or a failed step, 2 usage, configuration, an unavailable tracker, or a shipped workflow."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+from dataclasses import dataclass
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any, Callable, Mapping, Sequence
+
+from . import epic_kind, task_markdown, tasks, workspace, worktrees
+from .assignments import _SAFE_WORKFLOW_ID, validate_plan_assignments
+from .catalog import catalog_for
+from .checkout import main_checkout
+from .configuration import ConfigValidationError, resolve_effective_config
+from .events import EventPersistenceError, WorkflowEvent, WorkflowEventStore
+from .executables import tool
+from .lifecycle_cli import _record_refusal, _recorded_epic, record_gate, state_payload
+from .locking import file_lock
+from .models import EffectiveConfig
+from .plan_reader import PlanDoc, TrackSpec, read_plan
+from .project import project_settings
+from .project_detect import detect_project
+from .routes import resolve
+from .specs import SpecsError, design_doc, line_value, render, sdd_config, shown, template_text
+from .team import team_for_repo
+from .team_pending import track_lane
+
+DEFAULT_WORKFLOW = "default-workflow"
+NO_WORKTREES = "worktrees skipped: needs the approval recorded in the bead notes"
+_SPEC_NAME = re.compile(r"\d{4}-\d{2}-\d{2}-(.+)-design\.md")
+_HEADING = re.compile(r"^# (.+)$", re.MULTILINE)
+_POINTS = re.compile(r"(\d+)\s*(?:\((.*)\))?$")
+_LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*\n", re.DOTALL)
+
+
+class OrchestrateError(Exception):
+    """A run that stops: `code` 2 for usage, configuration, or an unavailable tracker, 1 for a failed step."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+def _tracker(root: Path, argv: Sequence[str]) -> Any:
+    """Run one `gin task` command as `tasks.main` does, on Beads with the team actor environment, and return its JSON
+    result. Raises OrchestrateError: code 2 when the tracker is unavailable, 1 when the command fails."""
+    try:
+        name = tasks.backend(root)
+    except ConfigValidationError as error:
+        raise OrchestrateError(f"tracker unavailable: {error}", 2) from error
+    if name == "markdown":
+        try:
+            return task_markdown._run(root, argv)[1]
+        except (argparse.ArgumentError, task_markdown.TaskFileError) as error:
+            raise OrchestrateError(f"gin task {argv[0]} failed: {error}") from error
+    executable = tool("bd", root)
+    if executable is None:
+        raise OrchestrateError("tracker unavailable: bd is not installed", 2)
+    try:
+        done = subprocess.run([executable, *argv, "--json"], cwd=root, env=tasks._bd_env(root, argv), text=True,
+                              capture_output=True, check=False, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise OrchestrateError(f"tracker unavailable: bd {argv[0]}: {error}", 2) from error
+    if done.returncode != 0:
+        first = next((line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()), "")
+        raise OrchestrateError(f"bd {argv[0]} failed: {first or f'exit {done.returncode}'}")
+    try:
+        return json.JSONDecoder().raw_decode(done.stdout.lstrip())[0]
+    except json.JSONDecodeError as error:
+        raise OrchestrateError(f"bd {argv[0]} printed no JSON") from error
+
+
+@dataclass(frozen=True)
+class _Checked:
+    """What phase 1 read and phases 2 and 3 act on."""
+
+    plan: PlanDoc
+    plan_path: str          # as the beads' `Plan:` line names it
+    spec_text: str
+    topic: str
+    config: EffectiveConfig
+    harness: str
+    worktrees_due: bool
+
+
+def _events(root: Path) -> list[WorkflowEvent]:
+    """The event log, read without creating the runtime directory."""
+    store = WorkflowEventStore(main_checkout(root) / ".agent-workflow/runtime/events.jsonl")
+    try:
+        return store.read_all() if store.path.is_file() else []
+    except (EventPersistenceError, OSError, ValueError) as error:
+        raise OrchestrateError(f"event log unreadable: {error}", 2) from error
+
+
+def _find_epic(root: Path, spec_text: str, events: Sequence[WorkflowEvent], workflow_id: str) -> str:
+    """The spec's `Epic:` bead, else the epic of the workflow's `orchestration.ready` event, else the epic labelled
+    `workflow:<id>`; "" when there is none yet."""
+    named = line_value(spec_text, "Epic") or _recorded_epic(events, workflow_id)
+    if named:
+        return named
+    rows = _tracker(root, ["list", "--label", f"workflow:{workflow_id}", "--type", "epic", "--all", "--limit", "0"])
+    return str(rows[0]["id"]) if rows else ""
+
+
+def _children(root: Path, epic: str) -> list[Mapping[str, Any]]:
+    return list(_tracker(root, ["list", "--parent", epic, "--all", "--limit", "0"])) if epic else []
+
+
+def _match(children: Sequence[Mapping[str, Any]], plan_path: str,
+           tracks: Sequence[TrackSpec]) -> tuple[dict[int, Mapping[str, Any]], list[str]]:
+    """The child bead of each plan track, keyed by the `Plan: <plan path>, Track <N>` line of its description, and a
+    warning for each child whose title differs from the plan or that names a track the plan no longer has."""
+    titles = {track.number: track.title for track in tracks}
+    matched: dict[int, Mapping[str, Any]] = {}
+    warnings: list[str] = []
+    for child in children:
+        found = track_lane(str(child.get("description") or ""))
+        if found is None or found[0] != plan_path or found[1] in matched:
+            continue
+        number = found[1]
+        if number not in titles:
+            warnings.append(f"{child['id']}: names Track {number}, which the plan no longer has")
+            continue
+        matched[number] = child
+        if child.get("title") != titles[number]:
+            warnings.append(f"Track {number}: {child['id']} is titled '{child.get('title')}'; "
+                            f"the plan says '{titles[number]}'")
+    return matched, warnings
+
+
+def _git(cwd: Path, *argv: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *argv], cwd=cwd, text=True, capture_output=True, check=False)
+
+
+def _worktree_branch(path: Path) -> str | None:
+    """The branch checked out at `path` when `path` is the top of a git worktree, else None."""
+    top = _git(path, "rev-parse", "--show-toplevel")
+    if top.returncode or Path(top.stdout.strip()).resolve() != path.resolve():
+        return None
+    return _git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+
+
+def _route(track: TrackSpec, task_id: str) -> dict[str, Any]:
+    return {"task_id": task_id, "provider_role": track.provider_role, "model": track.model, "effort": track.effort}
+
+
+def _route_findings(tracks: Sequence[TrackSpec], config: EffectiveConfig, harness: str) -> list[str]:
+    """`validate_plan_assignments` for each track, plus a missing effort when the catalog lists efforts."""
+    try:
+        efforts = catalog_for(config.to_dict(), harness).efforts
+    except KeyError:
+        efforts = ()
+    found: list[str] = []
+    for track in tracks:
+        for message in validate_plan_assignments([_route(track, str(track.number))], config, harness):
+            found.append(f"Track {track.number}: {message.removeprefix(f'track {track.number}: ')}")
+        if track.effort is None and efforts:
+            found.append(f"Track {track.number}: no Effort line; the catalog lists {', '.join(efforts)}")
+    return found
+
+
+def _plan_findings(path: Path, plan_path: str) -> tuple[PlanDoc, list[str]]:
+    """The plan as `read_plan` reads it, and the findings of a missing, unreadable, or empty plan."""
+    if not path.is_file():
+        return PlanDoc((), (), "", ()), [f"Plan: {plan_path} not found"]
+    try:
+        doc = read_plan(path)
+    except (OSError, UnicodeDecodeError) as error:
+        return PlanDoc((), (), "", ()), [f"Plan: cannot read {plan_path}: {error}"]
+    return doc, ([] if doc.tracks else [f"Plan: {plan_path} has no ### Track <N>: section"]) + list(doc.diagnostics)
+
+
+def _spec_findings(root: Path, config: EffectiveConfig, workflow_id: str) -> tuple[Path | None, str, str, list[str]]:
+    """The workflow's spec, its text, the `<topic>` of its file name, and the findings of a missing or misnamed one."""
+    try:
+        spec = design_doc(root, sdd_config(config.to_dict()), workflow_id)
+    except SpecsError as error:
+        return None, "", "", [f"Spec: {error}"]
+    if spec is None:
+        return None, "", "", [f"Spec: no spec in .planning/specs names Epic: {workflow_id} or Workflow: {workflow_id}"]
+    name = _SPEC_NAME.fullmatch(spec.name)
+    text = spec.read_text(encoding="utf-8", errors="replace")
+    return spec, text, name.group(1) if name else "", [] if name else [
+        f"Spec: {shown(root, spec)} is not named <date>-<topic>-design.md"]
+
+
+def _epic_findings(root: Path, spec: Path, spec_text: str, events: Sequence[WorkflowEvent],
+                   workflow_id: str) -> tuple[str, list[str]]:
+    """The epic that exists for the workflow ("" when phase 2 creates it), and the findings that stop either: an
+    `Epic:` bead that cannot be read, or a spec that cannot name and label a new epic."""
+    named = line_value(spec_text, "Epic")
+    if named:
+        try:
+            _tracker(root, ["show", named])
+        except OrchestrateError as error:
+            if error.code == 2:
+                raise
+            return "", [f"Spec: epic {named} cannot be read: {error}"]
+        return named, []
+    epic = _find_epic(root, spec_text, events, workflow_id)
+    findings = [] if epic or _HEADING.search(spec_text) else [
+        f"Spec: {shown(root, spec)} has no '# <title>' heading to name the epic"]
+    if not epic and (problem := epic_kind.invalid(epic_kind.spec_kind(spec_text))):
+        findings.append(f"Spec: {problem}")
+    return epic, findings
+
+
+def _worktree_findings(root: Path, topic: str, matched: Mapping[int, Mapping[str, Any]]) -> list[str]:
+    """A missing base branch `feat/<topic>`, and each existing track bead whose worktree path holds another branch."""
+    base = f"feat/{topic}"
+    findings = []
+    if _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}").returncode:
+        findings.append(f"Worktrees: base branch {base} does not exist; create it with git branch {base}")
+    for number, child in sorted(matched.items()):
+        try:
+            target = worktrees._target(root, str(child["id"]))
+        except (ValueError, RuntimeError) as error:
+            raise OrchestrateError(f"Track {number}: no worktree path for {child['id']}: {error}", 2) from error
+        if target.exists() and (branch := _worktree_branch(target)) != f"{base}-t{number}":
+            findings.append(f"Track {number}: {shown(root, target)} is "
+                            f"{f'on {branch}' if branch else 'not a worktree'}, not {base}-t{number}")
+    return findings
+
+
+def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool) -> tuple[_Checked, list[str], list[str]]:
+    """Phase 1: what the later phases act on, every finding, and the warnings. Writes nothing. A shipped workflow,
+    a configuration that cannot be read, and an unavailable tracker raise OrchestrateError."""
+    events = _events(root)
+    refusal = _record_refusal(root, events, argparse.Namespace(gate="orchestration-ready", workflow_id=workflow_id))
+    if refusal is not None:
+        raise OrchestrateError(refusal[0]["message"], refusal[1])
+    config = resolve_effective_config(root, write=False).config
+    harness = config.harness or detect_project(root).get("harness")
+    if not harness:
+        raise OrchestrateError("main harness unknown; run gin setup configure --harness <harness> --approve", 2)
+
+    path = plan if plan.is_absolute() else root / plan
+    plan_path = shown(root, path)
+    findings: list[str] = []
+    gate = state_payload(root, workflow_id, bind=False, warnings=False)[0]["gates"]["plan_approved"]
+    if gate != "satisfied" and not gate.startswith("waived"):
+        findings.append(f"Plan: plan_approved is {gate}; record it with gin record plan-approved --evidence "
+                        f"{plan_path} --workflow-id {workflow_id} --actor <id>")
+    doc, found = _plan_findings(path, plan_path)
+    findings += found + _route_findings(doc.tracks, config, harness)
+    spec, spec_text, topic, found = _spec_findings(root, config, workflow_id)
+    findings += found
+    epic, found = _epic_findings(root, spec, spec_text, events, workflow_id) if spec is not None else ("", [])
+    findings += found
+    matched, warnings = _match(_children(root, epic), plan_path, doc.tracks)
+
+    setting = project_settings(config.to_dict()).worktree
+    due = setting == "always" or (setting == "parallel" and doc.workers_mode == "parallel")
+    if due and no_worktrees:
+        warnings.append(NO_WORKTREES)
+    due = due and not no_worktrees
+    if due and topic:
+        findings += _worktree_findings(root, topic, matched)
+    return _Checked(doc, plan_path, spec_text, topic, config, harness, due), findings, warnings
+
+
+def _description(root: Path, plan_path: str, track: TrackSpec) -> str:
+    """The `task.md` template rendered for the track, with the `Plan:` line whatever the template holds, so a
+    re-run finds the bead, and the `Lane:` line for a track with a lane."""
+    template = _LEADING_COMMENT.sub("", template_text(root, "task.md"), count=1)
+    text = render(template, {
+        "summary": f"{track.title}. {track.why}" if track.why else track.title,
+        "plan_path": plan_path, "track": str(track.number),
+        "files": ", ".join(f"`{path}`" for path in track.base.files) or "none",
+        "provider_role": track.provider_role, "model": track.model, "effort": track.effort or "none",
+        "acceptance": track.acceptance or "none", "notes": "none"}).strip()
+    key = f"Plan: {plan_path}, Track {track.number}"
+    if key not in text.splitlines():
+        text += f"\n\n{key}"
+    if track.base.lane:
+        text += f"\nLane: {track.base.lane}"
+    return text
+
+
+def _labels(track: TrackSpec) -> list[str]:
+    return [*(["human-gate"] if track.human_gate else []), *([f"area:{track.base.area}"] if track.base.area else []),
+            *([f"lane:{track.base.lane}"] if track.base.lane else [])]
+
+
+def _points(root: Path, spec_text: str, epic: str) -> str | None:
+    """Write the spec's `Points:` line to a new epic with `gin points`; a warning when that does not happen."""
+    from . import points_cli
+
+    value = line_value(spec_text, "Points")
+    found = _POINTS.fullmatch(value)
+    if not found:
+        return f"the spec has no 'Points: <n> (<reason>)' line; {epic} has no points"
+    points, reason = found.group(1), (found.group(2) or "").strip() or "the spec's Points: line"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = points_cli.main([epic, points, "--reason", reason, "--stage", "discuss", "--repository", str(root)])
+    return None if code == 0 else f"gin points {epic} {points} --stage discuss refused: {out.getvalue().strip()}"
+
+
+def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, Any],
+            emit: Callable[[str], None]) -> tuple[str, list[str], list[str]]:
+    """Phase 2: the epic, the track beads, their dependencies, the routes, and the worktrees that are missing.
+    Returns the epic, the track bead ids in plan order, and the worktree paths."""
+    epic = _find_epic(root, checked.spec_text, _events(root), workflow_id)
+    state = "existing"
+    if not epic:
+        kind = epic_kind.spec_kind(checked.spec_text)
+        labels = [f"workflow:{workflow_id}", *([f"kind:{kind}"] if kind else [])]
+        title = _HEADING.search(checked.spec_text).group(1).strip()
+        epic, state = str(_tracker(root, ["create", "--title", title, "--type", "epic",
+                                          "--labels", ",".join(labels)])["id"]), "created"
+    result["epic"] = epic
+    emit(f"epic: {epic} ({state})")
+    if state == "created" and tasks.backend(root) == "beads" and (warning := _points(root, checked.spec_text, epic)):
+        result["warnings"].append(warning)
+        emit(f"warning: {warning}")
+
+    matched, _ = _match(_children(root, epic), checked.plan_path, checked.plan.tracks)
+    ids: dict[int, str] = {}
+    for track in checked.plan.tracks:
+        if track.number in matched:
+            ids[track.number], state = str(matched[track.number]["id"]), "existing"
+        else:
+            argv = ["create", "--title", track.title, "--parent", epic, "--no-inherit-labels",
+                    "--description", _description(root, checked.plan_path, track), "--acceptance", track.acceptance]
+            if labels := _labels(track):
+                argv += ["--labels", ",".join(labels)]
+            ids[track.number], state = str(_tracker(root, argv)["id"]), "created"
+        result["tracks"].append({"number": track.number, "id": ids[track.number], "state": state})
+        emit(f"Track {track.number}: {ids[track.number]} ({state})")
+
+    for track in checked.plan.tracks:
+        bead = ids[track.number]
+        held = {dep.get("depends_on_id") for dep in (matched.get(track.number) or {}).get("dependencies") or []
+                if dep.get("type", "blocks") == "blocks"}
+        for blocker in (ids[number] for number in track.dependencies if ids[number] not in held):
+            _tracker(root, ["dep", "add", bead, blocker])
+            result["dependencies_added"].append({"bead": bead, "depends_on": blocker})
+            emit(f"dependency: {bead} on {blocker} (added)")
+
+    routes = resolve(root, workflow_id, [_route(track, ids[track.number]) for track in checked.plan.tracks],
+                     checked.config, checked.harness)
+    if routes["diagnostics"]:
+        raise OrchestrateError("routes not resolved: " + "; ".join(routes["diagnostics"]))
+    result["manifest"] = routes["manifest"]
+    emit(f"manifest: {routes['manifest']}")
+    for warning in routes["warnings"]:
+        result["warnings"].append(warning)
+        emit(f"warning: {warning}")
+
+    paths: list[str] = []
+    base = f"feat/{checked.topic}"
+    for track in checked.plan.tracks if checked.worktrees_due else ():
+        bead, branch = ids[track.number], f"{base}-t{track.number}"
+        target = worktrees._target(root, bead)
+        state = "existing"
+        if not target.exists():
+            try:
+                worktrees.create(root, bead, branch, base)
+            except (ValueError, RuntimeError, OSError) as error:
+                raise OrchestrateError(f"Track {track.number}: worktree not created: {error}") from error
+            state = "created"
+        paths.append(shown(root, target))
+        result["worktrees"].append({"track": track.number, "path": paths[-1], "branch": branch, "state": state})
+        emit(f"worktree: Track {track.number} {paths[-1]} on {branch} ({state})")
+    return epic, [ids[track.number] for track in checked.plan.tracks], paths
+
+
+def _ready(root: Path, epic: str) -> list[str]:
+    """The open children of the epic that no open child blocks."""
+    children = _children(root, epic)
+    still_open = {child["id"] for child in children if child.get("status") != "closed"}
+    return [str(child["id"]) for child in children if child.get("status") == "open" and not any(
+        dep.get("type", "blocks") == "blocks" and dep.get("depends_on_id") in still_open
+        for dep in child.get("dependencies") or [])]
+
+
+def _goal(root: Path, workflow_id: str) -> str:
+    """What `gin goal --workflow-id <id>` prints."""
+    from . import goal
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        goal.main(["--workflow-id", workflow_id, "--repository", str(root)])
+    return out.getvalue().strip()
+
+
+def run(root: Path, plan: Path, workflow_id: str, *, actor: str | None, check: bool, no_worktrees: bool,
+        emit: Callable[[str], None]) -> tuple[dict[str, Any], int]:
+    """One orchestrate run: the JSON result and the exit code. `emit` gets each step line as the step ends."""
+    result: dict[str, Any] = {"status": "error", "workflow_id": workflow_id, "epic": None, "tracks": [],
+                              "dependencies_added": [], "manifest": None, "worktrees": [], "branch": None,
+                              "gate": None, "diagnostics": [], "warnings": [], "goal": None, "next": None}
+    try:
+        if not _SAFE_WORKFLOW_ID.fullmatch(workflow_id):
+            raise OrchestrateError(f"unsafe path characters in workflow id '{workflow_id}'", 2)
+        if not check and not actor and team_for_repo(root) is None:
+            raise OrchestrateError("--actor is required", 2)
+        checked, findings, warnings = _check(root, plan, workflow_id, no_worktrees)
+        result["warnings"] += warnings
+        for warning in warnings:
+            emit(f"warning: {warning}")
+        if checked.topic:
+            result["branch"] = f"feat/{checked.topic}"
+        if findings:
+            for finding in findings:
+                emit(finding)
+            return {**result, "status": "findings", "diagnostics": findings}, 1
+        if check:
+            emit("check: no findings")
+            return {**result, "status": "checked"}, 0
+        lock = main_checkout(root) / ".agent-workflow/runtime" / f"orchestrate-{workflow_id}.lock"
+        try:
+            with file_lock(lock):
+                epic, beads, paths = _create(root, checked, workflow_id, result, emit)
+                evidence = f"{', '.join(beads)}; {', '.join(paths) or 'none'}; {result['branch']}"
+                recorded, code = record_gate(root, "orchestration-ready", evidence, workflow_id=workflow_id,
+                                             actor=actor or "", epic=epic, start=root)
+        except TimeoutError as error:
+            raise OrchestrateError(f"another gin orchestrate run holds the lock: {error}") from error
+        if code:
+            raise OrchestrateError(recorded["message"], code)
+        result["gate"] = recorded["status"]
+        emit(f"gate: orchestration-ready {recorded['status'].replace('_', ' ')}")
+        if recorded.get("warning"):
+            result["warnings"].append(recorded["warning"])
+            emit(f"warning: {recorded['warning']}")
+        result["goal"] = _goal(root, workflow_id)
+        result["next"] = f"Next: /clear, then /gin:execute {' '.join(_ready(root, epic))}".rstrip()
+    except OrchestrateError as error:
+        return {**result, "status": "error", "diagnostics": [str(error)]}, error.code
+    except (ConfigValidationError, SpecsError) as error:
+        return {**result, "status": "error", "diagnostics": [str(error)]}, 2
+    emit(result["goal"])
+    emit(result["next"])
+    return {**result, "status": "ready"}, 0
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="gin orchestrate")
+    parser.add_argument("--plan", type=Path, required=True, help="the approved plan, relative to the repository")
+    parser.add_argument("--workflow-id", default=DEFAULT_WORKFLOW)
+    parser.add_argument("--actor", default="", help="required outside team mode, except with --check")
+    parser.add_argument("--check", action="store_true", help="run the checks only; write nothing")
+    parser.add_argument("--no-worktrees", action="store_true",
+                        help="create no track worktree; needs the approval recorded in the bead notes")
+    parser.add_argument("--repository", type=Path, default=None)
+    parser.add_argument("--format", choices=("text", "json"), default="text")
+    try:
+        args = parser.parse_args(list(argv))
+    except SystemExit as error:
+        return error.code if isinstance(error.code, int) else 2
+    text = args.format == "text"
+    payload, code = run(workspace.repository_root(args.repository), args.plan, args.workflow_id, actor=args.actor,
+                        check=args.check, no_worktrees=args.no_worktrees,
+                        emit=(lambda line: print(line, flush=True)) if text else (lambda line: None))
+    if not text:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    elif payload["status"] == "error":
+        for line in payload["diagnostics"]:
+            print(f"error: {line}", file=sys.stderr)
+    return code

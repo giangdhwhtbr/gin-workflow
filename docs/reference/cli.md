@@ -104,13 +104,53 @@ Appends a gate event to `.agent-workflow/runtime/events.jsonl`. Gates:
 |---|---|---|
 | `requirement-confirmed` | the user confirmed the design | evidence: spec path; team mode adds `--spec`. With `artifacts.layout: legacy` and an existing `.md` evidence file, the spec is linted first (`specs lint --spec`); a failing spec exits 1 with the errors and records nothing. With `--workflow-id <epic>` it refuses a spec `Kind:` that differs from the epic's `kind:` label, and in team mode it uses the policy of that kind. With `artifacts.layout: sdd`, the event lists each requirement of the epic's open change as `requirements: [{id, hash8, op}]`, and team mode copies the list into the epic bead's `gates` |
 | `plan-approved` | the user approved the plan | evidence: plan path; team mode adds `--plan`. Refused (exit 1, nothing recorded) while the workflow's design doc has a `- TQ-<n>:` line under `## Open Technical Questions` without an indented `Decision:` line. An open question marked `- TQ-<n> (lane <name>):` does not refuse it when the plan declares that lane under `## Lanes`. The plan is read from `--plan`, else from `--evidence` when that is a file. Without one it is refused with `questions marked for a lane need the plan file as --plan or --evidence`, and a lane the plan does not declare with `questions marked for a lane the plan does not declare`. The design doc is the legacy spec in `.planning/specs/` with `Epic: <id>` or `Workflow: <id>`, or the SDD change's `03-design.md`. Exit 2 when two legacy specs name the id, when the SDD change is ambiguous, or when the design doc cannot be read as UTF-8. In a workspace it is also refused, with the same findings as `gin team check-plan`, when a track's `Repo:` or `Reads:` is not workable or a track for the parent (`Repo: .` or none) lists a file inside a child |
-| `orchestration-ready` | beads, dependencies, and the worktree exist | `--epic <parent-bead>` is required to derive `implementation_complete` and `shipped`, and the epic bead is set to `in_progress`, claimed as `task update --claim` would when it has no assignee (an existing assignee is kept); in team mode it is not assigned to anyone, because its tracks carry the claims; the markdown tasks backend leaves the epic unchanged; when `bd` fails the gate stays recorded with a `warning`; an epic that is a [prep task](../concepts/lifecycle.md#prep-tasks) is refused with `orchestration-ready refused: <id> is a prep task, not implementation work` |
+| `orchestration-ready` | the plan became tracked work | [`gin orchestrate`](#gin-orchestrate) records it after it creates the beads, their dependencies, and the worktrees; `gin record` itself checks none of them. `--epic <parent-bead>` is required to derive `implementation_complete` and `shipped`, and the epic bead is set to `in_progress`, claimed as `task update --claim` would when it has no assignee (an existing assignee is kept); in team mode it is not assigned to anyone, because its tracks carry the claims; the markdown tasks backend leaves the epic unchanged; when `bd` fails the gate stays recorded with a `warning`; an epic that is a [prep task](../concepts/lifecycle.md#prep-tasks) is refused with `orchestration-ready refused: <id> is a prep task, not implementation work` |
 | `quick-completed` | a `/quick` change finished | evidence: files and verify results |
 | `shipped` | a standalone bead (recorded as its own epic) was merged | an epic with children ships by closing the epic instead. Team mode with a `ship` policy: evidence is the merged PR URL, approved on its head commit by a listed role other than the author (no approval under `host`); the local HEAD is not compared. Repeat `--evidence` for one PR per repository: each is checked, and two PRs of one repository or one failing PR record nothing, with each reason prefixed by its URL. The proof keeps `pr_url` and `merge_commit` of the first PR and adds `pull_requests` (`pr_url`, `merge_commit`, `repository` per PR) |
 
 `--actor` is required unless team mode derives it from `git config user.email`. Only `shipped` takes several `--evidence` values; the event's `evidence` joins them with `, `. Recording the same gate with the same evidence twice reports `already_recorded`. Recording `shipped` for a workflow that already has a `shipped` event also reports `already_recorded`. The checks below and the write happen under one lock on the event store. In team mode with Beads, `record` also writes the gate's PR proof into the epic bead's `gates` metadata (see `docs/concepts/state-model.md`); when that write fails, the gate stays recorded, the command exits 0, and it prints `warning: ...` to stderr (`warning` in JSON).
 
 Exit codes: 0 recorded; 1 team mode rejected the evidence, or the event could not be written; 2 usage error. Usage errors are a missing actor, several `--evidence` values on another gate, `--epic` on another gate, a process gate on a workflow that already shipped, `shipped` on anything but a standalone bead, `shipped` while the task tracker cannot be read (the message names the cause), and, in team mode, `shipped` evidence that is not a PR URL, or a team configuration or host error. The removed `verification-passed` gate also exits 2, because quality checks run in the git hooks; so does `unblock --gate verification_passed`.
+
+## `gin orchestrate`
+
+```
+gin orchestrate --plan PATH [--workflow-id ID] [--actor ID] [--check] [--no-worktrees] [--repository DIR] [--format text|json]
+```
+
+Turns an approved plan into tracked work in one call: the epic, one track bead per `### Track <N>:` section, their dependencies, the assignment manifest, the track worktrees, and the `orchestration-ready` gate. A second run creates only what is missing, so a run that failed halfway resumes where it stopped. It never updates, closes, or deletes a bead it finds.
+
+`--plan` is relative to the repository. `--workflow-id` defaults to `default-workflow`. `--actor` is required outside team mode, except with `--check`.
+
+The command first checks, and writes nothing until every check passes. A workflow that already shipped exits 2 with the message `gin record` gives. Every other finding is printed in the same run, one line each, as `<scope>: <cause>`, and the command exits 1:
+
+- `plan_approved` is neither satisfied nor waived, read as `gin state` reads it; the line names the `gin record plan-approved` command.
+- The plan file is missing or has no track.
+- A `Dependencies:` line cannot be read, names a track the plan does not have, or closes a cycle.
+- A track's provider role, model, or effort fails the checks of [`gin routes`](#gin-routes) `resolve`, or a track has no `Effort:` line while the main harness's catalog lists efforts.
+- No legacy spec in `.planning/specs/` names the workflow with `Epic: <id>` or `Workflow: <id>`, or its file name is not `<date>-<topic>-design.md`.
+- The spec's `Epic:` bead cannot be read. Without an epic to reuse, the spec needs a `# <title>` heading and a valid `Kind:` line.
+- When worktrees are due, the branch `feat/<topic>` does not exist, or the worktree path of an existing track bead holds another branch.
+
+`--check` stops after these checks and prints `check: no findings` (status `checked`).
+
+The command then creates, under a lock on `.agent-workflow/runtime/orchestrate-<workflow-id>.lock` in the main checkout. A second run waits at most 60 seconds for it, then exits 1. Each step reads what exists first:
+
+- Epic: the bead of the spec's `Epic:` line, else the epic of the workflow's `orchestration-ready` record, else the epic labelled `workflow:<workflow-id>`. Otherwise it creates one, titled from the spec's first heading, with the labels `workflow:<workflow-id>` and `kind:<kind>` from the `Kind:` line. With Beads it then runs `gin points <epic> <n> --stage discuss` from the spec's `Points: <n> (<reason>)` line; a missing line or a refusal is a warning.
+- Track beads: a child of the epic whose description holds `Plan: <plan path>, Track <N>` is that track's bead. A missing one is created with `--parent <epic> --no-inherit-labels` and `--acceptance` from the track's `Acceptance criteria:`. Its description comes from the `task.md` template (`gin specs template task.md`), and the command adds the `Plan:` line when a project template leaves it out. Labels: `human-gate` for a `Human gate:` line, `area:<name>` for `Area:`, and `lane:<name>` plus the description line `Lane: <name>` for `Lane:`.
+- Dependencies: each `Dependencies: Track <N>` becomes a blocking dependency on the bead of track N, added only when the bead lacks it.
+- Routes: resolved as `gin routes resolve` resolves them, keyed by the track bead ids, and merged into `.agent-workflow/runtime/assignments/<workflow-id>.yaml`. No tracks file is written.
+- Worktrees: with `project.worktree: always`, or `parallel` when the plan's `execution_strategy` block sets `workers.mode: parallel`, each track gets `.planning/worktrees/<bead>` on a new branch `feat/<topic>-t<N>` from `feat/<topic>`. A worktree already on that branch counts as done. `--no-worktrees` creates none and warns `worktrees skipped: needs the approval recorded in the bead notes`.
+
+A step that fails stops the run with exit 1, or exit 2 when the tracker is unavailable. Nothing is rolled back, and the gate is not recorded.
+
+Last, it records `orchestration-ready` through the code of `gin record`, with `--epic <epic>` and the evidence `<bead ids>; <worktree paths or none>; feat/<topic>`. On an unchanged plan the evidence is the same, so a second run reports `already_recorded`.
+
+A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues.
+
+Text output prints one line per step as it ends: the epic, each track bead with `created` or `existing`, each dependency added, the manifest, each worktree, the gate, and each warning. It ends with what `gin goal --workflow-id <id>` prints and `Next: /clear, then /gin:execute <ready ids>`. An error that stops the run goes to stderr as `error: <message>`. `--format json` prints one object at the end: `status` (`ready`, `checked`, `findings`, or `error`), `workflow_id`, `epic`, `tracks` (`number`, `id`, `state`), `dependencies_added` (`bead`, `depends_on`), `manifest`, `worktrees` (`track`, `path`, `branch`, `state`), `branch`, `gate` (`recorded`, `already_recorded`, or `null`), `diagnostics`, `warnings`, `goal`, and `next`.
+
+Exit codes: 0 the gate is recorded, or `--check` found nothing; 1 findings, a failed step, a lock held for 60 seconds, or a rejected record; 2 invalid arguments, a missing `--actor`, an unsafe workflow id, a configuration that cannot be read, an unknown main harness, an unavailable tracker, or a workflow that already shipped.
 
 ## `gin unblock`
 
