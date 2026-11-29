@@ -59,8 +59,8 @@ class PluginBinModesTest(unittest.TestCase):
         modes = {line.split("\t")[1]: line.split()[0] for line in listed}
         self.assertEqual("100755", modes["plugins/gin-workflow/src/bin/gin"])
         self.assertEqual("100755", modes["plugins/gin-qa/src/bin/gin-qa"])
-        self.assertIn("plugins/gin-workflow/src/bin/gin.cmd", modes)
-        self.assertIn("plugins/gin-qa/src/bin/gin-qa.cmd", modes)
+        self.assertEqual("100755", modes["plugins/gin-workflow/src/bin/gin.cmd"])
+        self.assertEqual("100755", modes["plugins/gin-qa/src/bin/gin-qa.cmd"])
 
 
 @unittest.skipIf(os.name == "nt", "runs the hook commands through bash")
