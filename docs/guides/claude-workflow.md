@@ -69,3 +69,11 @@ These are conventions, and no workflow setting enforces them:
 - Run background or scheduled sessions that edit files in a worktree, never in place.
 - Remember what worktrees still share: the branches (a branch is checked out in one worktree at a time), the stash (never run a bare `git stash pop`), the Beads database, and the installed plugins. Running `install.sh` after one epic ships changes the skills that every running session uses.
 - Ship one epic at a time. Merging into the base branch needs a checkout of it, and the `pre-push` hook runs the test suite on each push.
+
+## Ship command and Claude Code's `/ship`
+
+gin's stage is `/gin:ship`. It runs `gin ship check`, offers the options, and runs the one you pick as a `gin ship` command (see [`gin ship`](../reference/cli.md#gin-ship)). After a gin pull request merges, `gin ship close` cleans up and closes out.
+
+`/ship` is Claude Code's own command and runs none of gin's checks or close-out. With gin installed, the first `/ship` typed in a session prints `Nothing started. /ship is a command built into Claude Code`; type it again to run the built-in.
+
+After a gin pull request, `/steward` can watch it.

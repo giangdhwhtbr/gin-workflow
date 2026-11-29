@@ -215,7 +215,7 @@ Mọi lời gọi `state` và `record` cho change đều truyền `--workflow-id
 | `plan` | Ghi `<change>/04-plan.md`; mỗi track liệt kê `Requirements: REQ-...`, và mọi requirement được thêm hoặc sửa đều thuộc về một track. |
 | `orchestrate` | Tái sử dụng epic; mỗi track bead nhận `--spec-id <epic>-<slug>` và các label `req:<REQ-ID>`. |
 | `execute` / review | Test mới hoặc đã đổi mang REQ-ID trong tên test hoặc trong một comment; reviewer kiểm tra mỗi scenario đều có test. |
-| `ship` | `specs archive --change <epic>` merge delta vào các living spec và chuyển thư mục sang `changes/archive/`. Xung đột sẽ dừng ship. Archive vào cùng lúc với tích hợp, và theo quy ước của nhóm, BA review phần diff của living spec ([pull request](git-flow.md#pull-requests)). |
+| `ship` | `specs archive --change <epic>` merge delta vào các living spec và chuyển thư mục sang `changes/archive/`. Xung đột sẽ dừng ship. Archive chạy ở đầu `gin ship merge` và `gin ship pr`, sau khi các track branch được merge, và vào cùng lúc với tích hợp, và theo quy ước của nhóm, BA review phần diff của living spec ([pull request](git-flow.md#pull-requests)). |
 | `quick` | Không bao giờ tạo thư mục change; thay đổi hành vi mà một requirement mô tả cần vòng đời đầy đủ. |
 
 ## Loại epic { #epic-kinds }

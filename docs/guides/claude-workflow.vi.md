@@ -69,3 +69,11 @@ Cho mỗi session một worktree riêng ngay từ phút đầu. Một checkout c
 - Chạy các session nền hoặc theo lịch có sửa file trong một worktree, không bao giờ sửa trực tiếp tại chỗ.
 - Nhớ những gì các worktree vẫn dùng chung: các branch (một branch chỉ được checkout trong một worktree tại một thời điểm), stash (không bao giờ chạy `git stash pop` trần), cơ sở dữ liệu Beads, và các plugin đã cài. Chạy `install.sh` sau khi một epic ship sẽ đổi các skill mà mọi session đang chạy sử dụng.
 - Ship từng epic một. Merge vào base branch cần một checkout của nó, và hook `pre-push` chạy test suite ở mỗi lần push.
+
+## Lệnh ship và `/ship` của Claude Code
+
+Stage của gin là `/gin:ship`. Skill chạy `gin ship check`, đưa ra các lựa chọn, và chạy lựa chọn bạn chọn bằng một lệnh `gin ship` (xem [`gin ship`](../reference/cli.md#gin-ship)). Sau khi pull request của gin được merge, `gin ship close` dọn dẹp và đóng việc.
+
+`/ship` là lệnh riêng của Claude Code và không chạy kiểm tra hay bước đóng việc nào của gin. Khi đã cài gin, `/ship` đầu tiên gõ trong một session in ra `Nothing started. /ship is a command built into Claude Code`; hãy gõ lại để chạy lệnh built-in.
+
+Sau một pull request của gin, `/steward` có thể theo dõi nó.
