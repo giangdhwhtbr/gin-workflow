@@ -76,4 +76,4 @@ Stage của gin là `/gin:ship`. Skill chạy `gin ship check`, đưa ra các l�
 
 `/ship` là lệnh riêng của Claude Code và không chạy kiểm tra hay bước đóng việc nào của gin. Khi đã cài gin, `/ship` đầu tiên gõ trong một session in ra `Nothing started. /ship is a command built into Claude Code`; hãy gõ lại để chạy lệnh built-in.
 
-Sau một pull request của gin, `/steward` có thể theo dõi nó.
+Sau một pull request của gin trên GitHub ngoài team mode, `/steward` có thể theo dõi nó.

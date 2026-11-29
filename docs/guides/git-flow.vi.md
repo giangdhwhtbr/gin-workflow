@@ -147,7 +147,7 @@ Gate được ghi từ một pull request đã approve. Skill của stage chạy
 | `requirement_confirmed` | Đã merge | Skill `discuss`, bằng `gin record requirement-confirmed --evidence <PR url>` |
 | `plan_approved` | Đã merge | Skill `plan`, bằng `gin record plan-approved --evidence <PR url>` |
 | `ship`, trước khi merge | Đang mở và đã approve trên commit mới nhất | Skill `ship` kiểm tra bằng `gin team check --gate ship <url>`; lệnh này không ghi gì |
-| `ship`, sau khi merge | Đã merge | Skill `ship`, bằng `gin ship close`, lệnh ghi `shipped` cho bead độc lập như `gin record shipped --evidence <PR url>`; bead trải qua nhiều repository lặp `--evidence`, một pull request cho mỗi repository |
+| `ship`, sau khi merge | Đã merge | Skill `ship`, bằng `gin ship close`, lệnh ghi `shipped` cho bead độc lập như `gin record shipped --evidence <PR url>`; trong workspace, `gin ship close` nhận `--evidence <repo>:<merge commit>` cho mỗi repository và `--evidence parent:<merge commit>` ([các bước](../reference/cli.md#repositories-of-a-workspace)) |
 
 Epic có bead con được ship khi bead epic đóng, nên không cần `gin record shipped`.
 

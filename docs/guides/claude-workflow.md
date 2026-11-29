@@ -76,4 +76,4 @@ gin's stage is `/gin:ship`. It runs `gin ship check`, offers the options, and ru
 
 `/ship` is Claude Code's own command and runs none of gin's checks or close-out. With gin installed, the first `/ship` typed in a session prints `Nothing started. /ship is a command built into Claude Code`; type it again to run the built-in.
 
-After a gin pull request, `/steward` can watch it.
+After a gin pull request on GitHub outside team mode, `/steward` can watch it.

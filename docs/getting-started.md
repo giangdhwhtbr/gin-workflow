@@ -82,7 +82,7 @@ Quality checks do not need a stage: `pre-commit` runs lint and typecheck, `pre-p
 ```text
 /gin:ship
 ```
-Claude offers four options: merge locally, push and open a pull request, keep the branch, or discard. After your approval, one `gin ship` command integrates the work, removes the worktree, and closes the epic (`shipped`); after a pull request merges, `gin ship close` does the same cleanup. With `verify.run_at: push`, `merge` and `pr` run `gin evidence run` once; otherwise the git hooks and CI run the tests. Steps: [`gin ship`](reference/cli.md#gin-ship).
+Claude offers four options: merge locally, push and open a pull request, keep the branch, or discard. After your approval, `gin ship merge` integrates the work, removes the worktrees, and closes the epic (`shipped`). `gin ship pr` opens the pull request, and `gin ship close` cleans up and closes the epic after it merges. With `verify.run_at: push`, `merge` and `pr` run `gin evidence run`; otherwise the git hooks and CI run the tests. Steps: [`gin ship`](reference/cli.md#gin-ship).
 
 ---
 
