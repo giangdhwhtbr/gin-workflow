@@ -23,7 +23,7 @@ When `project.team.me.technical` is false, ask only business questions (purpose,
 Each track's Metadata adds `Area: <area>`, `Lane: <lane>`, and `Owner: <member email>` (required unless `team.beads_sync` is set; reassigning a track means a new plan PR). A track's files stay inside its area; split a track that crosses areas. No file may be listed by two tracks. `team check-plan <plan>` must exit 0 before asking for approval. A plan may declare lanes their owners plan; leave `(lane <name>)` questions to them (references/lanes.md). With a `plan_approved` policy, commit only the plan on `plan/<topic>`, push, and open a PR; after it merges, record `plan-approved --evidence <pr-url>` (`--plan <path>` if it changes several). The plan PR also carries the design doc's new `Decision:` lines and, with the SDD layout, the filled `03-design.md` sections.
 
 ## orchestrate
-Track beads get `--labels track:<N>,area:<area>,lane:<lane>` and `--assignee <owner>` if the track has one. A dependency on a track of another lane is a bead titled `external: <plan path>#<N>` that blocks the dependent bead.
+`/orchestrate` runs `gin orchestrate`, which labels each track bead `track:<N>`, `area:<area>`, and `lane:<lane>`, assigns its owner, and makes a cross-lane dependency depend on a bead titled `external: <plan path>#<N>`.
 - `team.beads_sync` set: the lead orchestrates once for everyone; run `team sync` before and after.
 - Not set: each member creates beads only for the tracks they own.
 

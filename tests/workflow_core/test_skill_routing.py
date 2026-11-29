@@ -57,18 +57,8 @@ class SkillRoutingTests(unittest.TestCase):
                 self.assertNotIn("standard_impl", text)
                 self.assertNotIn("cheap_simple", text)
 
-    def test_orchestrate_skill_tracks_file_format(self):
-        text = (SRC / "skills/orchestrate/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn('"model", "effort"', text)
-        self.assertNotIn('"reasoning"', text)
-        self.assertNotIn("model names never enter", text)
-
     def test_child_beads_do_not_inherit_the_epic_labels(self):
         # A track that inherits the epic's export:<cap> label makes `bd ship <cap>` refuse (gin-workflow-oh6p).
-        for relative in ("skills/orchestrate/SKILL.md", "skills/sdd/SKILL.md"):
-            with self.subTest(file=relative):
-                text = (SRC / relative).read_text(encoding="utf-8")
-                self.assertIn("gin task create --parent <epic> --no-inherit-labels", text)
         lanes = (SRC / "skills/team/references/lanes.md").read_text(encoding="utf-8")
         flagged = lanes.count("under the epic with `--no-inherit-labels`")
         self.assertEqual(2, flagged)  # lane beads and lane-plan track beads
@@ -266,13 +256,6 @@ class SkillRoutingTests(unittest.TestCase):
                 self.assertIn(needle, text)
         self.assertNotIn("For a roadmap epic, re-score", text)
 
-    def test_orchestrate_copies_the_points_line(self):
-        text = (SRC / "skills/orchestrate/SKILL.md").read_text(encoding="utf-8")
-        for needle in ("`Points:`", "../roadmap/references/story-points.md", "--stage discuss",
-                       "markdown task backend"):
-            with self.subTest(needle=needle):
-                self.assertIn(needle, text)
-
     def test_no_skill_collects_or_reports_ai_usage(self):
         self.assertFalse((SRC / "skills/report").exists())
         for path in sorted((SRC / "skills").rglob("*.md")):
@@ -326,7 +309,7 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("--label prep --all --json", text)
 
     def test_ready_work_excludes_prep_tasks(self):
-        for name in ("orchestrate", "progress", "parallel-agents"):
+        for name in ("progress", "parallel-agents"):
             text = (SRC / f"skills/{name}/SKILL.md").read_text(encoding="utf-8")
             with self.subTest(skill=name):
                 self.assertIn("gin task ready --exclude-label prep", text)
@@ -429,9 +412,6 @@ class SkillRoutingTests(unittest.TestCase):
                        "git pull --rebase", "origin/<default_branch>"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, ref)
-        orchestrate = read("skills/orchestrate/SKILL.md")
-        self.assertIn("gin team claim", orchestrate)
-        self.assertIn("default branch after the spec and plan pull requests merge", orchestrate)
         self.assertIn("committed on `plan/<topic>`", read("skills/plan/SKILL.md"))
         review = next(l for l in read("skills/review/ledger.md").splitlines()
                       if "parent" in l and ".planning/reviews/" in l and "workspace" in l)
@@ -508,7 +488,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
 
     def test_orchestrate_and_worktrees_follow_the_settings(self):
         orchestrate = read("skills/orchestrate/SKILL.md")
-        self.assertTrue(line_with(orchestrate, "`project.worktree`", "`always`", "`parallel`", "`feat/<topic>`"))
+        self.assertTrue(line_with(orchestrate, "`project.worktree`", "`--no-worktrees`"))
         self.assertNotIn("Isolate by default", orchestrate)
         worktrees = read("skills/worktrees/SKILL.md")
         baseline = worktrees[worktrees.index("## 3. Baseline"):worktrees.index("## Cleanup")]
@@ -520,10 +500,6 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         schema = read("skills/plan/plan-schema.md")
         self.assertTrue(line_with(schema, "**Reads**", "workspace only", "never edits"))
         self.assertTrue(line_with(read("skills/plan/SKILL.md"), "In a workspace", "`Reads:"))
-        orchestrate = read("skills/orchestrate/SKILL.md")
-        self.assertTrue(line_with(
-            orchestrate, "Put `Repo: <path>`", "`Reads:", "`gin workspace status --json`",
-            "`gin workspace clone", "Outside team mode"))
         worktrees = read("skills/worktrees/SKILL.md")
         workspace = worktrees[worktrees.index("## 3. Workspace"):]
         for needle in ("`Reads:", "`gin workspace status --json`", "`gin workspace clone <path>`",
@@ -582,8 +558,6 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertNotIn("first merge each track branch", ship)
         self.assertIn("a conflict stops ship", rule)
         self.assertLess(ship.index(rule), ship.index("4. Present"))
-        self.assertTrue(line_with(read("skills/orchestrate/SKILL.md"),
-                                  "gives each track a worktree on `feat/<topic>-t<N>` from the spec and plan branch `feat/<topic>`"))
         self.assertTrue(line_with(read("skills/worktrees/SKILL.md"),
                                   "Commit in this worktree only (push only in team mode, stage-contract Git)"))
         self.assertNotIn("Commit and push in this worktree only", read("skills/worktrees/SKILL.md"))
@@ -616,14 +590,46 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("`push` or `host`", run)
         self.assertIn("tests of what you changed", run)
 
-    def test_progress_team_and_orchestrate_name_the_ledger_setting(self):
+    def test_orchestrate_skill_is_thin(self):
+        """REQ 12: the command holds the bookkeeping; the skill holds only the six items of the spec."""
+        text = read("skills/orchestrate/SKILL.md")
+        self.assertLessEqual(len(text), 2_500)
+        for call in ("gin task create", "gin task dep add", "gin routes resolve", "gin worktree create"):
+            with self.subTest(call=call):
+                self.assertNotIn(call, text)
+        self.assertIn("gin orchestrate --plan <path> --workflow-id <id> --actor <id>", text)
+
+    def test_plan_skill_runs_orchestrate_outside_team_mode(self):
+        """REQ 13: after plan-approved the plan skill runs the command, and never begins execution."""
+        text = read("skills/plan/SKILL.md")
+        step = line_with(text, "gin record plan-approved", "outside team mode", "gin orchestrate --plan <path> --workflow-id <id> --actor <id>")
+        self.assertLess(step.index("gin record plan-approved"), step.index("gin orchestrate"))
+        self.assertIn("`--no-worktrees`", step)
+        self.assertNotIn("Do not orchestrate", text)
+        self.assertIn("Do not begin execution", text)
+        self.assertIn("outside team mode, plan then runs `gin orchestrate`", read("references/stage-contract.md"))
+
+    def test_plan_skill_asks_the_three_approvals(self):
+        """D-2: the three approvals are asked with plan approval, before the command runs."""
+        step = line_with(read("skills/plan/SKILL.md"), "gin record plan-approved")
+        before = step[:step.index("gin record plan-approved")]
+        for needle in ("production-impacting parallel work", "a change of execution strategy",
+                       "skipping a worktree `project.worktree` asks for"):
+            with self.subTest(approval=needle):
+                self.assertIn(needle, before)
+
+    def test_plan_skill_checks_with_orchestrate(self):
+        text = read("skills/plan/SKILL.md")
+        self.assertTrue(line_with(text, "gin orchestrate --plan <path> --workflow-id <id> --check", "before asking for approval"))
+        self.assertNotIn("Distinguish the Parent Bead", text)
+
+    def test_progress_and_team_name_the_ledger_setting(self):
         progress = read("skills/progress/SKILL.md")
         self.assertTrue(line_with(progress, "review-ledger.py status", "`project.review_ledger: true`"))
         self.assertTrue(line_with(progress, "close reason"))
         team = read("skills/team/SKILL.md")
         self.assertTrue(line_with(team, "`start-review`", "`project.review_ledger: true`"))
         self.assertTrue(line_with(team, "`start-review`", "`gin reviewer`", "refuses the owner"))
-        self.assertTrue(line_with(read("skills/orchestrate/SKILL.md"), "review ledgers", "`project.review_ledger: true`"))
 
     def test_quick_scopes_tests_by_run_at(self):
         quick = read("skills/quick/SKILL.md")
