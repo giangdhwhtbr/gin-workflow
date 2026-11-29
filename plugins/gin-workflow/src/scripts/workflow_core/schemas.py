@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from . import schema_check
 from .epic_kind import KINDS
-from .models import DependencyUnavailableError
 
 
 SUPPORTED_SCHEMA_VERSION = "2.11"
@@ -423,25 +423,18 @@ APPROVAL_DECISION_SCHEMA: dict[str, Any] = {
 }
 
 
-def require_jsonschema():
+def validate_instance(instance: Mapping[str, Any], schema: Mapping[str, Any], *, label: str) -> None:
     try:
         import jsonschema
-    except ImportError as error:  # pragma: no cover - exercised in dependency-isolated packaging tests
-        raise DependencyUnavailableError(
-            "The 'jsonschema' package is required to validate gin-workflow configuration. "
-            "Install it with: python3 -m pip install jsonschema"
-        ) from error
-    return jsonschema
-
-
-def validate_instance(instance: Mapping[str, Any], schema: Mapping[str, Any], *, label: str) -> None:
-    jsonschema = require_jsonschema()
-    validator = jsonschema.Draft202012Validator(schema)
-    errors = sorted(validator.iter_errors(instance), key=lambda item: list(item.absolute_path))
-    if errors:
-        error = errors[0]
-        location = ".".join(str(part) for part in error.absolute_path) or "<root>"
-        raise ValueError(f"{label} validation failed at {location}: {error.message}")
+    except ImportError:
+        found = [(list(path), message) for path, message in schema_check.iter_errors(instance, schema)]
+    else:
+        found = [(list(error.absolute_path), error.message)
+                 for error in jsonschema.Draft202012Validator(schema).iter_errors(instance)]
+    if found:
+        path, message = sorted(found, key=lambda item: item[0])[0]
+        location = ".".join(str(part) for part in path) or "<root>"
+        raise ValueError(f"{label} validation failed at {location}: {message}")
 
 
 def validate_config_schema(config: Mapping[str, Any]) -> None:
