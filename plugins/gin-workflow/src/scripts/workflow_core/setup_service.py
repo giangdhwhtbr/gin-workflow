@@ -39,7 +39,7 @@ from . import agents_block
 from . import snapshot
 from . import version_pin
 from . import workspace as workspace_mod
-from .schemas import SUPPORTED_CONFIG_VERSIONS, require_jsonschema
+from .schemas import SUPPORTED_CONFIG_VERSIONS
 
 
 INIT_ACTIONS = [
@@ -95,7 +95,6 @@ def _agents_actions(root: Path, writes: Mapping[Path, bytes]) -> list[str]:
 
 def _dependencies() -> None:
     require_yaml()
-    require_jsonschema()
 
 
 def _minimal_config() -> dict[str, str]:

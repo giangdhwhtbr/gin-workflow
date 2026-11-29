@@ -10,7 +10,7 @@ from typing import Any, Iterable, Mapping
 
 from .atomic import atomic_write_text
 from .configuration import require_yaml
-from .schemas import require_jsonschema, validate_config_schema, validate_config_provenance
+from .schemas import validate_config_schema, validate_config_provenance
 
 
 BUNDLE_SCHEMA_VERSION = "1"
@@ -142,7 +142,6 @@ def _validate_generated(files: Mapping[str, Any]) -> None:
 
 
 def export_bundle(repository: Path, output: Path, *, dry_run: bool = False) -> dict[str, Any]:
-    require_jsonschema()
     yaml = require_yaml()
     root = Path(repository).resolve()
     output_path = Path(output)
@@ -196,7 +195,6 @@ def export_bundle(repository: Path, output: Path, *, dry_run: bool = False) -> d
 
 
 def verify_bundle(bundle: Path) -> dict[str, Any]:
-    require_jsonschema()
     path = Path(bundle)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
