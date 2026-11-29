@@ -530,8 +530,10 @@ Exit codes: 0 ok; 1 invalid configuration, invalid request, or malformed task fi
 ```
 gin ship check   [--workflow-id ID] [--base BRANCH] [--lane NAME] [--format text|json] [--repository PATH]
 gin ship merge   [same flags] [--actor ID]
+gin ship pr      [same flags] [--branch NAME] [--title TEXT] [--body-file PATH]
 gin ship keep    [same flags]
 gin ship discard [same flags] [--confirm discard]
+gin ship close   [same flags] [--actor ID] [--evidence COMMIT|PR-URL]
 ```
 
 `gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` is checked to be a valid lane name; no step reads it outside team mode. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
@@ -591,21 +593,37 @@ A failed `evidence` stops before the base changes. When the ledger cleanup is co
 
 The merge commit is the first commit on the base's first-parent line that contains the tip of the feature branch, or the tip itself after a fast-forward. Once the branch is deleted, it is the newest reflog entry of the base that records the merge. Either counts only when made no earlier than the second of the workflow's latest plan approval or orchestration. Neither counts while the base lacks a commit of the feature branch or of a track branch with a worktree under `.planning/worktrees/`. Once the merge commit is known, steps 3 to 9 report `already done`, except `gate`, so a second run goes on with `cleanup`. `gate` always runs, so open tracks stop `merge` before anything changes.
 
-`merge` and `discard` exit 2 in team mode and in a workspace, before any step runs, with `gin ship <subcommand> does not handle team mode` or `a workspace`; `check` and `keep` run there. For a standalone bead, `--actor` names who records `shipped`, and defaults to `git config user.email`. Without either, `merge` exits 2 before any step runs.
+`merge`, `pr`, `discard`, and `close` exit 2 in team mode and in a workspace, before any step runs, with `gin ship <subcommand> does not handle team mode` or `a workspace`; `check` and `keep` run there. For a standalone bead, `--actor` names who records `shipped`, and defaults to `git config user.email`. Without either, `merge` and `close` exit 2 before any step runs.
 
 ### Close-out
 
-The close-out is the last step of `merge`. It uses the merge commit that `merge` found. Without one it fails, and `next:` names `gin task close <epic> --reason "shipped: <merge commit>"`, or `gin record shipped` for a standalone bead. Then:
+The close-out is the last step of `merge` and of [`close`](#gin-ship-close). It uses the merge commit that `merge` found, or the evidence that `close` proved. Without a merge commit it fails, and `next:` names `gin task close <epic> --reason "shipped: <merge commit>"`, or `gin record shipped` for a standalone bead. Then:
 
 1. Each open `prep` bead of the epic closes with the reason `not needed: <epic> shipped`.
-2. Each other open bead of the epic, then the epic, closes with the reason `shipped: <merge commit>`. Each close passes the checks of `gin task close`.
-3. For a standalone bead, it records `shipped` as `gin record shipped --workflow-id <id> --evidence <merge commit> --actor <actor>` does.
+2. Each other open bead of the epic, then the epic, closes with the reason `shipped: <merge commit>`; `close` writes the pull request URL there when the evidence is one. Each close passes the checks of `gin task close`.
+3. For a standalone bead, it records `shipped` as `gin record shipped --workflow-id <id> --evidence <merge commit or URL> --actor <actor>` does.
 4. With the Beads backend, each dependent of the epic with `issue_type: epic` and status `open` or `in_progress` gets a `[gin ship]` comment. With the markdown backend, the step says there are no comments.
 5. The detail lists the merge commit, the beads closed, the epics commented, and each `warnings` entry of `gin state`.
 
 The comment reads `[gin ship] <epic> <title> shipped (merge <merge commit>). Spec: <design doc>.`, followed by a sentence that names the next `/discuss` of that epic. The design doc is the evidence of the workflow's latest `requirement.confirmed` event, else `none`. A dependent that already has a comment starting `[gin ship] <epic>` gets no second one. A failed comment makes the step warn and never stops it.
 
 A failed close stops the step with `next: fix the tracker, then run the same gin ship command again`. A second run skips each bead already closed, a `shipped` already recorded, and each comment already written.
+
+### `gin ship pr`
+
+`pr` pushes the branch and opens a pull request. It closes no bead and removes no branch or worktree; after the pull request merges, [`close`](#gin-ship-close) does both. The steps run in this order:
+
+1. `clean tree`: as in `merge`.
+2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails.
+3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
+4. `integrate` and `archive`, as in `merge`.
+5. `host`: the host CLI (`gh`) is on PATH, answers its sign-in check, and `origin` exists. Otherwise the command exits 2 before anything is pushed. The output of the sign-in check is not shown.
+6. `evidence`, as in `merge`. A failure stops before the push.
+7. `push`: `git push -u origin <branch>`, with prompts off. It never forces a push.
+8. `open`: `gh pr create --fill`, which prints the pull request URL. When both `--title` and `--body-file` are given they replace `--fill`; with one of them, `--fill` fills the other. A pull request of the branch that is `open` is reused. A `merged` or `closed` one is named in the output, and a new one is opened.
+9. `handoff`: when the host is GitHub, team mode is off, and the review ledger is off, the output ends with `Optional: type /steward to have Claude watch this pull request's checks and comments.`
+
+`--branch` must be a valid branch name, `--title` must not be blank, and `--body-file` must be a file; otherwise the command exits 2 before any step runs. A failed `push` or `open` names the cause, and a second run pushes again and reuses the pull request that exists.
 
 ### `gin ship keep`
 
@@ -618,6 +636,20 @@ Without `--confirm discard`, `discard` changes nothing: it lists what it deletes
 With `--confirm discard`, `reset` runs `git reset --hard HEAD` and `git clean -fd` in the worktree. For a named branch, `remove` then removes the track worktrees as `cleanup` does, runs `git checkout <base>` in the main checkout, and runs `git branch -D <feature branch>`. On a detached HEAD only the tree is reset, because the harness owns that checkout.
 
 `discard` fails when `HEAD` is a named branch other than the feature branch, and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
+
+### `gin ship close`
+
+`close` cleans up and closes out after a merge that happened on the host. It changes no bead and removes nothing unless its `merged` step proved the merge. The steps run in this order:
+
+1. `clean tree`: as in `merge`.
+2. `gate`: as in `check`. Open tracks stop `close` before it looks at the merge.
+3. `merged`: proves the merge in one of three ways, then names the commit it found. `--evidence <commit>` is a commit hash that the base holds. `--evidence <pr-url>` is a pull request that the host reports `merged`. Without `--evidence`, the newest pull request of the branch must be `merged`. Anything else fails with exit 1.
+4. `cleanup`: as in `merge`.
+5. `close out`: see [Close-out](#close-out), with the commit or the pull request URL as evidence.
+
+`merged` checks out the base in the main checkout and runs `git pull --ff-only --no-rebase` there when the base has an upstream. A pull request counts only with a merge commit that the base then holds. The merge commit must be made no earlier than the second of the workflow's latest plan approval or orchestration. While the feature branch exists, its tip must be in the merge commit, or equal the head the host reports for the pull request. Otherwise the step fails with `feat/<topic> holds commits the merge does not contain`. After a squash merge the tip is not in the merge commit, so only the host's report proves it, and `cleanup` then leaves the branch and names `git branch -D <branch>`.
+
+`--evidence` must be a hash of 7 to 64 hexadecimal digits that resolves to a commit, or the URL of a pull request in the repository that `origin` names; a branch name, `HEAD`, and any other URL exit 2 before any step runs. A host CLI that cannot be asked exits 2 with `next: sign in to the host CLI, or pass --evidence <merge commit>`. For a standalone bead, `--actor` is required as in `merge`.
 
 ## `review-ledger.py`
 
