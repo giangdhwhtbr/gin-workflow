@@ -561,6 +561,18 @@ class MarkdownTests(Shared, Base):
         self.assertEqual(0, code, payload)
         self.assertEqual("Next: /clear, then /gin:execute", payload["next"])
 
+    def test_next_counts_a_closed_blocker_outside_the_epic(self):
+        self.ready_repo()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        first = payload["tracks"][0]["id"]
+        outside = self.task("create", "--title", "Outside work")["id"]
+        self.task("dep", "add", first, outside)
+        self.task("close", outside)
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(f"Next: /clear, then /gin:execute {first}", payload["next"])
+
     def test_workspace_error_exits_2(self):
         with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as config:
             config.write("workspace: 3\n")
@@ -570,6 +582,21 @@ class MarkdownTests(Shared, Base):
             code = orchestrate.main(["--plan", PLAN_PATH, "--workflow-id", "demo", "--actor", "t@t"])
         self.assertEqual(2, code, out.getvalue() + err.getvalue())
         self.assertEqual("error: workspace must be a mapping\n", err.getvalue())
+
+    def test_workspace_error_prints_json(self):
+        with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as config:
+            config.write("workspace: 3\n")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(Path, "cwd", return_value=self.root), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = orchestrate.main(["--plan", PLAN_PATH, "--workflow-id", "demo", "--actor", "t@t",
+                                     "--format", "json"])
+        self.assertEqual(2, code, out.getvalue() + err.getvalue())
+        payload = json.loads(out.getvalue())
+        self.assertEqual(("error", ["workspace must be a mapping"], "demo"),
+                         (payload["status"], payload["diagnostics"], payload["workflow_id"]))
+        self.assertEqual({"status", "workflow_id", "epic", "tracks", "dependencies_added", "manifest", "worktrees",
+                          "branch", "gate", "diagnostics", "warnings", "goal", "next"}, set(payload))
 
     def test_branch_without_its_worktree_is_a_diagnostic(self):
         self.ready_repo(worktree="always")

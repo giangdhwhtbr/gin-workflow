@@ -118,7 +118,7 @@ Exit codes: 0 recorded; 1 team mode rejected the evidence, or the event could no
 gin orchestrate --plan PATH [--workflow-id ID] [--actor ID] [--check] [--no-worktrees] [--repository DIR] [--format text|json]
 ```
 
-Turns an approved plan into tracked work in one call: the epic, one track bead per `### Track <N>:` section, their dependencies, the assignment manifest, the track worktrees, and the `orchestration-ready` gate. A second run creates only what is missing, so a run that failed halfway resumes where it stopped. It never updates, closes, or deletes a bead it finds.
+Turns an approved plan into tracked work in one call: the epic, one track bead per `### Track <N>:` section, their dependencies, the assignment manifest, the track worktrees, and the `orchestration-ready` gate. A second run creates only what is missing, so a run that failed halfway resumes where it stopped. It never updates, closes, or deletes a bead it finds, except that a lane plan run closes its lane bead.
 
 `--plan` is relative to the repository. `--workflow-id` defaults to `default-workflow`. `--actor` is required outside team mode, except with `--check`.
 
@@ -148,9 +148,22 @@ Last, it records `orchestration-ready` through the code of `gin record`, with `-
 
 A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues.
 
-Text output prints one line per step as it ends: the epic, each track bead with `created` or `existing`, each dependency added, the manifest, each worktree, the gate, and each warning. It ends with what `gin goal --workflow-id <id>` prints and `Next: /clear, then /gin:execute <ready ids>`. A ready track is open, is not a prep bead, and is blocked only by closed tracks of the epic. An error that stops the run goes to stderr as `error: <message>`. `--format json` prints one object at the end, with the keys `status`, `workflow_id`, `epic`, `tracks`, `dependencies_added`, `manifest`, `worktrees`, `branch`, `gate`, `diagnostics`, `warnings`, `goal`, and `next`. `status` is `ready`, `checked`, `findings`, or `error`, and `gate` is `recorded`, `already_recorded`, or `null`. Each `tracks` item holds `number`, `id`, and `state`; each `worktrees` item holds `track`, `path`, `branch`, and `state`; each `dependencies_added` item holds `bead` and `depends_on`.
+In team mode the command acts as the member behind `git config user.email`. It exits 2 when that address is not in `team.members`, with a pointer to `/gin:team-setup`, and when `--actor` names someone else. The steps above change as follows:
 
-Exit codes: 0 the gate is recorded, or `--check` found nothing; 1 findings, a failed step, a lock held for 60 seconds, or a rejected record; 2 invalid arguments, a missing `--actor`, an unsafe workflow id, a configuration or event log that cannot be read, an unknown main harness, an unavailable tracker, or a workflow that already shipped.
+- The checks add the findings of [`gin team`](#gin-team) `check-plan` for the plan. A plan may hold declared lanes and no track, and each declared lane without tracks needs a `Scope:` line. An unmet `plan_approved` names `gin record plan-approved --evidence <plan-pr-url> --workflow-id <id>`.
+- Each track bead also gets the label `track:<N>` and its `Owner:` as `--assignee`. Without `team.beads_sync` the run creates only the beads of the member who runs it. With it, the run creates every bead, whichever member runs it.
+- A dependency on a track of another lane becomes a dependency on the bead titled `external: <plan path>#<N>`. That bead is found by its exact title, or created without a parent.
+- A declared lane without tracks gets one lane bead under the epic, titled `Lane <name>: <scope>`. It holds the labels `lane:<name>` and `area:<area>`, the lane's owner as assignee, and the description lines `Plan: <plan path>, Lane <name>` and `Lane: <name>`. It gets no `track:` label and no route. Each name in the lane's `Depends on lanes:` gets one bead titled `external: <plan path>#lane-<name>`.
+- No worktree and no branch is created. The `<topic>` of `feat/<topic>` in the evidence is the plan file name without its date; a lane plan takes its lead plan's.
+- The gate is recorded once the beads this run creates exist. A run that has no track bead to route writes no manifest.
+
+A lane plan `<lead plan stem>.lane-<lane>.md` plans one lane. Its checks are those of `gin team check-plan` on the lane plan, which include that the lead plan declares the lane, and the epic must exist. The run creates the lane's missing track beads, their dependencies, and a dependency of each on every `external: <lead plan path>#lane-<name>` bead of the lane's `Depends on lanes:`. It resolves the routes of these tracks only. Once every track has a bead, it closes the lane bead with the reason `planned in <lane plan path>: <track bead ids>`. It records no gate.
+
+The command never runs `gin team sync`. With `team.beads_sync`, the `team` skill runs it before and after the command.
+
+Text output prints one line per step as it ends: the epic, each track bead with `created` or `existing`, each lane bead and `external:` bead, each dependency added, the manifest, each worktree, the gate, and each warning. It ends with what `gin goal --workflow-id <id>` prints and `Next: /clear, then /gin:execute <ready ids>`. A ready track is open, is neither a prep bead nor a lane bead, and every bead that blocks it is closed, inside the epic or outside it. An error that stops the run goes to stderr as `error: <message>`. `--format json` prints one object at the end, with the keys `status`, `workflow_id`, `epic`, `tracks`, `dependencies_added`, `manifest`, `worktrees`, `branch`, `gate`, `diagnostics`, `warnings`, `goal`, and `next`. `status` is `ready`, `checked`, `findings`, or `error`, and `gate` is `recorded`, `already_recorded`, or `null`. Each `tracks` item holds `number`, `id`, and `state`; each `worktrees` item holds `track`, `path`, `branch`, and `state`; each `dependencies_added` item holds `bead` and `depends_on`.
+
+Exit codes: 0 the gate is recorded, `--check` found nothing, or a lane plan run completed; 1 findings, a failed step, a lock held for 60 seconds, or a rejected record; 2 invalid arguments, a missing `--actor`, a `git config user.email` that is not in `team.members`, an unsafe workflow id, a configuration or event log that cannot be read, an unknown main harness, an unavailable tracker, or a workflow that already shipped.
 
 ## `gin unblock`
 
