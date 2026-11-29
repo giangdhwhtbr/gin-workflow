@@ -531,7 +531,7 @@ Exit codes: 0 ok; 1 invalid configuration, invalid request, or malformed task fi
 gin ship check [--workflow-id ID] [--base BRANCH] [--lane NAME] [--format text|json] [--repository PATH]
 ```
 
-`gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` is only checked to be a valid lane name today; no step reads it. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
+`gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` is checked to be a valid lane name; no step reads it outside team mode. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
 
 The base branch is `--base`, else the `- **Base**:` line of the `## Integration` section of the workflow's approved plan, outside fenced code. Without either, it is `main` or `master`, whichever shares history with `HEAD`. A base that is not a local branch, or no base at all, exits 2 with `next: pass --base <branch>`.
 
@@ -558,7 +558,7 @@ Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 a problem
 
 After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD --not <approved commits>`. They may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
 
-A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `<topic>` comes from the `- **Branch**: feat/<topic>` line of the plan's `## Integration` section, else from the current branch. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
+A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 
 `options` lists `1. Merge back to <base> locally`, `2. Push and create a Pull Request`, `3. Keep the branch as-is`, and `4. Discard this work` on a named branch. On a detached HEAD it lists `1. Push as new branch and create a PR`, `2. Keep as-is`, and `3. Discard`. With a `team.approvals.ship` policy, only the pull request and keep options remain.
 
