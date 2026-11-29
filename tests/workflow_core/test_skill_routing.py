@@ -584,9 +584,19 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         exit1 = line_with(ship, "On exit 1")
         self.assertIn("do not retry", exit1)
         exit2 = line_with(ship, "On exit 2")
-        for needle in ("`error:`", "`--base <branch>`", "`--actor <id>`", "never guess", "every later `gin ship` command"):
+        for needle in ("`error:`", "`--base <branch>`", "`--actor <id>`", "never guess", "never run a refused command again",
+                       "When `next:` names a missing flag", "keep `--base` on every later `gin ship` command"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, exit2)
+
+    def test_ship_skill_passes_actor_only_to_merge_and_close(self):
+        ship = read("skills/ship/SKILL.md")
+        shared = line_with(ship, "as the check")
+        self.assertIn("`--workflow-id`, `--lane`, and `--base`", shared)
+        self.assertNotIn("`--actor`", shared)
+        sentence = shared[shared.index("`--actor <id>`"):]
+        self.assertIn("only on `merge` and `close`", sentence)
+        self.assertNotIn("every later `gin ship` command", line_with(ship, "On exit 2").replace("keep `--base` on every later `gin ship` command", ""))
 
     def test_ship_skill_names_the_refusals_by_exit_code(self):
         refusal = line_with(read("skills/ship/SKILL.md"), "`choose the pr or keep option`")
