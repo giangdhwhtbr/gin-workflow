@@ -1874,6 +1874,94 @@ class TestClose(ShipCloseCase):
         code, out, _ = self.close("--evidence", URL, found=pull_request("merged", squashed, tip))
         self.assertEqual(0, code, out)
 
+    def test_close_needs_each_track_branch_in_the_merge(self):
+        track = self.track_worktree(1)
+        merged = self.merged_on_the_host()  # the feature branch merged on the host without the track commit
+        before = self.snapshot()
+        code, out, _ = self.close("--evidence", merged)
+        self.assertEqual(1, code, out)
+        self.assertIn("failed merged: feat/login-t1 holds commits the merge does not contain", out)
+        self.assertIn("next: ", out)
+        self.assertEqual(before, self.snapshot())
+        self.assertTrue(track.is_dir())
+        self.assertEqual("open", self.bead(EPIC)["status"])
+        tip = git(self.root, "rev-parse", "feat/login")
+        code, out, _ = self.close("--evidence", URL, found=pull_request("merged", merged, tip))
+        self.assertEqual(1, code, out)
+        self.assertTrue(track.is_dir())
+
+    def test_close_after_squash_passes_with_the_track_integrated(self):
+        track = self.track_worktree(1)
+        git(self.root, "merge", "-q", "--no-edit", "feat/login-t1")
+        squashed = self.merged_on_the_host(squash=True)
+        tip = git(self.root, "rev-parse", "feat/login")
+        code, out, _ = self.close("--evidence", URL, found=pull_request("merged", squashed, tip))
+        self.assertEqual(0, code, out)
+        self.assertFalse(track.exists())
+        self.assertEqual("closed", self.bead(EPIC)["status"])
+
+    def test_close_ignores_a_recorded_branch_that_is_not_a_plain_name(self):
+        merged = self.merged_on_the_host()
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "checkout", "-q", "feat/login")  # `@{-1}` now names main
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; @{-1}"})
+        code, out, _ = self.close("--evidence", merged)
+        self.assertEqual(0, code, out)
+        self.assertEqual("closed", self.bead(EPIC)["status"])
+
+    def test_close_updates_a_base_that_a_linked_worktree_holds(self):
+        remote = self.tmp / "origin.git"
+        git(self.tmp, "init", "-q", "--bare", "-b", "main", str(remote))
+        git(self.root, "remote", "set-url", "origin", str(remote))
+        git(self.root, "push", "-q", "-u", "origin", "main")
+        git(self.root, "push", "-q", "-u", "origin", "feat/login")
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "-q", str(remote), str(other))
+        git(other, "config", "user.email", "o@example.com")
+        git(other, "config", "user.name", "O")
+        git(other, "merge", "--no-ff", "-q", "-m", "Merge pull request #9", "origin/feat/login")
+        merged = git(other, "rev-parse", "HEAD")
+        git(other, "push", "-q", "origin", "main")
+        git(self.root, "fetch", "-q", "origin")
+        git(self.root, "checkout", "-q", "-b", "parking", "main")
+        held = self.tmp / "held"
+        git(self.root, "worktree", "add", "-q", str(held), "main")
+        code, out, _ = self.close("--evidence", merged, cwd=held)
+        self.assertEqual(0, code, out)
+        self.assertEqual(merged, git(held, "rev-parse", "HEAD"))
+        self.assertEqual("parking", git(self.root, "branch", "--show-current"))
+        self.assertEqual("closed", self.bead(EPIC)["status"])
+
+    def standalone_on(self, branch: str, evidence: str) -> str:
+        """The closed standalone bead `solo` with one commit on `branch`, merged on the host; HEAD on `branch`."""
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": evidence}, "solo")
+        git(self.root, "checkout", "-q", "-b", branch, "main")
+        self.write("src/typo.py", "# fixed\n")
+        self.commit("fix: the typo")
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #9", branch)
+        merged = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", branch)
+        return merged
+
+    def test_close_standalone_on_its_feat_branch(self):
+        merged = self.standalone_on("feat/solo", "solo")
+        found = pull_request("merged", merged, git(self.root, "rev-parse", "feat/solo"))
+        code, out, _ = self.close("--evidence", merged, "--actor", "lead@corp.com", workflow="solo", found=found)
+        self.assertEqual(0, code, out)
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/solo"))
+
+    def test_close_does_not_take_the_current_branch_as_the_feature_branch(self):
+        merged = self.standalone_on("fix/typo", "solo")
+        before = self.snapshot()
+        code, out, _ = self.close("--evidence", merged, "--actor", "lead@corp.com", workflow="solo")
+        self.assertEqual(1, code, out)
+        self.assertIn("cause: the feature branch is unknown", out)
+        self.assertEqual(before, self.snapshot())
+        self.assertNotEqual("", git(self.root, "branch", "--list", "fix/typo"))
+
 
 class TestPrAndCloseModesNotHandled(TestModesNotHandled):
     def refused(self, mode: str) -> None:

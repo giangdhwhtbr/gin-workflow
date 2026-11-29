@@ -411,10 +411,12 @@ def lane_plan(context: Context) -> StepResult:
     return StepResult("lane plan", "skipped", "outside team mode")
 
 
-def _track_worktrees(context: Context) -> list[tuple[int, Worktree]]:
-    """Worktrees inside the main checkout on a `feat/<topic>-t<N>` branch, harness-owned ones too, with N, by N."""
-    pattern = re.compile(rf"feat/{re.escape(context.topic)}-t(\d+)")
-    return sorted(((int(match.group(1)), tree) for tree in worktrees(context.main_root) if context.topic
+def _track_worktrees(context: Context, feature: str = "") -> list[tuple[int, Worktree]]:
+    """Worktrees inside the main checkout on a `<feature>-t<N>` branch, harness-owned ones too, with N, by N. The
+    feature branch is `feat/<topic>` unless given."""
+    named = feature or (f"feat/{context.topic}" if context.topic else "")
+    pattern = re.compile(rf"{re.escape(named)}-t(\d+)")
+    return sorted(((int(match.group(1)), tree) for tree in worktrees(context.main_root) if named
                    and (match := pattern.fullmatch(tree.branch))), key=lambda item: item[0])
 
 
@@ -549,7 +551,9 @@ def _recorded_branch(context: Context) -> str:
         parts = str((ready[-1].payload or {}).get("evidence", "")).split(";") if ready else []
         name = parts[2].strip() if len(parts) == 3 else ""
         checked = _git(context.main_root, "check-ref-format", "--branch", name) if name not in ("", "none") else None
-        context.found["recorded branch"] = name if checked is not None and checked.returncode == 0 else ""
+        # `--branch` also expands `@{-1}`; a name it changes is not a plain branch name.
+        plain = checked is not None and checked.returncode == 0 and checked.stdout.strip() == name
+        context.found["recorded branch"] = name if plain else ""
     return context.found["recorded branch"]
 
 
@@ -1171,10 +1175,17 @@ def _resolved_commit(context: Context, text: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _known_feature(context: Context) -> str:
+    """The feature branch of `close`, or "" when only the current branch could name it: the workflow's record, the
+    plan's `feat/<topic>`, or a standalone bead's `feat/<bead>`. HEAD alone proves nothing about the workflow."""
+    standalone_on_base = context.standalone and context.branch == context.base
+    return _feature(context) if _recorded_branch(context) or context.topic or standalone_on_base else ""
+
+
 def close_branch(context: Context) -> StepResult:
     """`close`: HEAD is the feature branch, or the base when the feature branch is gone; never another branch."""
-    feature = _feature(context)
-    if feature == context.base:
+    feature = _known_feature(context)
+    if not feature or feature == context.base:
         return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
                           cause="the feature branch is unknown",
                           next="run gin ship close from the feature branch checkout")
@@ -1189,22 +1200,28 @@ def _unproven(detail: str, cause: str, next_step: str) -> StepResult:
     return StepResult("merged", "failed", detail, cause=cause, next=next_step)
 
 
-def _advance_base(context: Context) -> StepResult:
-    """Bring the base up to its upstream without moving HEAD of the main checkout: on the base `git pull --ff-only`
-    as `merge` does; elsewhere a fetch into the base ref, which git refuses unless it fast-forwards. Without an
-    upstream nothing is fetched."""
+def _base_holder(context: Context) -> Path | None:
+    """The worktree that has the base checked out, the main checkout included; None when none has."""
+    held = _git(context.main_root, "branch", "--list", "--format=%(worktreepath)", context.base).stdout.strip()
+    return Path(os.path.realpath(held)) if held else None
+
+
+def _advance_base(context: Context, holder: Path | None) -> StepResult:
+    """Bring the base up to its upstream without moving any checkout. In the main checkout on the base, `git pull
+    --ff-only` as `merge` does; in another worktree that holds the base, the same pull there. Otherwise a fetch into
+    the base ref, which git refuses unless it fast-forwards. Without an upstream nothing is fetched."""
     root, target = context.main_root, context.base
-    if _git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() == target:
+    if holder == root:
         return base(context)
     remote = _git(root, "config", "--get", f"branch.{target}.remote").stdout.strip()
     ref = _git(root, "config", "--get", f"branch.{target}.merge").stdout.strip()
     if not remote or not ref:
         return StepResult("merged", "ok", f"no upstream for {target}, fetch skipped")
-    fetched = subprocess.run(["git", "fetch", "-q", remote, f"{ref}:refs/heads/{target}"], cwd=root, text=True,
-                             check=False, capture_output=True, stdin=subprocess.DEVNULL,
-                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-    if fetched.returncode:
-        return _unproven(f"{target} cannot fast-forward to {remote}", (fetched.stderr or fetched.stdout).strip(),
+    argv = ["pull", "--ff-only", "--no-rebase"] if holder else ["fetch", "-q", remote, f"{ref}:refs/heads/{target}"]
+    done = subprocess.run(["git", *argv], cwd=holder or root, text=True, check=False, capture_output=True,
+                          stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if done.returncode:
+        return _unproven(f"{target} cannot fast-forward to {remote}", (done.stderr or done.stdout).strip(),
                          f"decide how to update {target}, then run gin ship close again")
     return StepResult("merged", "ok", f"fast-forwarded {target} from {remote}")
 
@@ -1265,6 +1282,28 @@ def _outside_the_merge(context: Context, feature: str, commit: str, hosted: team
     return None
 
 
+def _unmerged_track(context: Context, feature: str, commit: str, hosted: team_host.PrInfo | None
+                    ) -> StepResult | None:
+    """The failure for a track branch with a worktree under `.planning/worktrees/` that the merge lacks: its tip must
+    be in the merge commit, or, for a pull request whose head is the feature tip, in that tip. A track whose
+    worktree is gone is not looked at."""
+    root = context.main_root
+    tip = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{feature}").stdout.strip()
+    squashed = bool(tip) and hosted is not None and hosted.head_sha == tip
+    for _, tree in _track_worktrees(context, feature):
+        track = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{tree.branch}").stdout.strip()
+        if not _owned(context, tree) or not track:
+            continue
+        if any(_git(root, "merge-base", "--is-ancestor", track, into).returncode == 0
+               for into in (commit, *([tip] if squashed else []))):
+            continue
+        return _unproven(f"{tree.branch} holds commits the merge does not contain",
+                         f"{tree.branch} is at {track[:12]}, and neither {commit[:12]} nor {feature} contains it",
+                         f"merge {tree.branch} into {feature} and update the pull request (gin ship pr does it), "
+                         "then run gin ship close again")
+    return None
+
+
 def merged(context: Context) -> StepResult:
     """`close`: prove that the workflow's feature branch was merged before anything changes. The proof is a merge
     commit of the base that contains the branch tip, or, once the branch is gone, the one its reflog or merged pull
@@ -1285,8 +1324,8 @@ def merged(context: Context) -> StepResult:
             return _unproven(f"{hosted.url} reports no merge commit",
                              f"the host gave no commit to look for on {context.base}",
                              "wait until the host reports it, then run gin ship close again")
-    on_base = _git(context.main_root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() == context.base
-    updated = _advance_base(context)
+    holder = _base_holder(context)
+    updated = _advance_base(context, holder)
     if updated.status == "failed":
         return updated
     if _git(context.main_root, "merge-base", "--is-ancestor", commit, context.base).returncode:
@@ -1295,10 +1334,11 @@ def merged(context: Context) -> StepResult:
     if not _since_start(context, commit):
         return _unproven(f"{commit[:12]} was made before the workflow started",
                          "an older merge is no evidence of this work", "pass the merge commit of this work")
-    if (failure := _outside_the_merge(context, feature, commit, hosted)) is not None:
+    if (failure := _outside_the_merge(context, feature, commit, hosted) or
+                   _unmerged_track(context, feature, commit, hosted)) is not None:
         return failure
-    if not on_base and (switched := base(context)).status == "failed":
-        return switched  # the proof held; cleanup needs the base checked out
+    if holder is None and (switched := base(context)).status == "failed":
+        return switched  # the proof held; cleanup needs the base checked out in the main checkout
     context.found["merge commit"] = commit
     context.found["evidence"] = (hosted.url if hosted is not None else "") or (evidence if "://" in evidence else "") \
         or commit
