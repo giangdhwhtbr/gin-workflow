@@ -17,6 +17,7 @@ Stages that read and write structured text run on `sonnet`. Stages that weigh tr
 | `/gin:roadmap --milestone` | `sonnet` | `medium` | Chooses epics against capacity and blockers from a fixed list |
 | `/gin:discuss` | `sonnet` | `medium` | Turns answers into a spec; use `opus` for a risky legacy capability |
 | `/gin:plan` | `opus` | `high` | Decides tracks, areas, owners, and routes; every later stage inherits it |
+| `/gin:orchestrate`, team mode | `haiku` | `low` | Mirrors the plan into beads; the plan already holds the decisions |
 | `/gin:execute`, track at `low` | `haiku` | `low` | Mechanical edits and boilerplate |
 | `/gin:execute`, track at `medium` | `sonnet` | `medium` | A bounded change with a clear spec |
 | `/gin:execute`, track at `high` | `opus` | `high` | Cross-module, migration, security, or concurrency work |
@@ -63,7 +64,7 @@ flowchart LR
   A["Quota out"] --> B{"Who?"}
   B -->|"one member"| C["team handoff"]
   C --> D["team takeover"]
-  B -->|"everyone, plan approved"| E["task create<br/>record orchestration-ready"]
+  B -->|"everyone, plan approved"| E["gin orchestrate"]
   E --> F["claim, worktree,<br/>implement"]
   D --> F
   F --> G["task close"]
@@ -87,7 +88,7 @@ gin team takeover <bead>
 
 ### Orchestrate by hand
 
-If quota ran out after the plan was approved and before the track beads existed, run [`gin orchestrate`](../reference/cli.md#gin-orchestrate). A second run creates only what is missing.
+If quota ran out after the plan was approved and before the track beads existed, run [`gin orchestrate`](../reference/cli.md#gin-orchestrate). A second run creates only what is missing. In team mode omit `--actor`, and with `team.beads_sync` run `gin team sync` before and after it.
 
 ```bash
 gin orchestrate --plan <plan> --workflow-id <epic> --actor <id>

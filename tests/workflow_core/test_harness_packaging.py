@@ -393,6 +393,8 @@ class HarnessPackagingTests(unittest.TestCase):
         defect = guide[guide.index("## Bounded defect"):guide.index("## Large multi-track change")]
         self.assertNotIn("/gin:orchestrate", defect)
         self.assertLess(defect.index("/gin:plan"), defect.index("/gin:execute"))
+        multi = guide[guide.index("## Large multi-track change"):]
+        self.assertIn("`gin orchestrate`, run by `/gin:plan`", multi)
         self.assertLess(defect.index("debugging"), defect.index("/gin:plan"))
 
     def test_t8_provider_routing_documents_portable_and_local_boundaries(self):

@@ -129,7 +129,7 @@ flowchart TD
 ```
 
 1. `/gin:discuss <feature>` creates a change folder `docs/changes/<epic>-<slug>/` holding `01-proposal.md`, `02-spec-delta.md`, and `03-design.md`, with traceable requirement IDs (`REQ-<MODULE>-001`).
-2. `/gin:plan <feature>` maps requirements to tracks and files, then runs `gin orchestrate` to set up the track tasks and an isolated Git worktree.
+2. `/gin:plan <feature>` maps requirements to tracks and files, then runs `gin orchestrate` to set up the track tasks and, when `project.worktree` asks for them, the track worktrees ([details](../reference/cli.md#gin-orchestrate)).
 3. `/gin:execute` builds the tracks test-first with independent review checkpoints.
 4. `/gin:ship` archives the change's spec delta into the living project specs (`docs/specs/<capability>/spec.md`) on the feature branch, then merges or opens a pull request.
 

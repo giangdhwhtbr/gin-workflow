@@ -9,7 +9,7 @@ Run these in order for a feature. `workflow` picks the next one for you.
 | Skill | Purpose | Ends with |
 |---|---|---|
 | `discuss` | Clarify a requirement into a confirmed design spec before any planning, tasks, or code | `requirement_confirmed` |
-| `plan` | Turn the confirmed spec into an implementation plan with routed tracks | `plan_approved` |
+| `plan` | Turn the confirmed spec into an implementation plan with routed tracks | `plan_approved`, then `orchestration_ready` outside team mode |
 | `orchestrate` | Team mode only: run `gin orchestrate` to mirror the plan into Beads tracks, resolve provider routes, and prepare an isolated workspace. Outside team mode `plan` runs it | `orchestration_ready` |
 | `execute` | Implement and validate one ready track, in a native subagent or in the session | track closed |
 | `review` | Request or perform a bead review (independent or self check), with an optional review ledger | approved review |

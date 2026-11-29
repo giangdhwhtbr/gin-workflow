@@ -61,7 +61,7 @@ Claude reads the existing code, asks clarifying questions one at a time, propose
 ```text
 /gin:plan export-csv-button
 ```
-Claude breaks the confirmed spec into tracks in `.planning/plans/`, each with files, interfaces, and test-first steps. Approve the plan to pass the `plan_approved` gate. The plan stage then runs [`gin orchestrate`](reference/cli.md#gin-orchestrate), which creates an epic, the track tasks, and an isolated Git worktree and passes the `orchestration_ready` gate.
+Claude breaks the confirmed spec into tracks in `.planning/plans/`, each with files, interfaces, and test-first steps. Approve the plan to pass the `plan_approved` gate. The plan stage then runs [`gin orchestrate`](reference/cli.md#gin-orchestrate), which creates an epic and the track tasks, creates the track worktrees when `project.worktree` asks for them, and passes the `orchestration_ready` gate.
 
 ### Execute
 ```text

@@ -129,7 +129,7 @@ flowchart TD
 ```
 
 1. `/gin:discuss <feature>` tạo change folder `docs/changes/<epic>-<slug>/` chứa `01-proposal.md`, `02-spec-delta.md` và `03-design.md`, với các requirement ID có thể truy vết (`REQ-<MODULE>-001`).
-2. `/gin:plan <feature>` ánh xạ requirement tới track và file, rồi chạy `gin orchestrate` để thiết lập các task của track và một Git worktree cô lập.
+2. `/gin:plan <feature>` ánh xạ requirement tới track và file, rồi chạy `gin orchestrate` để thiết lập các task của track và, khi `project.worktree` yêu cầu, các worktree của track ([chi tiết](../reference/cli.md#gin-orchestrate)).
 3. `/gin:execute` xây các track theo hướng test-first với các điểm review độc lập.
 4. `/gin:ship` lưu trữ spec delta của change vào living spec của dự án (`docs/specs/<capability>/spec.md`) trên feature branch, rồi merge hoặc mở pull request.
 

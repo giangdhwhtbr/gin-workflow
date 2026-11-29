@@ -17,6 +17,7 @@ Các stage đọc và ghi văn bản có cấu trúc chạy trên `sonnet`. Các
 | `/gin:roadmap --milestone` | `sonnet` | `medium` | Chọn epic theo năng lực và blocker từ một danh sách cố định |
 | `/gin:discuss` | `sonnet` | `medium` | Biến câu trả lời thành spec; dùng `opus` cho một capability legacy có rủi ro |
 | `/gin:plan` | `opus` | `high` | Quyết định track, area, owner, và route; mọi stage sau đều kế thừa nó |
+| `/gin:orchestrate`, team mode | `haiku` | `low` | Phản chiếu plan vào bead; plan đã chứa các quyết định |
 | `/gin:execute`, track ở `low` | `haiku` | `low` | Chỉnh sửa cơ học và boilerplate |
 | `/gin:execute`, track ở `medium` | `sonnet` | `medium` | Một thay đổi có phạm vi rõ với spec rõ |
 | `/gin:execute`, track ở `high` | `opus` | `high` | Công việc liên module, migration, bảo mật, hoặc đồng thời |
@@ -63,7 +64,7 @@ flowchart LR
   A["Quota out"] --> B{"Who?"}
   B -->|"one member"| C["team handoff"]
   C --> D["team takeover"]
-  B -->|"everyone, plan approved"| E["task create<br/>record orchestration-ready"]
+  B -->|"everyone, plan approved"| E["gin orchestrate"]
   E --> F["claim, worktree,<br/>implement"]
   D --> F
   F --> G["task close"]
@@ -87,7 +88,7 @@ gin team takeover <bead>
 
 ### Orchestrate bằng tay { #orchestrate-by-hand }
 
-Nếu quota hết sau khi plan được duyệt và trước khi các track bead được tạo, hãy chạy [`gin orchestrate`](../reference/cli.md#gin-orchestrate). Lần chạy thứ hai chỉ tạo phần còn thiếu.
+Nếu quota hết sau khi plan được duyệt và trước khi các track bead được tạo, hãy chạy [`gin orchestrate`](../reference/cli.md#gin-orchestrate). Lần chạy thứ hai chỉ tạo phần còn thiếu. Ở team mode, bỏ `--actor`, và với `team.beads_sync` hãy chạy `gin team sync` trước và sau lệnh.
 
 ```bash
 gin orchestrate --plan <plan> --workflow-id <epic> --actor <id>

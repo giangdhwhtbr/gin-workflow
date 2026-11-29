@@ -92,6 +92,7 @@ gin-workflow works alone. Two add-ons install from the same clone:
 |---|---|
 | `setup` | configure a repository once |
 | `discuss`, `plan`, `execute`, `ship` | the lifecycle stages |
+| `orchestrate` | team mode only: `gin orchestrate` as a typed stage |
 | `review` | independent review in the review ledger |
 | `workflow`, `progress` | route to the next stage; show status |
 | `quick` | small change without plan or tasks |
