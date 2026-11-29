@@ -104,6 +104,16 @@ def _version(argv: Sequence[str]) -> int:
     parser.add_argument("--hook", action="store_true", help="print one line only when incompatible; always exit 0")
     options = parser.parse_args(argv)
     if options.hook:
+        from . import stable_shim
+
+        try:
+            stable_shim.write()
+            other = stable_shim.other_gin(CLI_VERSION)
+        except OSError:
+            other = None
+        if other is not None:
+            print(f"gin: {other[0]} is gin {other[1]}, but this plugin runs gin {CLI_VERSION} "
+                  f"({stable_shim.plugin_root() / 'bin/gin'}); remove {other[0]} or re-run the installer that put it there.")
         try:
             found = version_pin.verdict(CLI_VERSION, options.repository or Path.cwd())
         except OSError:

@@ -100,8 +100,13 @@ def _output(argv: list[str]) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def version_of(executable: str, name: str) -> str | None:
+    """The version `<executable> --version` prints as `<name> X.Y.Z`, or None."""
+    out = _output([executable, "--version"])
+    parts = out.split() if out else []
+    return parts[1] if len(parts) == 2 and parts[0] == name else None
+
+
 def qa_version() -> str | None:
     """The version the QA extension's `--version` prints, or None when it is missing or fails."""
-    out = _output([QA, "--version"])
-    parts = out.split() if out else []
-    return parts[1] if len(parts) == 2 and parts[0] == QA else None
+    return version_of(QA, QA)
