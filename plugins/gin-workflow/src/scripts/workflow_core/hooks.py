@@ -392,6 +392,8 @@ def main(argv: Sequence[str]) -> int:
     if args.action == "uninstall":
         return _report_uninstall(uninstall(root))
     if args.action == "install":
+        from .stable_shim import shim_path
+
         result = install(root)
         for hook, state in result["hooks"].items():
             print(f"{hook}: {state}")
@@ -400,8 +402,10 @@ def main(argv: Sequence[str]) -> int:
         if result.get("ssh_keepalive") == "failed":
             print("could not set core.sshCommand; a long pre-push run may drop the push connection", file=sys.stderr)
         if result.get("stable_shim") == "written":
-            from .stable_shim import shim_path
             print(f"stable shim: {shim_path()} (the git hooks run the plugin's gin through it)")
+        if result.get("stable_shim") == "failed":
+            print(f"could not write the stable shim {shim_path()}; the git hooks fall back to gin on PATH",
+                  file=sys.stderr)
         if result["status"] == "missing":
             print(f"hooks directory {result['path']} does not exist; create it or fix core.hooksPath", file=sys.stderr)
         if result["status"] == "occupied":

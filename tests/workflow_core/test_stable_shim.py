@@ -82,6 +82,25 @@ class StableShimTest(unittest.TestCase):
         self.assertIn("/usr/local/bin/gin", lines[0])
         self.assertIn(str(self.root / "bin/gin"), lines[0])
 
+    def test_other_gin_probes_the_version_with_a_short_timeout(self):
+        other = self.tmp / "other/gin"
+        with mock.patch("workflow_core.stable_shim.plugin_root", return_value=self.root), \
+             mock.patch("workflow_core.stable_shim.shutil.which", return_value=str(other)), \
+             mock.patch("workflow_core.version_pin.version_of", return_value="3.0.0") as probe:
+            stable_shim.other_gin("3.5.4")
+        probe.assert_called_once_with(str(other), "gin", timeout=5)
+
+    def test_version_hook_prints_the_pin_warning_before_the_other_gin_line(self):
+        (self.tmp / ".ginrc").write_text("999.0.0\n", encoding="utf-8")
+        with mock.patch("workflow_core.stable_shim.plugin_root", return_value=self.root), \
+             mock.patch("workflow_core.stable_shim.other_gin", return_value=("/usr/local/bin/gin", "3.0.0")), \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(0, cli.main(["version", "--hook", "--repository", str(self.tmp)]))
+        lines = out.getvalue().splitlines()
+        self.assertEqual(2, len(lines), lines)
+        self.assertIn("is older than this project needs (999.0.0", lines[0])
+        self.assertIn("/usr/local/bin/gin", lines[1])
+
     def test_version_hook_survives_an_unwritable_shim(self):
         with mock.patch("workflow_core.stable_shim.write", side_effect=OSError("read-only")), \
              contextlib.redirect_stdout(io.StringIO()) as out:

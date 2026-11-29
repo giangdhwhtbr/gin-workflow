@@ -107,6 +107,14 @@ def _version(argv: Sequence[str]) -> int:
         from . import stable_shim
 
         try:
+            found = version_pin.verdict(CLI_VERSION, options.repository or Path.cwd())
+        except OSError:
+            found = None
+        # Flushed first: the pin warning must reach the session even if the PATH probe below runs past the hook timeout.
+        if found is not None and (found.status in ("older", "newer_major")
+                                  or (found.status == "invalid" and found.reason is None)):
+            print(f"{version_pin.message(found, CLI_VERSION)} Tell the user before any other work.", flush=True)
+        try:
             stable_shim.write()
             other = stable_shim.other_gin(CLI_VERSION)
         except OSError:
@@ -114,12 +122,6 @@ def _version(argv: Sequence[str]) -> int:
         if other is not None:
             print(f"gin: {other[0]} is gin {other[1]}, but this plugin runs gin {CLI_VERSION} "
                   f"({stable_shim.plugin_root() / 'bin/gin'}); remove {other[0]} or re-run the installer that put it there.")
-        try:
-            found = version_pin.verdict(CLI_VERSION, options.repository or Path.cwd())
-        except OSError:
-            return 0
-        if found.status in ("older", "newer_major") or (found.status == "invalid" and found.reason is None):
-            print(f"{version_pin.message(found, CLI_VERSION)} Tell the user before any other work.")
         return 0
     found = version_pin.verdict(CLI_VERSION, options.repository or Path.cwd())
     compatible = found.status in ("none", "compatible")

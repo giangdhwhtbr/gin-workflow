@@ -57,5 +57,5 @@ def other_gin(installed: str) -> tuple[str, str] | None:
         return None
     if Path(found).resolve() in {(root / "bin/gin").resolve(), shim_path().resolve()}:
         return None
-    version = version_pin.version_of(found, "gin")
+    version = version_pin.version_of(found, "gin", timeout=5)  # within the 10 s of the SessionStart hook
     return (found, version) if version and version != installed else None

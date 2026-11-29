@@ -240,6 +240,15 @@ class TestHooksInstall(unittest.TestCase):
         self.assertEqual(1, failed.returncode)
         self.assertIn("gin not found; open Claude Code once or run gin hooks install", failed.stderr)
 
+    def test_install_reports_a_stable_shim_it_cannot_write(self):
+        from workflow_core.stable_shim import shim_path
+
+        with mock.patch("workflow_core.stable_shim.write", side_effect=OSError("read-only")), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(0, hooks.main(["install", "--repository", str(self.root)]))
+        self.assertIn(f"could not write the stable shim {shim_path()}; the git hooks fall back to gin on PATH",
+                      err.getvalue())
+
     def test_a_chained_legacy_call_is_stale(self):
         hook = self.root / ".git/hooks/pre-push"
         hook.write_text('#!/bin/sh\nmy-check && gin-workflow hooks run pre-push "$@"\n', encoding="utf-8")
@@ -548,13 +557,15 @@ class TestHooksRun(unittest.TestCase):
             self.assertEqual(sorted(["root", *expected]), self.ran(root, "test"), change)
 
     def gin_env(self):
-        """The environment of a git command whose hooks find `gin` on PATH."""
+        """The environment of a git command whose hooks find `gin` on PATH.
+
+        HOME is the test's directory, so a stable shim of an installed gin does not run instead of this tree's."""
         bin_dir = self.base / "bin"
         bin_dir.mkdir(exist_ok=True)
         wrapper = bin_dir / "gin"
         wrapper.write_text(f'#!/bin/sh\nexec python3 "{SCRIPTS / "gin"}" "$@"\n')
         wrapper.chmod(0o755)
-        return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(self.base)}
 
     def test_real_git_commit_runs_only_the_packages_in_the_index_it_commits(self):
         root, env = self.monorepo("a"), self.gin_env()
@@ -578,12 +589,7 @@ class TestHooksRun(unittest.TestCase):
                          hooks.status_report(root)["verify_commands"])
 
     def test_real_git_push_runs_only_the_packages_the_pushed_commits_touch(self):
-        bin_dir = self.base / "bin"
-        bin_dir.mkdir()
-        wrapper = bin_dir / "gin"
-        wrapper.write_text(f'#!/bin/sh\nexec python3 "{SCRIPTS / "gin"}" "$@"\n')
-        wrapper.chmod(0o755)
-        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        env = self.gin_env()
         root = self.monorepo("a")
         git(self.base, "init", "-q", "--bare", str(self.base / "a.git"))
         git(root, "remote", "add", "origin", str(self.base / "a.git"))
@@ -597,27 +603,16 @@ class TestHooksRun(unittest.TestCase):
             self.assertEqual(expected, self.ran(root, "test"), change)
 
     def test_real_git_commit_is_blocked_by_installed_hook(self):
-        root = self.repo("a", lint="false")
-        bin_dir = self.base / "bin"
-        bin_dir.mkdir()
-        wrapper = bin_dir / "gin"
-        wrapper.write_text(f'#!/bin/sh\nexec python3 "{SCRIPTS / "gin"}" "$@"\n')
-        wrapper.chmod(0o755)
+        root, env = self.repo("a", lint="false"), self.gin_env()
         hooks.install(root)
         (root / "f.txt").write_text("y")
         git(root, "add", "-A")
-        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
         blocked = subprocess.run(["git", "commit", "-qm", "x"], cwd=root, env=env, capture_output=True, text=True)
         self.assertNotEqual(0, blocked.returncode)
         self.assertIn("lint failed", blocked.stderr)
 
     def test_real_git_push_runs_the_installed_hook(self):
-        bin_dir = self.base / "bin"
-        bin_dir.mkdir()
-        wrapper = bin_dir / "gin"
-        wrapper.write_text(f'#!/bin/sh\nexec python3 "{SCRIPTS / "gin"}" "$@"\n')
-        wrapper.chmod(0o755)
-        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        env = self.gin_env()
         for name, test, expected in (("ok", "true", 0), ("bad", "false", 1)):
             root = self.repo(name, test=test)
             remote = self.base / f"{name}.git"
