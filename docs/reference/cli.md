@@ -540,7 +540,7 @@ gin ship close   [same flags] [--actor ID] [--evidence COMMIT|PR-URL]
 
 The base branch is `--base`, else the `- **Base**:` line of the `## Integration` section of the workflow's approved plan, outside fenced code. Without either, it is `main` or `master`, whichever shares history with `HEAD`. A base that is not a local branch, or no base at all, exits 2 with `next: pass --base <branch>`.
 
-Each step prints one line: `ok`, `warn`, `skipped`, or `failed`, the step name, and a short detail; further lines are indented. A failed step adds `cause:`, `done:` (the steps that changed something or found it done, else `none`), and `next:`, and ends the run. `--format json` prints one object: `status` (`ok` or `failed`), `subcommand`, `context` (`workflow_id`, `epic`, `branch`, `base`, `worktree`, `modes`), `steps` (each with `name`, `status`, `detail`, `cause`, `next`), `done`, and `options`. On exit 2 the JSON object is `{"status": "error", "subcommand", "cause", "next", "steps"}`; text output prints `error:` and `next:` on stderr.
+Each step prints one line: `ok`, `warn`, `skipped`, or `failed`, the step name, and a short detail; further lines are indented. A failed step adds `cause:`, `done:` (the steps that changed something or found it done, else `none`), and `next:`, and ends the run. A failed step that applied some parts first is listed in `done:` with them, as in `repositories (apps/web)`. `--format json` prints one object: `status` (`ok` or `failed`), `subcommand`, `context` (`workflow_id`, `epic`, `branch`, `base`, `worktree`, `modes`), `steps` (each with `name`, `status`, `detail`, `cause`, `next`), `done`, and `options`. On exit 2 the JSON object is `{"status": "error", "subcommand", "cause", "next", "steps"}`; text output prints `error:` and `next:` on stderr.
 
 Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 a problem to fix before ship can run: bad arguments, no git checkout, no base branch, or invalid configuration. An unavailable tracker, an `implementation_complete` gate that is `unknown`, a `gin specs` usage error, or a missing `review-ledger.py` also exits 2.
 
@@ -551,7 +551,7 @@ A second run of the same subcommand finishes the work of a run that stopped. Eac
 `check` writes no commit, file, bead, or event, so it can run at any time. The one exception is a review ref that `review-ledger.py validate` fetches from `origin` when a review base is missing locally. The steps run in this order, and a warning never stops the run:
 
 1. `gate`: `implementation_complete`, read as `gin state` reads it. Unmet fails and names the open tracks; `unknown` exits 2 with the tracker cause. In team mode the lane gate replaces it.
-2. `hooks`: warns when a hook in [`gin hooks status`](#gin-hooks) is not `ok`, or when no verify command is configured and `verify.run_at` is not `host`. `next:` names `gin hooks install` for a hook and `set verify.checks (gin setup configure)` for the missing verify command.
+2. `hooks`: warns when a hook in [`gin hooks status`](#gin-hooks) is not `ok`, or when no verify command is configured and `verify.run_at` is not `host`. `next:` names `gin hooks install` for a hook and `set verify.checks (gin setup configure)` for the missing verify command. In a workspace it also reads each cloned child that has `verify.checks`, names the child before each hook, and names `gin hooks install --all-repos`.
 3. `review waivers`: warns with each `review_waivers` entry of `gin state` as a track closed without review, with its reason and actor.
 4. `acceptance`: with the Beads backend and a team member with the role `ba`, warns `no BA acceptance ([gin accept]) on <epic>` when no epic comment starts with `[gin accept]`. Otherwise it is skipped.
 5. `prep`: warns with each `prep` bead of the epic. A closed one is listed as closed without review, with its close reason; an open one as closed at close-out.
@@ -559,7 +559,7 @@ A second run of the same subcommand finishes the work of a run that stopped. Eac
 7. `sdd`: with `artifacts.layout: sdd`, runs `gin specs lint --change <epic> --against <base>` and `gin specs trace --change <epic>`. A `missing` requirement warns under `easy` rigor and fails under `standard` and `strict`.
 8. `qa`: with the SDD layout and `gin-qa` on PATH, runs `gin-qa cases check --change <epic> --format json`. Exit 1 fails with its findings; exit 2 skips the step with its message. Otherwise it is skipped as `QA check`.
 9. `lane plan`: in team mode, the lane plan check of `gin team check-plan`. It is skipped outside team mode and for a lane without a lane plan.
-10. `pending`: what `merge` or `pr` does before it integrates. It lists each `feat/<topic>-t<N>` branch with a worktree under `.planning/worktrees/` that `HEAD` does not contain yet, by `<N>`, and the archive of the epic's SDD change. `feat/<topic>` is the `Branch` line of the plan's `## Integration` section when it has that form, else the current branch when it has it. Without one, the step warns that the topic is unknown.
+10. `pending`: what `merge` or `pr` does before it integrates. It lists each `feat/<topic>-t<N>` branch with a worktree under `.planning/worktrees/` that `HEAD` does not contain yet, by `<N>`, and the archive of the epic's SDD change. `feat/<topic>` is the `Branch` line of the plan's `## Integration` section when it has that form, else the current branch when it has it. Without one, the step warns that the topic is unknown. In a workspace outside team mode it first names the child repositories of the plan, then the parent. A child that is not cloned, or a plan that is not in the checkout, makes it warn instead of exiting 2.
 11. `pull request`: the URL and state (`open`, `merged`, `closed`) of the branch's newest pull request on `team.host`, else GitHub. A merged one adds `next: gin ship close --evidence <pr-url>`.
 12. `options`: the workflow, epic, branch, base, worktree, and modes, then the options to present.
 
@@ -625,7 +625,7 @@ A failed close stops the step with `next: fix the tracker, then run the same gin
 
    `Optional: type /steward to have Claude watch this pull request's checks and comments.`
 
-`--branch` must be a valid branch name, `--title` must not be blank, and `--body-file` must be a file; otherwise the command exits 2 before any step runs. A failed `push` or `open` names the cause, and a second run pushes again and reuses the pull request that exists.
+`--branch` must be a valid branch name, `--title` must not be blank, and `--body-file` must be a file of UTF-8 text; otherwise the command exits 2 before any step runs. A failed `push` or `open` names the cause, and a second run pushes again and reuses the pull request that exists.
 
 ### `gin ship keep`
 
@@ -664,36 +664,51 @@ The merge commit must be on the base and made no earlier than the second of the 
 
 A failed proof changes no bead, branch, or worktree. When the commit cannot be tied to the feature branch, `next:` names `gin task close <epic> --reason "shipped: <merge commit>"`, or `gin record shipped` for a standalone bead.
 
-`--evidence` must be one of two things. It is a hash of 7 to 64 hexadecimal digits that resolves to a commit in the main checkout, or the URL of a pull request in the repository that `origin` names. A branch name, `HEAD`, and any other URL exit 2 before any step runs. A host CLI that cannot be asked exits 2 with `next: sign in to the host CLI, then run gin ship close again`. For a standalone bead, `--actor` is required as in `merge`.
+`--evidence` must be one of two things. It is a hash of 7 to 64 hexadecimal digits that resolves to a commit in the main checkout, or the URL of a pull request in the repository that `origin` names. A branch name, `HEAD`, and any other URL exit 2 before any step runs. A host CLI that cannot be asked exits 2 with `next: sign in to the host CLI, then run gin ship close again`. For a standalone bead, `--actor` is required as in `merge`. `--evidence` is given once, except in a workspace, where [Repositories of a workspace](#repositories-of-a-workspace) gives its form.
 
 ### Lanes in team mode
 
-In team mode `gin ship` delivers one lane of the epic in one pull request. The lane is `--lane`, else the lane whose branch is checked out. A lane branch is `feat/<topic>-<lane>`, where `<topic>` is the plan file name on the track beads' `Plan:` line, without its date. This is the name `gin team claim` gives the branch. A branch of no lane, or a `--lane` that no track names, exits 2. A standalone bead and an epic whose tracks have no `Plan: <path>, Track <N>` line have no lane: they ship as outside team mode, and only the close-out follows the rules below.
+In team mode `gin ship` delivers one lane of the epic in one pull request. The lane is `--lane`, else the lane whose branch is checked out. A branch of no lane, or a `--lane` that no track names, exits 2. A standalone bead and an epic whose tracks have no `Plan: <path>, Track <N>` line have no lane: they ship as outside team mode, and only the close-out follows the rules below.
+
+A track's lane is its `Lane:` line, else the lane of its lane plan path `<stem>.lane-<lane>.md`, else `t<N>`. A lane branch is `feat/<topic>-<lane>`, the name `gin team claim` gives it. `<topic>` is the name of the plan file on the track's `Plan:` line without its `YYYY-MM-DD-` prefix. For a lane plan it is the topic of its lead plan, and for an SDD plan `<change>/04-plan.md` the change folder name.
 
 - `gate` passes when the lane has a closed track that no merged pull request lists on its `Plan:` and `Tracks:` lines. Open tracks of the lane stay for a later pull request. For `close`, a closed track of the lane is enough. A host that cannot be asked exits 2.
 - `ledger` and `ledger cleanup` read the tracks of the lane only, and `integrate` merges no branch: the branches of other lanes stay apart.
-- `lane plan` runs when a track of the lane names a lane plan `<stem>.lane-<lane>.md` on its `Plan:` line. Any finding of the `gin team check-plan` checks fails the step.
-- In a workspace, `sdd` passes `--ref <repo>=<lane branch>` to `gin specs trace` for each lane in a child repository whose branch is not yet in the child's default branch.
+- `lane plan` runs when a track of the lane names a lane plan on its `Plan:` line. Any finding of the `gin team check-plan` checks fails the step.
 - With a `team.approvals.ship` policy, `merge` and `discard` fail at their only step, `ship policy`, with `next: choose the pr or keep option` and exit 1.
-- `pr` runs on the lane branch and opens the pull request with the CLI of `team.host`: `gh pr create`, `glab mr create --yes`, `gt pr create`, or `aws codecommit create-pull-request`. The title is `--title`, else `<epic title> (lane <lane>)`.
+- `pr` runs on the lane branch and opens the pull request with the CLI of `team.host`: `gh pr create`, `glab mr create --yes`, `gt pr create`, or `aws codecommit create-pull-request --output json`. The title is `--title`, else `<epic title> (lane <lane>)`.
 - The text of that pull request holds `Plan:`, `Tracks:` with the delivered track numbers, `Beads:`, and one line `<N>. <title> (<bead>)` per track under `## Tracks`. `--body-file` replaces that text. Without a lane, `--fill` fills what `--title` and `--body-file` leave out.
-- In team mode `handoff` prints `Needs ship approval: run gin team check --gate ship <pr-url> before merging.` instead of the `/steward` line.
+- In team mode `handoff` prints `Needs ship approval: run gin team check --gate ship <pr-url> before merging.` for each pull request it opened or reused, instead of the `/steward` line.
 - The close-out closes no bead and writes no `[gin ship]` comment, and says that the epic stays open for `gin team complete <epic>`. `prep` lists an open prep bead as staying open for `gin team complete`. For a standalone bead the close-out still records `shipped`, with the merge commit or the pull request URL that `close` proved.
-- `cleanup` removes the lane worktree `.planning/worktrees/<epic>-<lane>` of the main checkout only when the lane has no open track. A lane without a `Lane:` line uses the bead id there. The worktree `gin ship` runs in stays, and `next:` names `gin worktree cleanup`.
+- `cleanup` removes the lane worktree `.planning/worktrees/<epic>-<lane>` only when the lane has no open track. The lane `t<N>` of a track with neither a `Lane:` line nor a lane plan uses the bead id there. The worktree `gin ship` runs in stays, and `next:` names `gin worktree cleanup`.
+- While the lane has an open track, `cleanup` keeps the lane branch and names no command to delete it, because the next track is committed on it.
 - `close` ends with `team sync`. With `team.beads_sync.remote` set, it pulls and pushes the shared beads as [`gin team sync`](#gin-team) does; without it the step is skipped.
 
 With a ship policy, `close --evidence <commit>` for a standalone bead exits 2, because `shipped` then needs the pull request URL. `gin team check --gate ship`, the merge on the host, and `gin team complete` stay separate commands.
 
+In a workspace, `pr` and `close` run in the parent, on its `feat/<topic>`, with `--lane`; `close` also runs on the base. The lane's repository is the child that its tracks' `Repo:` names, else the parent. Its lane worktree is `.planning/worktrees/<epic>-<lane>` of the parent.
+
+- `pr` runs `lane pull request`: in the lane worktree, `host`, `evidence`, the push of the lane branch, and its pull request with the text above, in the lane's repository. A missing lane worktree fails with `next: gin team claim <bead>`.
+- `pr` then runs `archive` and `parent pull request`: in the parent, `host`, `evidence`, the push of `feat/<topic>`, and its pull request. Its title is the epic's title, and its text holds the `Plan:` and `Beads:` lines, never a `Tracks:` line, so it never counts as the delivery of a track. An open one is reused.
+- `close` runs `lane close`: `merged` and `cleanup` in the lane's repository, against its default branch. The close-out and `team sync` follow, as above.
+- `sdd` passes `--ref <repo>=<lane branch>` to `gin specs trace` for each lane in a child whose branch is not yet in the child's default branch.
+
+`merge` and `discard` exit 2 there, and `next:` names `gin ship pr --lane <name>`, or the reset and `gin worktree cleanup --repository` commands. `pr` and `close` exit 2 for an epic without a lane.
+
 ### Repositories of a workspace
 
-Outside team mode, a workspace ships one item per child repository that a track of the approved plan names in `Repo:`, in track order, then the parent. Each of these children must be cloned and workable, and a recorded approved plan must be in the checkout; otherwise the command exits 2. `clean tree` also checks each child.
+Outside team mode, a workspace ships one item per child repository that a track of the approved plan names in `Repo:`, in track order, then the parent. For `merge`, `pr`, and `close`, each of these children must be cloned and workable, and a recorded approved plan must be in the checkout; otherwise the command exits 2. `clean tree` also checks each child.
 
 - `merge` runs `repositories` after the checks and before the parent's `integrate`. In each child it checks out `feat/<topic>` and merges the track branches whose worktrees lie under the parent's `.planning/worktrees/`. It then runs `gin evidence run`, runs `base` and `merge` against the child's `default_branch`, and runs `cleanup`.
-- A failure in a child stops the run, and the detail lists the repositories already merged. They stay merged. A second run proves each child's merge as `merge` proves the parent's, and then runs only that child's `cleanup`.
-- The close-out reason is `shipped: <repo>:<merge commit>, ..., parent:<merge commit>`. For a standalone bead, `shipped` is recorded with one `--evidence` per repository and `parent:<merge commit>`.
+- A failure in a child stops the run, and the detail and `done:` list the repositories already merged. They stay merged. A second run proves each child's merge as `merge` proves the parent's, and then runs only that child's `cleanup`.
 - `pr` runs `pull requests` before the parent's `integrate`. In each child it merges the track branches into `feat/<topic>`, runs `host` and `evidence`, pushes, and opens the pull request with `gh pr create --fill`. The parent's pull request comes last, and `--title` and `--body-file` apply to it only.
+- `close` runs `repositories merged` after `gate`: it proves each child's merge as `merged` proves it in one repository, from the child's merged pull request or its `--evidence`. Nothing changes until every child and then the parent are proved.
+- `close` then runs `repositories cleanup`: in each child, `base` and `cleanup`. The parent's `cleanup` and the close-out follow.
+- The close-out reason is `shipped: <repo>:<merge commit>, ..., parent:<merge commit>`. For a standalone bead, `shipped` is recorded with one `--evidence` per repository and `parent:<merge commit>`.
 
-`close` and `discard` exit 2 in a workspace. In team mode inside a workspace, `merge`, `pr`, `discard`, and `close` exit 2. In both cases `check` and `keep` still run.
+In a workspace, `close` takes `--evidence <repo>:<merge commit>` once per child repository and `--evidence parent:<merge commit>`, each optional. A repository without one is looked up on the host. Any other value, a repeated repository, or a hash that does not resolve in that repository exits 2.
+
+`discard` exits 2 in a workspace, and `next:` names `gin worktree cleanup --repository` and the `git checkout` and `git branch -D` commands for each repository. `check` and `keep` run in every mode.
 
 ## `review-ledger.py`
 
