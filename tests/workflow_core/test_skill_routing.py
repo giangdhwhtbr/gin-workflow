@@ -574,6 +574,37 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertLess(step.index("typed"), step.index("--confirm discard"))
         self.assertEqual(1, ship.count("--confirm discard"))
 
+    def test_ship_skill_runs_a_refused_discard_only_after_the_typed_word(self):
+        step = line_with(read("skills/ship/SKILL.md"), "refused `discard`")
+        self.assertIn("typed the word `discard`", step)
+        self.assertIn("what they delete", step)
+
+    def test_ship_skill_splits_exit_1_from_exit_2(self):
+        ship = read("skills/ship/SKILL.md")
+        exit1 = line_with(ship, "On exit 1")
+        self.assertIn("do not retry", exit1)
+        exit2 = line_with(ship, "On exit 2")
+        for needle in ("`error:`", "`--base <branch>`", "`--actor <id>`", "never guess", "every later `gin ship` command"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, exit2)
+
+    def test_ship_skill_names_the_refusals_by_exit_code(self):
+        refusal = line_with(read("skills/ship/SKILL.md"), "`choose the pr or keep option`")
+        self.assertIn("exit 1", refusal)
+        self.assertIn("exit 2", refusal)
+
+    def test_ship_skill_says_how_close_differs_in_other_modes(self):
+        close = line_with(read("skills/ship/SKILL.md"), "gin ship close")
+        self.assertIn("`<repo>:<merge commit>`", close)
+        self.assertIn("`parent:<merge commit>`", close)
+        self.assertIn("`--lane <name>`", close)
+
+    def test_ship_skill_claims_no_suite_run_and_has_no_bold_labels(self):
+        ship = read("skills/ship/SKILL.md")
+        self.assertNotIn("run the test suite", ship)
+        self.assertNotIn("**", ship)
+        self.assertNotIn(" PR", ship.replace("Create a PR", "").replace("a PR`", ""))
+
     def test_team_review_needs_no_pull_request(self):
         team = read("skills/team/SKILL.md")
         review = team[team.index("## review"):team.index("## ship")]
