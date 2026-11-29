@@ -988,7 +988,7 @@ class SetupCliTests(unittest.TestCase):
             self.assertEqual({"installed": CLI_VERSION, "required": None, "status": "none"},
                              missing["checks_details"]["version"])
             self.assertIn("version: no .ginrc; run gin setup update --approve", missing["actions"])
-            self.assertIn(f"version: gin-qa 9.9.9 differs from gin {CLI_VERSION}; run ./install.sh --plugin gin-qa",
+            self.assertIn(f"version: gin-qa 9.9.9 differs from gin {CLI_VERSION}; update the gin-qa plugin",
                           missing["actions"])
             self.assertNotIn("version", missing["checks"])
             self.assertEqual(payload["status"], missing["status"])
