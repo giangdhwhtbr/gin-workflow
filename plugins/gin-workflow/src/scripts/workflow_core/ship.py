@@ -540,8 +540,24 @@ def clean_main_checkout(context: Context) -> StepResult:
     return _uncommitted((context.main_root,))
 
 
+def _recorded_branch(context: Context) -> str:
+    """The branch the workflow's latest `orchestration.ready` evidence (`<beads>; <worktree>; <branch>`) names; "" when
+    it names none or no valid branch."""
+    if "recorded branch" not in context.found:
+        ready = [event for event in _events(context.main_root)
+                 if event.workflow_id == context.workflow_id and event.event_type == "orchestration.ready"]
+        parts = str((ready[-1].payload or {}).get("evidence", "")).split(";") if ready else []
+        name = parts[2].strip() if len(parts) == 3 else ""
+        checked = _git(context.main_root, "check-ref-format", "--branch", name) if name not in ("", "none") else None
+        context.found["recorded branch"] = name if checked is not None and checked.returncode == 0 else ""
+    return context.found["recorded branch"]
+
+
 def _feature(context: Context) -> str:
-    """The feature branch: `feat/<topic>`, else the current branch; on the base, a standalone bead's `feat/<bead>`."""
+    """The feature branch the workflow recorded; else `feat/<topic>`, else the current branch; on the base, a
+    standalone bead's `feat/<bead>`."""
+    if recorded := _recorded_branch(context):
+        return recorded
     if context.topic:
         return f"feat/{context.topic}"
     return f"feat/{context.epic}" if context.standalone and context.branch == context.base else context.branch
@@ -974,14 +990,17 @@ def close_out_with(context: Context, evidence: str) -> StepResult:
     return StepResult("close out", "warn" if warnings else "ok", "\n".join(lines))
 
 
+def _by_hand(context: Context) -> str:
+    """The commands that finish a ship by hand when no merge commit can be proved."""
+    return (f"gin record shipped --workflow-id {context.workflow_id} --evidence <merge commit> --actor <id>"
+            if context.standalone else f'gin task close {context.epic} --reason "shipped: <merge commit>"')
+
+
 def close_out(context: Context) -> StepResult:
     if not (commit := merge_commit(context)):
         return StepResult("close out", "failed", "no merge commit",
                           cause=f"neither the history nor the reflog of {context.base} shows a merge of "
-                                f"{_feature(context)}",
-                          next=f"gin record shipped --workflow-id {context.workflow_id} --evidence <merge commit> "
-                               "--actor <id>" if context.standalone
-                          else f'gin task close {context.epic} --reason "shipped: <merge commit>"')
+                                f"{_feature(context)}", next=_by_hand(context))
     return close_out_with(context, context.found.get("evidence", commit))
 
 
@@ -1132,9 +1151,14 @@ def open_pull_request(context: Context) -> StepResult:
     return StepResult("open", "ok", "\n".join([*old, f"opened {url}"]))
 
 
+def _origin_on_github(context: Context) -> bool:
+    origin = _git(context.worktree, "remote", "get-url", "origin")
+    return origin.returncode == 0 and adapter("github").repo_id(origin.stdout.strip()).startswith("github.com/")
+
+
 def handoff(context: Context) -> StepResult:
-    """The `/steward` line, only on GitHub, outside team mode, with the review ledger off."""
-    if _host(context) == "github" and context.team is None and not context.ledger:
+    """The `/steward` line, only on GitHub (the host and `origin`), outside team mode, with the review ledger off."""
+    if _host(context) == "github" and context.team is None and not context.ledger and _origin_on_github(context):
         return StepResult("handoff", "ok", STEWARD_LINE)
     return StepResult("handoff", "skipped", "no further suggestion")
 
@@ -1147,59 +1171,137 @@ def _resolved_commit(context: Context, text: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def _pull_request_branch(context: Context) -> str:
-    head = _head_branch(context)
-    return head if head and head != context.base else _feature(context)
+def close_branch(context: Context) -> StepResult:
+    """`close`: HEAD is the feature branch, or the base when the feature branch is gone; never another branch."""
+    feature = _feature(context)
+    if feature == context.base:
+        return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
+                          cause="the feature branch is unknown",
+                          next="run gin ship close from the feature branch checkout")
+    if context.branch in (feature, context.base):
+        return StepResult("branch", "ok", context.branch)
+    return StepResult("branch", "failed", f"HEAD is on {context.branch or 'a detached HEAD'}",
+                      cause=f"close runs on {feature} or on {context.base}",
+                      next=f"run gin ship close from the {feature} checkout")
 
 
 def _unproven(detail: str, cause: str, next_step: str) -> StepResult:
     return StepResult("merged", "failed", detail, cause=cause, next=next_step)
 
 
+def _advance_base(context: Context) -> StepResult:
+    """Bring the base up to its upstream without moving HEAD of the main checkout: on the base `git pull --ff-only`
+    as `merge` does; elsewhere a fetch into the base ref, which git refuses unless it fast-forwards. Without an
+    upstream nothing is fetched."""
+    root, target = context.main_root, context.base
+    if _git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() == target:
+        return base(context)
+    remote = _git(root, "config", "--get", f"branch.{target}.remote").stdout.strip()
+    ref = _git(root, "config", "--get", f"branch.{target}.merge").stdout.strip()
+    if not remote or not ref:
+        return StepResult("merged", "ok", f"no upstream for {target}, fetch skipped")
+    fetched = subprocess.run(["git", "fetch", "-q", remote, f"{ref}:refs/heads/{target}"], cwd=root, text=True,
+                             check=False, capture_output=True, stdin=subprocess.DEVNULL,
+                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if fetched.returncode:
+        return _unproven(f"{target} cannot fast-forward to {remote}", (fetched.stderr or fetched.stdout).strip(),
+                         f"decide how to update {target}, then run gin ship close again")
+    return StepResult("merged", "ok", f"fast-forwarded {target} from {remote}")
+
+
+def _hosted(context: Context, feature: str) -> tuple[team_host.PrInfo | None, StepResult | None]:
+    """The pull request of the feature branch, read in full: the newest one of the branch, which `--evidence <url>`
+    must be. (None, failure) when the host knows none or the URL names another."""
+    host, url = _host(context), context.evidence or ""
+    try:
+        newest = team_host.pr_for_branch(host, feature, context.worktree)
+        if newest is None:
+            return None, _unproven(f"no pull request for {feature}", "close runs after the merge on the host",
+                                   "merge the pull request on the host, then run gin ship close again; after a "
+                                   "local merge pass --evidence <merge commit>")
+        if url and newest.url.rstrip("/") != url.rstrip("/"):
+            return None, _unproven(f"{url} is not the pull request of {feature}",
+                                   f"the pull request of {feature} is {newest.url}",
+                                   f"pass --evidence {newest.url}, or the merge commit")
+        return team_host.fetch_pr(newest.url, host, context.worktree), None
+    except (team_host.HostUnavailable, ValueError) as error:
+        raise ShipError(f"the host was not asked: {error}",
+                        "sign in to the host CLI, then run gin ship close again") from error
+
+
+def _gone_branch_merge(context: Context, feature: str, commit: str) -> bool:
+    """With the feature branch gone: `commit` is the merge the reflog of the base records for it, or the merge commit
+    of its merged pull request."""
+    if _merged_by_reflog(context, feature) == commit:
+        return True
+    try:
+        newest = team_host.pr_for_branch(_host(context), feature, context.worktree)
+    except (team_host.HostUnavailable, ValueError):
+        return False
+    return newest is not None and newest.merged and newest.merge_commit == commit
+
+
+def _outside_the_merge(context: Context, feature: str, commit: str, hosted: team_host.PrInfo | None
+                       ) -> StepResult | None:
+    """The failure when `commit` is not shown to merge the feature branch; None when it is."""
+    root = context.main_root
+    tip = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{feature}").stdout.strip()
+    if hosted is not None and not hosted.head_sha:
+        return _unproven(f"{hosted.url} reports no head commit", f"the host gave no commit to compare with {feature}",
+                         "wait until the host reports it, then run gin ship close again")
+    if not tip:
+        if hosted is None and not _gone_branch_merge(context, feature, commit):
+            return _unproven(f"{commit[:12]} is not shown to merge {feature}",
+                             f"{feature} is gone, and neither the reflog of {context.base} nor its merged pull "
+                             "request names that commit", _by_hand(context))
+        return None
+    if _git(root, "merge-base", "--is-ancestor", tip, commit).returncode and not (hosted and hosted.head_sha == tip):
+        return _unproven(f"{feature} holds commits the merge does not contain",
+                         f"{feature} is at {tip[:12]}, and {commit[:12]} does not contain it; the pull request "
+                         "head is not that tip either" if hosted else
+                         f"{feature} is at {tip[:12]}, and {commit[:12]} does not contain it",
+                         "push or discard those commits, then run gin ship close again; after a squash merge run "
+                         "gin ship close --evidence <pr-url>")
+    return None
+
+
 def merged(context: Context) -> StepResult:
-    """`close`: prove the merge before anything changes. Either a merge commit that the base holds after the
-    fast-forward, or a pull request the host reports merged whose merge commit the base holds, from `--evidence` or
-    the branch's own. Nothing else counts: not a branch name, a deleted branch, or a tip that the base contains."""
-    evidence = context.evidence or ""
+    """`close`: prove that the workflow's feature branch was merged before anything changes. The proof is a merge
+    commit of the base that contains the branch tip, or, once the branch is gone, the one its reflog or merged pull
+    request names; or the merged pull request of the branch, `--evidence` or the host's newest, whose head is the
+    tip. A merge commit must be on the base after the fast-forward and no older than the workflow."""
+    feature, evidence = _feature(context), context.evidence or ""
     commit = "" if "://" in evidence else _resolved_commit(context, evidence)
     hosted = None
-    branch = _pull_request_branch(context)
     if not commit:
-        try:
-            hosted = (team_host.fetch_pr(evidence, _host(context), context.worktree) if evidence
-                      else team_host.pr_for_branch(_host(context), branch, context.worktree))
-        except (team_host.HostUnavailable, ValueError) as error:
-            raise ShipError(f"the host was not asked: {error}",
-                            "sign in to the host CLI, or pass --evidence <merge commit>") from error
-        if hosted is None:
-            return _unproven(f"no pull request for {branch}", "close runs after the merge on the host",
-                             "merge the pull request, or pass --evidence <merge commit|pull request URL>")
-        if hosted.state != "merged":
+        hosted, failure = _hosted(context, feature)
+        if failure is not None:
+            return failure
+        if not hosted.merged:
             return _unproven(f"{hosted.url} is {hosted.state}", "close runs after the merge on the host",
                              f"merge {hosted.url} on the host, then run gin ship close again")
         commit = hosted.merge_commit
         if not commit:
             return _unproven(f"{hosted.url} reports no merge commit",
-                             f"the host gave no commit to look for on {context.base}", "pass --evidence <merge commit>")
-    updated = base(context)
+                             f"the host gave no commit to look for on {context.base}",
+                             "wait until the host reports it, then run gin ship close again")
+    on_base = _git(context.main_root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() == context.base
+    updated = _advance_base(context)
     if updated.status == "failed":
         return updated
-    root = context.main_root
-    if _git(root, "merge-base", "--is-ancestor", commit, context.base).returncode:
+    if _git(context.main_root, "merge-base", "--is-ancestor", commit, context.base).returncode:
         return _unproven(f"{commit[:12]} is not on {context.base}", f"{context.base} does not hold that commit",
                          f"pull the merge into {context.base}, or pass the merge commit that {context.base} holds")
     if not _since_start(context, commit):
         return _unproven(f"{commit[:12]} was made before the workflow started",
                          "an older merge is no evidence of this work", "pass the merge commit of this work")
-    tip = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip() \
-        if branch != context.base else ""
-    if tip and _git(root, "merge-base", "--is-ancestor", tip, commit).returncode \
-            and not (hosted is not None and hosted.head_sha in ("", tip)):
-        return _unproven(f"{branch} holds commits the merge does not contain",
-                         f"{branch} is at {tip[:12]}, and {commit[:12]} does not contain it",
-                         "push or discard those commits, then run gin ship close again")
+    if (failure := _outside_the_merge(context, feature, commit, hosted)) is not None:
+        return failure
+    if not on_base and (switched := base(context)).status == "failed":
+        return switched  # the proof held; cleanup needs the base checked out
     context.found["merge commit"] = commit
-    context.found["evidence"] = (hosted.url or evidence) if hosted is not None else commit
+    context.found["evidence"] = (hosted.url if hosted is not None else "") or (evidence if "://" in evidence else "") \
+        or commit
     return StepResult("merged", "ok", f"{commit} is on {context.base}" + (f" ({hosted.url})" if hosted else ""))
 
 
@@ -1214,7 +1316,7 @@ PR_STEPS: tuple[Step, ...] = (clean_tree, pr_branch, gate, *(step for step in CH
                                                              if step not in (gate, options)),
                               integrate, archive, host_cli, evidence, push, open_pull_request, handoff)
 # `gate` runs first, so open tracks stop `close` before anything changes; `merged` then proves the merge.
-CLOSE_STEPS: tuple[Step, ...] = (clean_tree, gate, merged, cleanup, close_out)
+CLOSE_STEPS: tuple[Step, ...] = (clean_tree, close_branch, gate, merged, cleanup, close_out)
 DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, discard)
 CONFIRMED_DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, reset, remove)
 SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "pr": PR_STEPS,
@@ -1227,7 +1329,8 @@ CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep"
 
 def applied(results: Sequence[StepResult]) -> list[str]:
     """Names of the steps that changed something, or found it already done; a check step changes nothing."""
-    return [result.name for result in results if result.status in ("ok", "warn") and result.name not in CHECK_NAMES]
+    return [result.name for result in results if result.status in ("ok", "warn")
+            and (result.name not in CHECK_NAMES or result.detail.startswith("created "))]
 
 
 def run_steps(context: Context, steps: Sequence[Step], emit: Callable[[StepResult], None]
@@ -1282,7 +1385,7 @@ def _check_evidence(context: Context) -> None:
     if "://" not in text:
         if not _resolved_commit(context, text):
             raise ShipError("--evidence is neither a commit hash that resolves nor a pull request URL",
-                            "pass the merge commit hash or the pull request URL")
+                            "git fetch the base, then pass the merge commit hash or the pull request URL")
         return
     origin = _git(context.worktree, "remote", "get-url", "origin")
     if origin.returncode:
