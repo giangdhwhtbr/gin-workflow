@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
 import functools
 import io
 import json
@@ -64,6 +65,7 @@ class Context:
     run_at: str
     backend: str               # "beads" | "markdown"
     actor: str = ""            # --actor, else git config user.email
+    found: dict[str, str] = field(default_factory=dict)  # what a step finds for later steps of the run: "merge commit"
 
 
 @dataclass(frozen=True)
@@ -264,17 +266,23 @@ def _closed_tracks(context: Context) -> list[str]:
     return [str(track["id"]) for track in tracks if track.get("status") == "closed" and not is_prep(track)]
 
 
+def _waived(context: Context) -> set[str]:
+    return {str(entry.get("task_id")) for entry in context.state.get("review_waivers") or ()}
+
+
 def _reviewed_beads(context: Context) -> list[str]:
     """Closed tracks that are neither waived nor prep."""
-    waived = {entry.get("task_id") for entry in context.state.get("review_waivers") or ()}
+    waived = _waived(context)
     return [bead for bead in _closed_tracks(context) if bead not in waived]
 
 
 def _ledger_cleanup_commit(context: Context) -> str:
-    """The commit of `ledger cleanup` on the feature branch since the base; "" before it ran."""
-    found = _git(context.worktree, "log", "-n", "1", "--format=%H", "-F",
-                 f"--grep={LEDGER_CLEANUP.format(epic=context.epic)}", f"{context.base}..HEAD")
-    return found.stdout.strip() if found.returncode == 0 else ""
+    """The commit of `ledger cleanup` while the ledgers are gone at HEAD: the newest commit since the base that touches
+    `.planning/reviews/` has its subject. "" before the cleanup, and after a commit such as its revert."""
+    found = _git(context.worktree, "log", "-n", "1", "--format=%H %s", f"{context.base}..HEAD", "--",
+                 ".planning/reviews/")
+    commit, _, subject = found.stdout.strip().partition(" ")
+    return commit if found.returncode == 0 and subject == LEDGER_CLEANUP.format(epic=context.epic) else ""
 
 
 def _changed_outside(context: Context, *revisions: str) -> list[str]:
@@ -305,10 +313,10 @@ def ledger(context: Context) -> StepResult:
     approved: dict[str, str] = {}
     # Until `integrate` merges a track branch, the track's ledger is only in its worktree.
     pending = track_branches(context)
-    homes = {tree.path.name: tree.path for _, tree in _track_worktrees(context) if tree.branch in pending}
+    homes = {tree.path.name: tree for _, tree in _track_worktrees(context) if tree.branch in pending}
     for bead in beads:
         for argv in (["validate", "--bead-id", bead, "--in-history"], ["render", "--bead-id", bead, "--check"]):
-            done = _review_ledger(homes.get(bead, context.worktree), argv)
+            done = _review_ledger(homes[bead].path if bead in homes else context.worktree, argv)
             if done.returncode:
                 return StepResult("ledger", "failed", f"{bead}: review-ledger.py {argv[0]} failed",
                                   cause=(done.stderr or done.stdout).strip(),
@@ -319,8 +327,11 @@ def ledger(context: Context) -> StepResult:
     if not approved:
         return StepResult("ledger", "warn", f"validated {', '.join(beads)}; no approved commit was found, so the path "
                                             "rule was not applied")
-    # Only commits no approved commit contains are judged, on HEAD and on the track branches still to merge.
-    if outside := _changed_outside(context, "HEAD", *pending, "--not", *approved):
+    # Only commits no approved commit contains are judged, on HEAD and on the track branches still to merge. The
+    # branch of a waived or prep bead has no approved commit; its tip is left out instead.
+    unreviewed = _waived(context) | {str(child.get("id")) for child in context.children if is_prep(child)}
+    exempt = [tree.branch for bead, tree in homes.items() if bead in unreviewed]
+    if outside := _changed_outside(context, "HEAD", *pending, "--not", *approved, *exempt):
         newest = _git(context.worktree, "rev-list", "--topo-order", "-n", "1", *approved).stdout.strip()
         return StepResult("ledger", "failed", "a change after the last approval",
                           cause=f"changed after approval: {', '.join(outside)}",
@@ -521,17 +532,51 @@ def _exists(root: Path, branch: str) -> bool:
     return bool(branch) and _git(root, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
 
 
-def merge_commit(context: Context) -> str:
-    """The base commit whose reflog entry records the merge of the feature branch; "" while the base lacks a commit
-    of the feature branch, or when no such entry exists."""
-    feature = _feature(context)
-    if not feature or feature == context.base or _exists(context.main_root, feature) and \
-            _git(context.main_root, "merge-base", "--is-ancestor", feature, context.base).returncode:
+def _merged_by_history(context: Context, feature: str) -> str:
+    """The first commit on the base's first-parent line that contains the feature tip: the tip itself after a
+    fast-forward. "" while the base lacks a commit of the feature branch."""
+    root = context.main_root
+    if _git(root, "merge-base", "--is-ancestor", feature, context.base).returncode:
         return ""
+    tip = _git(root, "rev-parse", feature).stdout.strip()
+    line = _git(root, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{tip}..{context.base}").stdout
+    oldest = line.split()[0] if line.split() else ""
+    return tip if not oldest or _git(root, "rev-parse", f"{oldest}^").stdout.strip() == tip else oldest
+
+
+def _workflow_start(context: Context) -> float | None:
+    """When the workflow's latest plan approval or orchestration was recorded, in seconds; None without either."""
+    times = [datetime.fromisoformat(event.timestamp.replace("Z", "+00:00")).timestamp()
+             for event in _events(context.main_root) if event.workflow_id == context.workflow_id and (
+                 event.event_type == "orchestration.ready" or event.event_type == "approval.recorded"
+                 and (event.payload or {}).get("action") == "plan_approved")]
+    return max(times) if times else None
+
+
+def _merged_by_reflog(context: Context, feature: str) -> str:
+    """The newest reflog entry of the base that records the merge of the deleted feature branch, made after the
+    workflow started, so an older merge of a branch with the same name never counts."""
     entries = (f"merge {feature}:", f"commit (merge): Merge branch '{feature}'")
-    log = _git(context.main_root, "log", "-g", "--format=%H %gs", f"refs/heads/{context.base}")
-    return next((line.split(" ", 1)[0] for line in log.stdout.splitlines()
-                 if line.partition(" ")[2].startswith(entries)), "")
+    start = _workflow_start(context)
+    log = _git(context.main_root, "log", "-g", "--date=unix", "--format=%H %gd %gs", f"refs/heads/{context.base}")
+    for line in log.stdout.splitlines():
+        commit, selector, subject = (line.split(" ", 2) + ["", ""])[:3]
+        when = selector.rpartition("@{")[2].rstrip("}")
+        # The reflog counts whole seconds: an entry in the second the workflow started counts.
+        if subject.startswith(entries) and when.isdigit() and (start is None or int(when) >= int(start)):
+            return commit
+    return ""
+
+
+def merge_commit(context: Context) -> str:
+    """The base commit that merged the feature branch; "" while it is not merged. The history shows it while the
+    branch exists, and the reflog of the base once it is deleted. The first one found holds for the rest of the run."""
+    feature = _feature(context)
+    if "merge commit" in context.found or not feature or feature == context.base:
+        return context.found.get("merge commit", "")
+    if commit := (_merged_by_history if _exists(context.main_root, feature) else _merged_by_reflog)(context, feature):
+        context.found["merge commit"] = commit
+    return commit
 
 
 def before_merge(step: Step) -> Step:
@@ -740,6 +785,7 @@ def merge(context: Context) -> StepResult:
                           next=f"resolve the conflicts in {context.main_root} and commit, or git merge --abort; "
                                "then run gin ship merge again")
     commit = merge_commit(context) or _git(context.main_root, "rev-parse", "HEAD").stdout.strip()
+    context.found["merge commit"] = commit
     return StepResult("merge", "ok", f"merged {feature} into {context.base} at {commit}")
 
 
@@ -786,10 +832,13 @@ def _removal(name: str, changed: Sequence[str], left: Sequence[str], remedy: str
 
 
 def cleanup(context: Context) -> StepResult:
-    """Remove the track worktrees, then delete the merged feature branch with `git branch -d`."""
+    """Remove the track worktrees, then delete the merged feature branch with `git branch -d`. Without a known merge
+    commit the branch stays, so a later run can still find the merge."""
     removed, left, failure = _remove_worktrees(context, "cleanup")
     if failure is not None:
         return failure
+    if not merge_commit(context) and _exists(context.main_root, _feature(context)):
+        return _removal("cleanup", removed, [*left, f"left {_feature(context)}: no merge commit is known"], "")
     deleted, held, remedy = _delete_branch(context, "-d")
     return _removal("cleanup", [*removed, *deleted], [*left, *held], remedy)
 
@@ -808,8 +857,6 @@ def _record_shipped(context: Context, evidence: str) -> tuple[str, str]:
     """`gin record shipped` in process, its output captured: (what it recorded, "") or ("", why it failed)."""
     from .lifecycle_cli import main as lifecycle_main
 
-    if not context.actor:
-        raise ShipError("record shipped needs an actor, and git config user.email is empty", "pass --actor <id>")
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = lifecycle_main(["record", "shipped", "--workflow-id", context.workflow_id, "--evidence", evidence,
@@ -891,8 +938,11 @@ def close_out_with(context: Context, evidence: str) -> StepResult:
 def close_out(context: Context) -> StepResult:
     if not (commit := merge_commit(context)):
         return StepResult("close out", "failed", "no merge commit",
-                          cause=f"the reflog of {context.base} records no merge of {_feature(context)}",
-                          next="gin ship close --evidence <merge commit>")
+                          cause=f"neither the history nor the reflog of {context.base} shows a merge of "
+                                f"{_feature(context)}",
+                          next=f"gin record shipped --workflow-id {context.workflow_id} --evidence <merge commit> "
+                               "--actor <id>" if context.standalone
+                          else f'gin task close {context.epic} --reason "shipped: <merge commit>"')
     return close_out_with(context, commit)
 
 
@@ -997,6 +1047,21 @@ def _text_emitter() -> Callable[[StepResult], None]:
     return emit
 
 
+def refuse(context: Context, subcommand: str) -> None:
+    """What `merge` or `discard` cannot run, refused before any step changes anything."""
+    if subcommand not in ("merge", "discard"):
+        return
+    # simplified: Track 4 gives team mode and a workspace their own merge, discard, and close-out; until then the
+    # solo close-out must never close a team epic or prep bead.
+    mode = "team mode" if context.team is not None else "a workspace" if context.space is not None else ""
+    if mode:
+        raise ShipError(f"gin ship {subcommand} does not handle {mode}",
+                        f"ship {mode} by the steps of the ship skill; gin ship check and gin ship keep still run")
+    if subcommand == "merge" and context.standalone and not context.actor:
+        raise ShipError("recording shipped for a standalone bead needs an actor, and git config user.email is empty",
+                        "pass --actor <id>")
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--workflow-id", default="default-workflow")
@@ -1025,6 +1090,7 @@ def main(argv: Sequence[str]) -> int:
     results: list[StepResult] = []
     try:
         context = resolve_context(Path(args.repository) if args.repository is not None else Path.cwd(), args)
+        refuse(context, args.subcommand)
         steps = CONFIRMED_DISCARD_STEPS if getattr(args, "confirm", None) else SUBCOMMANDS[args.subcommand]
         results, code = run_steps(context, steps, results.append if as_json else _text_emitter())
     except (ShipError, ConfigValidationError, specs.SpecsError, OSError) as error:

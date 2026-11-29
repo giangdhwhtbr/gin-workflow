@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -96,11 +98,11 @@ class ShipCheckCase(unittest.TestCase):
         return result
 
     def event(self, event_type: str, payload: dict, workflow: str = WORKFLOW, task_id: str | None = None,
-              actor: str = "user") -> None:
+              actor: str = "user", timestamp: str | None = None) -> None:
         store = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl")
         store.path.parent.mkdir(parents=True, exist_ok=True)
         store.append(WorkflowEvent.create(event_type=event_type, workflow_id=workflow, payload=payload,
-                                          task_id=task_id, actor=actor))
+                                          task_id=task_id, actor=actor, timestamp=timestamp))
 
     def record(self, workflow: str) -> None:
         self.event("requirement.confirmed", {"evidence": ".planning/specs/2026-11-29-login-design.md"}, workflow)
@@ -457,6 +459,18 @@ class TestLedger(ShipCheckCase):
         self.assertNotIn("src/t1.py", step["cause"])
 
 
+    def test_ledger_excludes_a_waived_track_in_a_worktree(self):
+        waived = worktrees.create(self.root, f"{EPIC}.1", "feat/login-t1", "feat/login")
+        self.write("src/t1.py", "# waived\n", waived)
+        self.commit("feat: waived track", waived)
+        self.event("review.waived", {"reason": "docs only"}, task_id=f"{EPIC}.1")
+        approved = worktrees.create(self.root, f"{EPIC}.2", "feat/login-t2", "feat/login")
+        self.approve(f"{EPIC}.2", "src/t2.py", cwd=approved)
+        self.close(f"{EPIC}.1", f"{EPIC}.2")
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("ok", self.step(payload, "ledger")["status"])
+
     def test_ledger_warns_without_an_approved_commit(self):
         self.close(f"{EPIC}.1", f"{EPIC}.2")
         passed = subprocess.CompletedProcess([], 0, "validated\n", "")
@@ -808,7 +822,90 @@ class TestMerge(ShipMergeCase):
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
 
+    def resolved_conflict(self) -> str:
+        """A merge stopped by a conflict and committed by hand with a message of its own; HEAD back on the feature."""
+        git(self.root, "checkout", "-q", "main")
+        self.write("src/app.py", "print('main')\n")
+        self.commit("fix: on main")
+        git(self.root, "checkout", "-q", "feat/login")
+        self.write("src/app.py", "print('feature')\n")
+        self.commit("feat: on the feature")
+        code, out, _ = self.merge()
+        self.assertEqual(1, code, out)
+        self.write("src/app.py", "print('resolved')\n")
+        resolved = self.commit("Resolve the login merge")
+        git(self.root, "checkout", "-q", "feat/login")
+        return resolved
+
+    def test_merge_resumes_after_a_conflict_committed_by_hand(self):
+        resolved = self.resolved_conflict()
+        for _ in range(2):
+            code, payload = self.merge_json()
+            self.assertEqual(0, code, payload)
+            self.assertEqual(("closed", f"shipped: {resolved}"),
+                             tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
+
+    def test_merge_resumes_without_reflogs(self):
+        git(self.root, "config", "core.logAllRefUpdates", "false")
+        shutil.rmtree(self.root / ".git/logs")
+        resolved = self.resolved_conflict()
+        code, payload = self.merge_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(("closed", f"shipped: {resolved}"),
+                         tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
+
+    def test_cleanup_and_close_out_without_a_merge_commit(self):
+        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": (ship.cleanup, ship.close_out)}):
+            code, payload = self.merge_json()
+        self.assertEqual(1, code, payload)
+        cleanup = self.step(payload, "cleanup")
+        self.assertEqual("warn", cleanup["status"])
+        self.assertIn("left feat/login: no merge commit is known", cleanup["detail"])
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+        close = self.step(payload, "close out")
+        self.assertEqual("failed", close["status"])
+        self.assertEqual(f'gin task close {EPIC} --reason "shipped: <merge commit>"', close["next"])
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_an_older_merge_of_the_same_branch_closes_no_new_epic(self):
+        code, payload = self.merge_json()
+        self.assertEqual(0, code, payload)
+        self.task("create", "--id", "ep2", "--title", "Login again", "--type", "epic")
+        self.task("create", "--parent", "ep2", "--title", "Form")
+        self.task("close", "ep2.1", "--reason", "done")
+        later = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z")
+        self.event("approval.recorded", {"action": "plan_approved", "decision": {"status": "approved"},
+                                         "evidence": PLAN}, "wf2", timestamp=later)
+        self.event("orchestration.ready", {"epic": "ep2", "evidence": "ep2.1; none; feat/login"}, "wf2",
+                   timestamp=later)
+        code, out, _ = self.merge(workflow="wf2")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on main", out)
+        self.assertEqual("open", self.bead("ep2")["status"])
+
+
 class TestCloseOut(ShipMergeCase):
+    def standalone(self) -> None:
+        """The standalone bead `solo` of the workflow `solo`, closed, on `feat/solo` with one commit."""
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/solo"}, "solo")
+        git(self.root, "checkout", "-q", "-b", "feat/solo", "main")
+        self.write("src/typo.py", "# fixed\n")
+        self.commit("fix: the typo")
+
+    def test_standalone_merge_without_an_actor_exits_2(self):
+        self.standalone()
+        main = git(self.root, "rev-parse", "main")
+        git(self.root, "config", "--unset", "user.email")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            code, out, err = self.merge(workflow="solo")
+        self.assertEqual(2, code, out + err)
+        self.assertEqual("", out)
+        self.assertIn("next: pass --actor <id>", err)
+        self.assertEqual(main, git(self.root, "rev-parse", "main"))
+        self.assertEqual("feat/solo", git(self.root, "branch", "--show-current"))
+
     def test_close_out_prep_reason(self):
         self.task("create", "--parent", EPIC, "--title", "Spike", "--labels", "prep")
         self.task("create", "--parent", EPIC, "--title", "Mockup", "--labels", "prep")
@@ -832,12 +929,7 @@ class TestCloseOut(ShipMergeCase):
         self.assertTrue(self.step(payload, "close out")["detail"].startswith("already done"), payload)
 
     def test_close_out_records_shipped_for_a_standalone_bead(self):
-        self.task("create", "--id", "solo", "--title", "Fix the typo")
-        self.task("close", "solo", "--reason", "done")
-        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/solo"}, "solo")
-        git(self.root, "checkout", "-q", "-b", "feat/solo", "main")
-        self.write("src/typo.py", "# fixed\n")
-        self.commit("fix: the typo")
+        self.standalone()
         code, payload = self.merge_json("--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(0, code, payload)
         merged = git(self.root, "rev-parse", "main")
@@ -850,6 +942,31 @@ class TestCloseOut(ShipMergeCase):
         code, payload = self.merge_json(workflow="solo")
         self.assertEqual(0, code, payload)
         self.assertIn("already done", self.step(payload, "close out")["detail"])
+
+
+class TestModesNotHandled(ShipMergeCase):
+    def refused(self, mode: str) -> None:
+        main = git(self.root, "rev-parse", "main")
+        for argv in (("merge",), ("discard", "--confirm", "discard")):
+            code, out, err = self.ship(*argv)
+            self.assertEqual(2, code, out + err)
+            self.assertIn(f"error: gin ship {argv[0]} does not handle {mode}", err)
+            self.assertEqual("", out)
+        self.assertEqual(0, self.ship("keep")[0])
+        self.assertEqual(main, git(self.root, "rev-parse", "main"))
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_merge_and_discard_refuse_team_mode(self):
+        self.write_config(SUITE + BA_TEAM)
+        self.commit("chore: team mode")
+        self.refused("team mode")
+
+    def test_merge_and_discard_refuse_a_workspace(self):
+        self.write_config(SUITE + "workspace:\n  repos:\n    - path: services/api\n"
+                                  "      url: git@example.com:acme/api.git\n      shape: backend\n")
+        self.commit("chore: a workspace")
+        self.refused("a workspace")
 
 
 class BeadsCloseOutCase(ShipCheckCase):
@@ -957,6 +1074,40 @@ class TestLedgerMergeSuiteFails(LedgerMergeCase):
         self.assertIn(f"git revert {removed}", self.line(out, "next:"))
         self.assertEqual(["integrate", "archive", "ledger cleanup"],
                          [name for name in self.line(out, "done:")[len("done: "):].split(", ")])
+
+
+    def review_again(self, bead: str) -> None:
+        """Reopen `bead` and approve its ledger again on the feature branch."""
+        self.task("reopen", bead)
+        ledger = (self.feature / f".planning/reviews/{bead}/review.json").read_text(encoding="utf-8")
+        self.ledger("release-lease", "--bead-id", bead, "--lease-id", re.findall(r'"lease_id": "(\w+)"', ledger)[-1],
+                    "--actor-id", REVIEWER, cwd=self.feature)
+        self.ledger("checkpoint", "--bead-id", bead, "--repo-id", "r", "--commit-msg", "cp", "--actor-id", "w1",
+                    cwd=self.feature)
+        started = self.ledger("start-review", "--bead-id", bead, "--actor-role", "reviewer", "--actor-id", REVIEWER,
+                              cwd=self.feature)
+        lease = started.strip().split()[-1].rstrip(".")
+        self.ledger("approve", "--bead-id", bead, "--actor-role", "reviewer", "--actor-id", REVIEWER,
+                    "--lease-id", lease, cwd=self.feature)
+        self.ledger("render", "--bead-id", bead, cwd=self.feature)
+        self.commit(f"docs(review): {bead} approved again", self.feature)
+        self.task("close", bead, "--reason", "done")
+
+    def test_a_revert_of_the_ledger_cleanup_validates_again(self):
+        self.merge(cwd=self.feature)
+        removed = git(self.feature, "log", "-n", "1", "--format=%H", "-F", f"--grep={LEDGER_CLEANUP}")
+        self.write("src/fix.py", "# unreviewed fix\n", self.feature)
+        self.commit("fix: unreviewed", self.feature)
+        git(self.feature, "revert", "--no-edit", removed)
+        code, payload = self.check_json(cwd=self.feature)
+        self.assertEqual(1, code, payload)
+        step = self.step(payload, "ledger")
+        self.assertEqual("failed", step["status"])
+        self.assertIn("src/fix.py", step["cause"])
+        self.review_again(f"{EPIC}.2")
+        code, payload = self.check_json(cwd=self.feature)
+        self.assertEqual(0, code, payload)
+        self.assertEqual("ok", self.step(payload, "ledger")["status"])
 
 
 class TestKeep(ShipMergeCase):
