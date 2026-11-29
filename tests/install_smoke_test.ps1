@@ -171,6 +171,7 @@ try {
     Assert-Contains $claudeHooksText '"PreCompact"'
     Assert-Contains $claudeHooksText 'startup|resume|clear|compact'
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/workflow_core/cli.py")
+    Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/review-ledger.py")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/.gin-workflow-src.json")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/rules/core.md")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/templates/spec-delta.md")
