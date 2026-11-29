@@ -18,10 +18,10 @@ winget install Python.Python.3.12
 ```
 The CLI bundles its YAML reader, so no `pip install` is needed.
 
-In Claude Code, install from the marketplace instead of `install.ps1`: `/plugin marketplace add giangdhwhtbr/gin-workflow`, then `/plugin install gin@gin-workflow-marketplace`. Claude Code runs `bin/gin` through `sh`, which Git for Windows provides. Use `install.ps1` for the other harnesses.
+In Claude Code, install from the marketplace instead of `install.ps1`: `/plugin marketplace add giangdhwhtbr/gin-workflow`, then `/plugin install gin@gin-workflow-marketplace`. The plugin's `bin/gin` is a `sh` script, and the git hooks that `gin hooks install` writes run it through `sh`. Both need Git for Windows (see below), which provides `sh`. The plugin also ships `bin/gin.cmd`. Use `install.ps1` for the other harnesses.
 
 ### Git for Windows
-Install Git:
+Git for Windows supplies `sh`. Install Git:
 ```powershell
 winget install Git.Git
 ```

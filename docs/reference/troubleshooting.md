@@ -33,7 +33,7 @@ Cause: the stable shim points at a plugin directory that no longer exists, typic
 Cause: another `gin` on `PATH`, usually an old launcher at `~/.local/bin/gin` that an installer wrote, reports a different version from the plugin. The session-start check prints the line `gin: <path> is gin X, but this plugin runs gin Y (<plugin root>/bin/gin); remove <path> or re-run the installer that put it there.`, and `gin setup doctor` reports `install: <path> is gin X, the plugin is gin Y; remove it, or re-run the installer of the other harness that uses it`.
 
 1. Remove the older copy, or re-run `install.sh` with the other harness, for example `--platform codex`, to refresh it.
-2. A `--platform claude` run leaves a managed `~/.local/bin/gin-workflow` launcher (2.x) and a managed `gin-qa` launcher as they are. A run for another harness removes or refreshes them.
+2. A `--platform claude` run leaves a managed `~/.local/bin/gin-workflow` launcher (2.x) and a managed `gin-qa` launcher as they are. A run for another harness removes or refreshes them. It leaves `~/.local/bin/gin` itself untouched too ([Contributing](../contributing.md#build-and-install-locally)).
 3. Run `gin --version` and check that it matches the plugin.
 
 ## `gin` runs `Get-ComputerInfo` in PowerShell
