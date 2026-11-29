@@ -887,6 +887,29 @@ class TestTeamClaimWorktree(unittest.TestCase):
         self.assertEqual("feat/y-t1", git(target, "rev-parse", "--abbrev-ref", "HEAD").strip())
         self.assertEqual(base, git(target, "rev-parse", "HEAD").strip())
 
+    def test_claim_from_inside_the_lane_worktree_keeps_that_worktree(self):
+        # gh-40: run from the lane worktree, claim targeted a worktree nested inside it.
+        origin = self.base / "remotes/lane.git"
+        git(self.base, "init", "-q", "--bare", "-b", "main", str(origin))
+        root = make_team_repo(self.base / "lane")
+        git(root, "remote", "set-url", "origin", str(origin))
+        git(root, "add", ".agent-workflow/config.yaml")  # tracked, as in a real repository, so the lane worktree has it
+        git(root, "commit", "-q", "-m", "base")
+        git(root, "push", "-q", "origin", "main")
+        init_beads(root)
+        bead = create(root, "Lane", "area:backend")
+        bd(root, "update", bead, "--description", "Plan: .planning/plans/2026-11-14-y.md, Track 1")
+        first = run_cli(root, "team", "claim", bead)
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        target = root / ".planning/worktrees" / bead
+        for branch in ("feat/y-t1", "feat/renamed"):  # a renamed lane branch made claim create a second worktree
+            git(target, "branch", "-m", branch)
+            with self.subTest(branch=branch):
+                again = run_cli(target, "team", "claim", bead)
+                self.assertEqual(0, again.returncode, again.stdout + again.stderr)
+                self.assertIn(f"renewed {bead} at {target} on {branch}", again.stdout)
+                self.assertFalse((target / ".planning").exists())
+
     def test_takeover_of_a_child_track_checks_it_out_in_the_child(self):
         bead = self.track_bead("Takeover")
         claimed = run_cli(self.root, "team", "claim", bead)

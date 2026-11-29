@@ -10,6 +10,7 @@ import sys
 from typing import Sequence
 
 from . import workspace
+from .checkout import main_checkout
 
 _TRACK_ID = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -25,6 +26,8 @@ def _target(repo: Path, track_id: str, root: Path | None = None) -> Path:
     if not _TRACK_ID.fullmatch(track_id):
         raise ValueError(f"invalid track-id '{track_id}'")
     top = root if root is not None else Path(_git(repo, "rev-parse", "--show-toplevel"))
+    if (top / ".git").is_file():  # a linked worktree: place worktrees under its main checkout, never nested inside it
+        top = main_checkout(top)
     base_dir = (top / ".planning/worktrees").resolve()
     target = (base_dir / track_id).resolve()
     if target.parent != base_dir:
