@@ -29,6 +29,7 @@ from .lifecycle_cli import _record_refusal, _recorded_epic, record_gate, state_p
 from .locking import file_lock
 from .models import EffectiveConfig
 from .plan_reader import PlanDoc, TrackSpec, read_plan
+from .prep import tracks_of
 from .project import project_settings
 from .project_detect import detect_project
 from .routes import resolve
@@ -54,12 +55,18 @@ class OrchestrateError(Exception):
 
 def _tracker(root: Path, argv: Sequence[str]) -> Any:
     """Run one `gin task` command as `tasks.main` does, on Beads with the team actor environment, and return its JSON
-    result. Raises OrchestrateError: code 2 when the tracker is unavailable, 1 when the command fails."""
+    result. Raises OrchestrateError: code 2 when the tracker is unavailable, 1 when the command fails. A markdown
+    store that does not exist yet reads as empty and is not created."""
     try:
         name = tasks.backend(root)
     except ConfigValidationError as error:
         raise OrchestrateError(f"tracker unavailable: {error}", 2) from error
     if name == "markdown":
+        if argv[0] in ("list", "show") and not task_markdown.tasks_root(root).is_dir():
+            # a read creates the store's .gitignore and lock file, so a store never written to is read as empty
+            if argv[0] == "show":
+                raise OrchestrateError(f"gin task show failed: no such task: {argv[1]}")
+            return []
         try:
             return task_markdown._run(root, argv)[1]
         except (argparse.ArgumentError, task_markdown.TaskFileError) as error:
@@ -216,20 +223,42 @@ def _epic_findings(root: Path, spec: Path, spec_text: str, events: Sequence[Work
     return epic, findings
 
 
-def _worktree_findings(root: Path, topic: str, matched: Mapping[int, Mapping[str, Any]]) -> list[str]:
-    """A missing base branch `feat/<topic>`, and each existing track bead whose worktree path holds another branch."""
+def _branch_exists(root: Path, branch: str) -> bool:
+    return _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+
+
+def _wrong_worktree(root: Path, number: int, target: Path, branch: str) -> str | None:
+    """The finding for a worktree path that holds something other than the track's branch, else None."""
+    found = _worktree_branch(target)
+    return None if found == branch else (
+        f"Track {number}: {shown(root, target)} is {f'on {found}' if found else 'not a worktree'}, not {branch}")
+
+
+def _worktree_findings(root: Path, topic: str, tracks: Sequence[TrackSpec],
+                       matched: Mapping[int, Mapping[str, Any]]) -> list[str]:
+    """A missing base branch `feat/<topic>`; for each track, a worktree path that holds another branch, or a track
+    branch that exists where `worktrees.create` would make it."""
     base = f"feat/{topic}"
     findings = []
-    if _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{base}").returncode:
+    if not _branch_exists(root, base):
         findings.append(f"Worktrees: base branch {base} does not exist; create it with git branch {base}")
-    for number, child in sorted(matched.items()):
+    for track in tracks:
+        branch = f"{base}-t{track.number}"
+        if track.number not in matched:
+            if _branch_exists(root, branch):
+                findings.append(f"Track {track.number}: branch {branch} exists, but the track has no bead yet; "
+                                "rename or delete the branch")
+            continue
+        bead = str(matched[track.number]["id"])
         try:
-            target = worktrees._target(root, str(child["id"]))
+            target = worktrees._target(root, bead)
         except (ValueError, RuntimeError) as error:
-            raise OrchestrateError(f"Track {number}: no worktree path for {child['id']}: {error}", 2) from error
-        if target.exists() and (branch := _worktree_branch(target)) != f"{base}-t{number}":
-            findings.append(f"Track {number}: {shown(root, target)} is "
-                            f"{f'on {branch}' if branch else 'not a worktree'}, not {base}-t{number}")
+            raise OrchestrateError(f"Track {track.number}: no worktree path for {bead}: {error}", 2) from error
+        if target.exists():
+            findings += [problem] if (problem := _wrong_worktree(root, track.number, target, branch)) else []
+        elif _branch_exists(root, branch):
+            findings.append(f"Track {track.number}: branch {branch} exists without its worktree; check it out with "
+                            f"gin worktree checkout {bead} {branch}")
     return findings
 
 
@@ -266,7 +295,7 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool) -> tupl
         warnings.append(NO_WORKTREES)
     due = due and not no_worktrees
     if due and topic:
-        findings += _worktree_findings(root, topic, matched)
+        findings += _worktree_findings(root, topic, doc.tracks, matched)
     return _Checked(doc, plan_path, spec_text, topic, config, harness, due), findings, warnings
 
 
@@ -363,14 +392,17 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
     base = f"feat/{checked.topic}"
     for track in checked.plan.tracks if checked.worktrees_due else ():
         bead, branch = ids[track.number], f"{base}-t{track.number}"
-        target = worktrees._target(root, bead)
-        state = "existing"
-        if not target.exists():
-            try:
+        try:
+            target = worktrees._target(root, bead)
+            if target.exists():
+                if problem := _wrong_worktree(root, track.number, target, branch):
+                    raise OrchestrateError(problem)
+                state = "existing"
+            else:
                 worktrees.create(root, bead, branch, base)
-            except (ValueError, RuntimeError, OSError) as error:
-                raise OrchestrateError(f"Track {track.number}: worktree not created: {error}") from error
-            state = "created"
+                state = "created"
+        except (ValueError, RuntimeError, OSError) as error:
+            raise OrchestrateError(f"Track {track.number}: worktree not created: {error}") from error
         paths.append(shown(root, target))
         result["worktrees"].append({"track": track.number, "path": paths[-1], "branch": branch, "state": state})
         emit(f"worktree: Track {track.number} {paths[-1]} on {branch} ({state})")
@@ -378,12 +410,12 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
 
 
 def _ready(root: Path, epic: str) -> list[str]:
-    """The open children of the epic that no open child blocks."""
+    """The open tracks of the epic, prep beads left out, whose every blocker is a closed child of the epic."""
     children = _children(root, epic)
-    still_open = {child["id"] for child in children if child.get("status") != "closed"}
-    return [str(child["id"]) for child in children if child.get("status") == "open" and not any(
-        dep.get("type", "blocks") == "blocks" and dep.get("depends_on_id") in still_open
-        for dep in child.get("dependencies") or [])]
+    closed = {child["id"] for child in children if child.get("status") == "closed"}
+    return [str(child["id"]) for child in tracks_of(children) if child.get("status") == "open" and all(
+        dep.get("depends_on_id") in closed for dep in child.get("dependencies") or []
+        if dep.get("type", "blocks") == "blocks")]
 
 
 def _goal(root: Path, workflow_id: str) -> str:
@@ -429,6 +461,8 @@ def run(root: Path, plan: Path, workflow_id: str, *, actor: str | None, check: b
                                              actor=actor or "", epic=epic, start=root)
         except TimeoutError as error:
             raise OrchestrateError(f"another gin orchestrate run holds the lock: {error}") from error
+        except OSError as error:  # the lock file, or a write of phase 2 that raised it
+            raise OrchestrateError(f"orchestration stopped: {error}") from error
         if code:
             raise OrchestrateError(recorded["message"], code)
         result["gate"] = recorded["status"]
@@ -440,7 +474,7 @@ def run(root: Path, plan: Path, workflow_id: str, *, actor: str | None, check: b
         result["next"] = f"Next: /clear, then /gin:execute {' '.join(_ready(root, epic))}".rstrip()
     except OrchestrateError as error:
         return {**result, "status": "error", "diagnostics": [str(error)]}, error.code
-    except (ConfigValidationError, SpecsError) as error:
+    except (ConfigValidationError, SpecsError, workspace.WorkspaceError) as error:
         return {**result, "status": "error", "diagnostics": [str(error)]}, 2
     emit(result["goal"])
     emit(result["next"])
@@ -462,7 +496,12 @@ def main(argv: Sequence[str]) -> int:
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
     text = args.format == "text"
-    payload, code = run(workspace.repository_root(args.repository), args.plan, args.workflow_id, actor=args.actor,
+    try:
+        root = workspace.repository_root(args.repository)
+    except workspace.WorkspaceError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    payload, code = run(root, args.plan, args.workflow_id, actor=args.actor,
                         check=args.check, no_worktrees=args.no_worktrees,
                         emit=(lambda line: print(line, flush=True)) if text else (lambda line: None))
     if not text:

@@ -541,6 +541,79 @@ class MarkdownTests(Shared, Base):
         self.assertTrue(lines[-1].startswith("Next: /clear, then /gin:execute "), lines)
         self.assertTrue(lines[-2].startswith("/goal tracks"), lines)
 
+    def test_check_on_an_uninitialised_store_writes_nothing(self):
+        shutil.rmtree(self.root / ".planning/tasks")
+        self.ready_repo(worktree="always")
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertFalse((self.root / ".planning/tasks").exists())
+
+    def test_next_leaves_out_prep_beads_and_tracks_blocked_outside_the_epic(self):
+        self.ready_repo()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        first = payload["tracks"][0]["id"]
+        self.assertEqual(f"Next: /clear, then /gin:execute {first}", payload["next"])
+        outside = self.task("create", "--title", "Outside work")["id"]
+        self.task("dep", "add", first, outside)
+        self.task("create", "--title", "Prep", "--parent", payload["epic"], "--labels", "prep")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("Next: /clear, then /gin:execute", payload["next"])
+
+    def test_workspace_error_exits_2(self):
+        with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as config:
+            config.write("workspace: 3\n")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(Path, "cwd", return_value=self.root), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = orchestrate.main(["--plan", PLAN_PATH, "--workflow-id", "demo", "--actor", "t@t"])
+        self.assertEqual(2, code, out.getvalue() + err.getvalue())
+        self.assertEqual("error: workspace must be a mapping\n", err.getvalue())
+
+    def test_branch_without_its_worktree_is_a_diagnostic(self):
+        self.ready_repo(worktree="always")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        bead = payload["tracks"][0]["id"]
+        git(self.root, "worktree", "remove", f".planning/worktrees/{bead}")
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual([f"Track 1: branch feat/demo-t1 exists without its worktree; check it out with "
+                          f"gin worktree checkout {bead} feat/demo-t1"], payload["diagnostics"])
+        git(self.root, "worktree", "add", "-q", f".planning/worktrees/{bead}", "feat/demo-t1")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(["existing", "existing"], [worktree["state"] for worktree in payload["worktrees"]])
+
+    def test_branch_of_a_track_without_a_bead_is_a_diagnostic(self):
+        git(self.root, "branch", "feat/demo-t2", "feat/demo")
+        self.ready_repo(worktree="always")
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 2: branch feat/demo-t2 exists, but the track has no bead yet; rename or delete "
+                          "the branch"], payload["diagnostics"])
+
+    def test_worktree_on_another_branch_found_while_creating(self):
+        self.ready_repo(worktree="never")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        bead = payload["tracks"][0]["id"]
+        self.configure("always")
+        real = orchestrate._check
+
+        def then_another_run(*args, **kwargs):
+            found = real(*args, **kwargs)
+            git(self.root, "worktree", "add", "-q", "-b", "other", f".planning/worktrees/{bead}", "main")
+            return found
+
+        with mock.patch.object(orchestrate, "_check", then_another_run):
+            code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual([f"Track 1: .planning/worktrees/{bead} is on other, not feat/demo-t1"],
+                         payload["diagnostics"])
+        self.assertIsNone(payload["gate"])
+
     def test_actor_required(self):
         self.ready_repo()
         code, out, err = self.run_cli(actor=None)

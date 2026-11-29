@@ -129,8 +129,8 @@ The command first checks, and writes nothing until every check passes. A workflo
 - A `Dependencies:` line cannot be read, names a track the plan does not have, or closes a cycle.
 - A track's provider role, model, or effort fails the checks of [`gin routes`](#gin-routes) `resolve`, or a track has no `Effort:` line while the main harness's catalog lists efforts.
 - No legacy spec in `.planning/specs/` names the workflow with `Epic: <id>` or `Workflow: <id>`, or its file name is not `<date>-<topic>-design.md`.
-- The spec's `Epic:` bead cannot be read. Without an epic to reuse, the spec needs a `# <title>` heading and a valid `Kind:` line.
-- When worktrees are due, the branch `feat/<topic>` does not exist, or the worktree path of an existing track bead holds another branch.
+- The spec's `Epic:` bead cannot be read. Without an epic to reuse, the spec needs a `# <title>` heading, and a `Kind:` line, when present, must be valid.
+- When worktrees are due, the branch `feat/<topic>` does not exist, or the worktree path of an existing track bead holds another branch. A branch `feat/<topic>-t<N>` that exists without its worktree is a finding too: for a track bead it names `gin worktree checkout <bead> feat/<topic>-t<N>`, and for a track without a bead it asks to rename or delete the branch.
 
 `--check` stops after these checks and prints `check: no findings` (status `checked`).
 
@@ -140,7 +140,7 @@ The command then creates, under a lock on `.agent-workflow/runtime/orchestrate-<
 - Track beads: a child of the epic whose description holds `Plan: <plan path>, Track <N>` is that track's bead. A missing one is created with `--parent <epic> --no-inherit-labels` and `--acceptance` from the track's `Acceptance criteria:`. Its description comes from the `task.md` template (`gin specs template task.md`), and the command adds the `Plan:` line when a project template leaves it out. Labels: `human-gate` for a `Human gate:` line, `area:<name>` for `Area:`, and `lane:<name>` plus the description line `Lane: <name>` for `Lane:`.
 - Dependencies: each `Dependencies: Track <N>` becomes a blocking dependency on the bead of track N, added only when the bead lacks it.
 - Routes: resolved as `gin routes resolve` resolves them, keyed by the track bead ids, and merged into `.agent-workflow/runtime/assignments/<workflow-id>.yaml`. No tracks file is written.
-- Worktrees: with `project.worktree: always`, or `parallel` when the plan's `execution_strategy` block sets `workers.mode: parallel`, each track gets `.planning/worktrees/<bead>` on a new branch `feat/<topic>-t<N>` from `feat/<topic>`. A worktree already on that branch counts as done. `--no-worktrees` creates none and warns `worktrees skipped: needs the approval recorded in the bead notes`.
+- Worktrees: with `project.worktree: always`, or `parallel` when the plan's `execution_strategy` block sets `workers.mode: parallel`, each track gets `.planning/worktrees/<bead>` on a new branch `feat/<topic>-t<N>` from `feat/<topic>`. A worktree already on that branch counts as done; one on another branch stops the run. `--no-worktrees` creates none and warns `worktrees skipped: needs the approval recorded in the bead notes`.
 
 A step that fails stops the run with exit 1, or exit 2 when the tracker is unavailable. Nothing is rolled back, and the gate is not recorded.
 
@@ -148,7 +148,7 @@ Last, it records `orchestration-ready` through the code of `gin record`, with `-
 
 A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues.
 
-Text output prints one line per step as it ends: the epic, each track bead with `created` or `existing`, each dependency added, the manifest, each worktree, the gate, and each warning. It ends with what `gin goal --workflow-id <id>` prints and `Next: /clear, then /gin:execute <ready ids>`. An error that stops the run goes to stderr as `error: <message>`. `--format json` prints one object at the end, with the keys `status`, `workflow_id`, `epic`, `tracks`, `dependencies_added`, `manifest`, `worktrees`, `branch`, `gate`, `diagnostics`, `warnings`, `goal`, and `next`. `status` is `ready`, `checked`, `findings`, or `error`, and `gate` is `recorded`, `already_recorded`, or `null`. Each `tracks` item holds `number`, `id`, and `state`; each `worktrees` item holds `track`, `path`, `branch`, and `state`; each `dependencies_added` item holds `bead` and `depends_on`.
+Text output prints one line per step as it ends: the epic, each track bead with `created` or `existing`, each dependency added, the manifest, each worktree, the gate, and each warning. It ends with what `gin goal --workflow-id <id>` prints and `Next: /clear, then /gin:execute <ready ids>`. A ready track is open, is not a prep bead, and is blocked only by closed tracks of the epic. An error that stops the run goes to stderr as `error: <message>`. `--format json` prints one object at the end, with the keys `status`, `workflow_id`, `epic`, `tracks`, `dependencies_added`, `manifest`, `worktrees`, `branch`, `gate`, `diagnostics`, `warnings`, `goal`, and `next`. `status` is `ready`, `checked`, `findings`, or `error`, and `gate` is `recorded`, `already_recorded`, or `null`. Each `tracks` item holds `number`, `id`, and `state`; each `worktrees` item holds `track`, `path`, `branch`, and `state`; each `dependencies_added` item holds `bead` and `depends_on`.
 
 Exit codes: 0 the gate is recorded, or `--check` found nothing; 1 findings, a failed step, a lock held for 60 seconds, or a rejected record; 2 invalid arguments, a missing `--actor`, an unsafe workflow id, a configuration or event log that cannot be read, an unknown main harness, an unavailable tracker, or a workflow that already shipped.
 
