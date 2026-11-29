@@ -31,7 +31,7 @@ remote-install.sh                 clone-and-install for curl
 
 ## Build and install locally
 
-`install.sh` rebuilds `plugins/<plugin>/dist/<harness>/` from `src/` and registers it with each harness it finds; it also links the `gin` (and `gin-qa`) launcher into `~/.local/bin`.
+`install.sh` rebuilds `plugins/<plugin>/dist/<harness>/` from `src/` and registers it with each harness it finds; for the harnesses without a plugin `bin/` on `PATH` it also links the `gin` (and `gin-qa`) launcher into `~/.local/bin`. A `--platform claude` install no longer refreshes `~/.local/bin/gin`: Claude Code runs `gin` from the plugin's `bin/`, and `bin/gin` and `bin/gin.cmd` need git mode `100755` (`git update-index --chmod=+x`).
 
 Each harness registers differently. Claude Code gets the bundle at `~/.claude/skills/<plugin>`. Codex registers it through its plugin marketplace (`codex plugin marketplace add`, `codex plugin add`), and Antigravity through `agy plugin install`. OpenCode gets the bundle at `~/.config/opencode/skills/<plugin>`, which it scans as a global skills source.
 
@@ -65,9 +65,11 @@ Parameters mirror the shell script: `-Platform`, `-Plugin`, `-Link` (may need De
 
 ### Refreshing installs after a change
 
-Each harness keeps a snapshot of the plugin taken at install time, so a committed fix reaches a machine only after the installer runs again there: `./install.sh --platform all`. Commit first: the Codex marketplace source reads the committed tree, not your working directory. `./install.sh` stamps the CLI install directory with a hash of `plugins/gin-workflow/src`; `gin setup doctor` adds an `install:` action when `src` no longer matches it. See [Troubleshooting](reference/troubleshooting.md#a-repository-still-hits-a-gin-workflow-bug-that-was-already-fixed-and-shipped-on-master).
+Each harness keeps a snapshot of the plugin taken at install time, so a committed fix reaches a machine only after the installer runs again there: `./install.sh --platform all`. Commit first: the Codex marketplace source reads the committed tree, not your working directory. `./install.sh` stamps the CLI install directory with a hash of `plugins/gin-workflow/src`; `gin setup doctor` adds an `install:` action when `src` no longer matches it. It also adds one when a launcher at `~/.local/bin/gin` reports another version than the plugin ([troubleshooting](reference/troubleshooting.md#gin-path-is-gin-x-but-this-plugin-runs-gin-y)). See [Troubleshooting](reference/troubleshooting.md#a-repository-still-hits-a-gin-workflow-bug-that-was-already-fixed-and-shipped-on-master).
 
 ## Tests
+
+Contributors need PyYAML and jsonschema to run the tests; the installed CLI does not.
 
 ```bash
 python3 -m pip install PyYAML jsonschema pytest pytest-xdist

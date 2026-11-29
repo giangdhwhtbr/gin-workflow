@@ -16,10 +16,9 @@ Install Python 3.11 or later from python.org or with winget. The rule checks imp
 ```powershell
 winget install Python.Python.3.12
 ```
-Install PyYAML, which the CLI needs to read its configuration, for the interpreter the shim runs (`python -m pip install pyyaml` when `py` is absent):
-```powershell
-py -3 -m pip install pyyaml
-```
+The CLI bundles its YAML reader, so no `pip install` is needed.
+
+In Claude Code, install from the marketplace instead of `install.ps1`: `/plugin marketplace add giangdhwhtbr/gin-workflow`, then `/plugin install gin@gin-workflow-marketplace`. Claude Code runs `bin/gin` through `sh`, which Git for Windows provides. Use `install.ps1` for the other harnesses.
 
 ### Git for Windows
 Install Git:

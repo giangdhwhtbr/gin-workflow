@@ -16,10 +16,9 @@ Cài Python 3.11 trở lên từ python.org hoặc bằng winget. Các rule chec
 ```powershell
 winget install Python.Python.3.12
 ```
-Cài PyYAML, thứ mà CLI cần để đọc cấu hình của nó, cho interpreter mà shim chạy (`python -m pip install pyyaml` khi không có `py`):
-```powershell
-py -3 -m pip install pyyaml
-```
+CLI đã kèm sẵn bộ đọc YAML, nên không cần `pip install`.
+
+Trong Claude Code, hãy cài từ marketplace thay cho `install.ps1`: `/plugin marketplace add giangdhwhtbr/gin-workflow`, rồi `/plugin install gin@gin-workflow-marketplace`. Claude Code chạy `bin/gin` qua `sh`, do Git for Windows cung cấp. Dùng `install.ps1` cho các harness khác.
 
 ### Git for Windows { #git-for-windows }
 Cài Git:
