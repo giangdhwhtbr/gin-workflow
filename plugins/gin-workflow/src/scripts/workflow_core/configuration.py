@@ -83,14 +83,9 @@ _SECRET_REF_VALUE = re.compile(
 
 
 def require_yaml():
-    try:
-        import yaml
-    except ImportError as error:  # pragma: no cover - exercised in dependency-isolated packaging tests
-        raise DependencyUnavailableError(
-            "The 'PyYAML' package is required to read and write gin-workflow configuration. "
-            "Install it with: python3 -m pip install PyYAML"
-        ) from error
-    return yaml
+    from .yaml_import import module
+
+    return module()
 
 
 def _normalize_key(key: object) -> str:
