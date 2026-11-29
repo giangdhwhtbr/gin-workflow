@@ -770,6 +770,7 @@ install_launcher() {
     cp -rf "$source_dir/$package/." "$install_dir/$package/"
   done
   if [ "$dir" = gin-workflow ]; then
+    cp -f "$source_dir/review-ledger.py" "$install_dir/review-ledger.py"
     cp -rf "$source_dir/../rules/." "$install_dir/rules/"
   fi
   if [ -d "$source_dir/../templates" ]; then

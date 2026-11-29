@@ -13,7 +13,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `orchestrate` | Phản chiếu plan thành các track Beads, xác định các provider route, và chuẩn bị workspace cô lập (một worktree, trừ khi việc cô lập bị tắt có phê duyệt) | `orchestration_ready` |
 | `execute` | Triển khai và kiểm chứng một track sẵn sàng, trong một subagent native hoặc ngay trong session | track được đóng |
 | `review` | Yêu cầu hoặc thực hiện review cho một bead (độc lập hoặc tự kiểm tra), kèm review ledger tùy chọn | review được duyệt |
-| `ship` | Đưa ra các lựa chọn merge, PR, giữ hoặc bỏ; chạy lựa chọn được chọn; đóng bead (và ledger khi ledger bật) | `shipped` |
+| `ship` | Chạy `gin ship check`, đưa ra các lựa chọn merge, PR, giữ hoặc bỏ, và chạy lệnh `gin ship` được chọn; sau khi pull request được merge, `gin ship close` đóng việc ([các bước](cli.md#gin-ship)) | `shipped` |
 
 ## gin: điểm vào và trạng thái { #gin-entry-points-and-status }
 

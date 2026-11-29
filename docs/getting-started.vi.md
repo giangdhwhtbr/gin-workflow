@@ -82,7 +82,7 @@ Các kiểm tra chất lượng không cần một stage riêng: `pre-commit` ch
 ```text
 /gin:ship
 ```
-Claude đưa ra bốn lựa chọn: merge cục bộ, push và mở pull request, giữ branch, hoặc bỏ. Sau khi bạn đồng ý, nó tích hợp công việc, xóa worktree và đóng epic (`shipped`). Ship không chạy test; git hook và CI làm việc đó.
+Claude đưa ra bốn lựa chọn: merge cục bộ, push và mở pull request, giữ branch, hoặc bỏ. Sau khi bạn đồng ý, `gin ship merge` tích hợp công việc, xóa các worktree và đóng epic (`shipped`). `gin ship pr` mở pull request, và `gin ship close` dọn dẹp và đóng epic sau khi nó được merge. Với `verify.run_at: push`, `merge` và `pr` chạy `gin evidence run`; nếu không, git hook và CI chạy test. Các bước: [`gin ship`](reference/cli.md#gin-ship).
 
 ---
 

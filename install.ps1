@@ -757,6 +757,7 @@ function Install-Launcher {
             -Destination (Join-Path $installDirectory $package)
     }
     if ($Name -eq 'gin-workflow') {
+        Copy-Item -LiteralPath (Join-Path $sourceDirectory 'review-ledger.py') -Destination (Join-Path $installDirectory 'review-ledger.py') -Force
         Copy-DirectoryContent `
             -Source (Join-Path (Split-Path -Parent $sourceDirectory) 'rules') `
             -Destination (Join-Path $installDirectory 'rules')

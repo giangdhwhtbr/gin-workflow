@@ -1,0 +1,40 @@
+# gin ship: the ship checks and options in the CLI
+
+**Context**
+Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-ship-design.md`). The ship skill was 8,895 characters and the model ran every check, the merge, the cleanup, and the close-out by hand, one request per step. Claude Code's bundled `/ship` knows nothing of gates, the review ledger, Beads, lanes, or workspaces, so it replaces none of this.
+
+**Decision/Solution**
+- `workflow_core/ship.py` holds `gin ship check|merge|pr|keep|discard|close`. `check` runs every ship check in one read-only call; `merge` and `close` end with the close-out (beads, `[gin ship]` comments, `record shipped`). The skill keeps the options, the approval, the knowledge step, and failure handling.
+- Flags: `--actor` exists only on `merge` and `close`; `--workflow-id`, `--lane`, `--base`, `--format`, `--repository` are on every subcommand. A skill or doc that names a flag must match `_parser()` in `ship.py`.
+- The feature branch comes from the `orchestration.ready` evidence (`<beads>; <worktree>; <branch>`, read by `_recorded_branch`), the only record of it that does not depend on the checked-out branch, so `close` never trusts HEAD. The spec and approved plan paths come from `prime.artifact_paths(events, workflow_id)`; callers read the events themselves because `state_payload` does not return them.
+- "The feature tip is an ancestor of the base" does not prove a merge: a feature branch with no commits of its own satisfies it. `merge` always runs the gate and requires every owned track branch on the base before it treats the merge as done.
+- `merge_commit` uses `git rev-list --first-parent --ancestry-path --reverse <tip>..<base>`; its first line is the merge commit that brought `<tip>` into `<base>` (git 2.43).
+- `close` proves a host merge with `git fetch <remote> <ref>:refs/heads/<base>`: it fast-forwards a base that no worktree holds and refuses otherwise, so no checkout moves before the proof.
+- A child repository's worktrees live under the parent's `.planning/worktrees/`, and `checkout.worktrees(repo)` returns only worktrees inside the repository's folder, so `ship.py` lists them with `_listed_worktrees`.
+
+**Consequences**
+- `check` is read-only with one exception: `review-ledger.py validate --in-history` can fetch `refs/gin/review/<bead>` from origin (`review_ledger/git_adapter.py`). A first read on a fresh markdown task store also creates `.planning/tasks/.gitignore`.
+- With parallel worktrees a track's ledger lives only on its track branch until the track merges into `feat/<topic>`, so the ledger is validated in the track worktree. Outside Beads, `review-ledger.py cleanup --bead-id` deletes nothing: it learns the bead status only from `bd show` or `.beads/issues.jsonl`.
+- A standalone bead records no branch in `orchestration.ready`. After cleanup deletes a branch not named `feat/<bead>`, `close` cannot tie a commit to it and names `gin record shipped`.
+- `team_host.pr_for_branch` never fills `head_sha`; only `fetch_pr` returns the head commit.
+- `gin team complete` and `gin team deps` count any merged pull request in the track's repository that carries `Plan:` and `Tracks:` as delivery, so the parent's `feat/<topic>` pull request in team mode must not carry a `Tracks:` line. `gin specs trace --ref` accepts only child repository paths, so lane refs apply only to team mode in a workspace.
+- `WorkflowEvent.create` derives the event id from type, workflow, task, and payload: an identical later event is deduplicated and its timestamp lost.
+- Anything the CLI runs by a path relative to `workflow_core` (here `review-ledger.py`) must also be copied by `install_launcher` (`install.sh`) and `Install-Launcher` (`install.ps1`); `tests/install_smoke_test.sh` and `.ps1` check the installed layout. `install.ps1` is CRLF (`*.ps1 text eol=crlf`): edit it with a tool that keeps CRLF.
+- `plan-schema.md` defines no `Base` line in `## Integration` although `gin ship` reads `- **Base**:` there (open leftover of review finding F2, track 1).
+- Tests:
+  - A fixture with origin `git@github.com:...` and no fake host CLI reaches the real host once the code stops refusing. `ShipCheckCase.setUp` puts failing `gh`, `glab`, `gt`, `aws`, `tea` and a fake `gin-qa` first on PATH; verify with `GIT_SSH_COMMAND=false`.
+  - `git branch -d` accepts a branch merged into its upstream even when HEAD does not contain it, so lane cleanup tests push the lane branch with `-u`.
+  - To review a ledger again after approval, release the reviewer's lease first (`release-lease --lease-id <last lease_id in review.json>`); `checkpoint` then moves it to review-requested (`review_again` helper).
+  - `test_skill_routing.py` and `test_token_budget.py` pin shapes of the ship skill: a line with `may touch only` naming `.planning/knowledge/` after ``reconcile knowledge per `learn` `` and before a line starting `4. Present`; exactly one `project.team` line; at most two lowercase `sdd` lines; `--confirm discard` once after `typed`.
+- Tooling: `gin task update --notes` replaces the notes, `--append-notes` keeps them. `gin docs check` takes explicit paths; in zsh split an unquoted `$(git diff --name-only)` with `${=files}`.
+
+**References**
+- `plugins/gin-workflow/src/scripts/workflow_core/ship.py`, `plugins/gin-workflow/src/skills/ship/SKILL.md`, `install.sh`, `install.ps1`
+- Tests: `tests/workflow_core/test_ship_cli.py`, `tests/workflow_core/test_skill_routing.py`, `tests/workflow_core/test_token_budget.py`, `tests/install_smoke_test.sh`
+- Docs: `docs/reference/cli.md` (`gin ship`)
+- Spec and plan: `.planning/specs/2026-11-29-cli-ship-design.md`, `.planning/plans/2026-11-29-cli-ship.md`
+- Beads: `gin-workflow-cli-ship` and tracks `.1` to `.6`; follow-ups `gin-workflow-0v44`, `gin-workflow-pjtl`
+- Related: [team-lanes](team-lanes.md), [workspace](workspace.md), [skill-authoring-limits](skill-authoring-limits.md), [learn-comments](learn-comments.md)
+
+**Scope**
+The `gin ship` subcommands, the thin ship skill, what the installer must copy for them, and the test fixtures that keep them off the real host.

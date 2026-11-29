@@ -16,6 +16,12 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - Each stage ends with `Next: /clear, then <command>`.
 - `/gin:setup` offers `autoCompactWindow: 200000` for Claude Code.
 - `session.bound` events carry `cwd`, the git top level the command ran in.
+- `gin ship` runs the steps of the `ship` stage with `check`, `merge`, `pr`, `keep`, `discard`, and `close`. See [`gin ship`](reference/cli.md#gin-ship).
+
+### Changed
+
+- With the SDD layout, the archive and the merge of the track branches run at the start of `gin ship merge` and `gin ship pr` instead of before the options.
+- `install.sh` and `install.ps1` install `review-ledger.py` next to `workflow_core`.
 
 ### Fixed
 
