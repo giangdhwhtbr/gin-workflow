@@ -1,12 +1,13 @@
-"""`gin ship`: the ship checks in one read-only call, and the merge, keep, and discard options. A subcommand is an
-ordered tuple of steps over one Context; each step returns a StepResult, and the run stops at the first failed step.
-Each step that changes something reports `already done` when a former run applied it, so a second run resumes."""
+"""`gin ship`: the ship checks in one read-only call, and the merge, pr, keep, discard, and close options, solo, in team
+mode (one lane), and in a workspace (one item per child repository, then the parent). A subcommand is an ordered tuple
+of steps over one Context; each step returns a StepResult, and the run stops at the first failed step. Each step that
+changes something reports `already done` when a former run applied it, so a second run resumes."""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 import functools
 import io
@@ -18,7 +19,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
-from . import specs, tasks, team_host, verification, workspace
+from . import specs, tasks, team_beads, team_host, team_pending, verification, workspace
 from .checkout import Worktree, main_checkout, worktrees
 from .configuration import ConfigValidationError
 from .events import EventPersistenceError, WorkflowEventStore
@@ -27,7 +28,8 @@ from .hooks import status_report
 from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
-from .team import _FENCE, TeamConfig, has_policy, team_for_repo, valid_lane
+from .team import (_FENCE, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane, plan_tracks,
+                   team_for_repo, valid_lane)
 from .workspace import Workspace
 from .worktrees import cleanup as remove_track_worktree
 
@@ -71,8 +73,13 @@ class Context:
     new_branch: str | None = None  # pr: --branch, the branch a detached HEAD is pushed as
     title: str | None = None       # pr: --title
     body_file: str | None = None   # pr: --body-file
+    planned_branch: str = ""   # the plan's `Branch` line when it is feat/<topic>; "" otherwise
+    lane: str = ""             # team mode: the lane this ship delivers; "" outside team mode and for a standalone bead
+    lane_branch: str = ""      # team mode: feat/<topic>-<lane>, the branch `gin team claim` made from the track beads
+    repositories: tuple[str, ...] = ()  # workspace, outside team mode: the child paths the plan's tracks name, in order
+    parent: Path | None = None  # a child's context: the workspace parent, which holds the events and track worktrees
     # The one mutable part: what a step finds for later steps of the same run ("merge commit"); not hashed or compared.
-    found: dict[str, str] = field(default_factory=dict, hash=False, compare=False)
+    found: dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -89,6 +96,11 @@ Step = Callable[[Context], StepResult]
 
 def _git(cwd: Path, *argv: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *argv], cwd=cwd, text=True, capture_output=True, check=False)
+
+
+def _home(context: Context) -> Path:
+    """The checkout that holds the workflow's events and `.planning/worktrees/`: the workspace parent for a child."""
+    return context.parent or context.main_root
 
 
 def _events(main_root: Path) -> list:
@@ -161,19 +173,79 @@ def resolve_context(start: Path, args: argparse.Namespace) -> Context:
         raise ShipError(str(error)) from error
     epic = state.get("epic") or ""
     children = _children(worktree, epic) if epic else ()
-    plan = _integration(_approved_plan(main_root, worktree, args.workflow_id))
+    standalone = bool(epic) and not tracks_of(children)
+    approved = _approved_plan(main_root, worktree, args.workflow_id)
+    plan = _integration(approved)
+    planned = plan.get("branch", "") if plan.get("branch", "").startswith("feat/") else ""
+    lane, lane_branch = _resolve_lane(team, epic, standalone, children, branch, args.lane)
     project = state["project"]
     return Context(
         main_root=main_root, worktree=worktree, branch=branch, base=_base(worktree, args.base, plan.get("base")),
-        workflow_id=args.workflow_id, epic=epic, standalone=bool(epic) and not tracks_of(children), children=children,
-        topic=next((name.removeprefix("feat/") for name in (plan.get("branch", ""), branch)
-                    if name.startswith("feat/")), ""), state=state, team=team,
-        space=space, sdd=project.get("layout") == "sdd", ledger=bool(project.get("review_ledger")),
-        run_at=str(project.get("run_at", "push")), backend=backend,
+        workflow_id=args.workflow_id, epic=epic, standalone=standalone, children=children,
+        topic=next((name.removeprefix("feat/") for name in (planned, branch) if name.startswith("feat/")), ""),
+        state=state, team=team, space=space, sdd=project.get("layout") == "sdd",
+        ledger=bool(project.get("review_ledger")), run_at=str(project.get("run_at", "push")), backend=backend,
         actor=getattr(args, "actor", None) or _git(worktree, "config", "user.email").stdout.strip(),
         subcommand=args.subcommand, evidence=getattr(args, "evidence", None),
         new_branch=getattr(args, "branch", None), title=getattr(args, "title", None),
-        body_file=getattr(args, "body_file", None))
+        body_file=getattr(args, "body_file", None), planned_branch=planned, lane=lane, lane_branch=lane_branch,
+        repositories=_plan_repositories(space, main_root, args.workflow_id, approved) if space and not team else ())
+
+
+def _lane_branches(children: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Lane -> `feat/<topic>-<lane>` of the epic's track beads, in bead order. The topic is the plan file name of each
+    bead's `Plan:` line (`team_pending.topic_of`), because `gin team claim` names the lane branch from it."""
+    found: dict[str, str] = {}
+    for child in tracks_of(children):
+        description = str(child.get("description") or "")
+        track = team_pending.track_lane(description)
+        if track is not None:
+            found.setdefault(track[2], team_pending.lane_branch(description) or "")
+    return found
+
+
+def _resolve_lane(team: TeamConfig | None, epic: str, standalone: bool, children: Sequence[Mapping[str, Any]],
+                  branch: str, given: str | None) -> tuple[str, str]:
+    """(lane, lane branch) in team mode: `--lane`, else the lane whose branch is checked out. ("", "") outside team
+    mode, without an epic, and for a standalone bead or an epic whose tracks name no `Plan: <path>, Track <N>`: they
+    have no lanes, so the whole epic ships as outside team mode, and only the close-out keeps the team rule."""
+    if team is None:
+        if given is not None:
+            raise ShipError("--lane applies in team mode only", "run gin ship without --lane")
+        return "", ""
+    lanes = _lane_branches(children) if epic and not standalone else {}
+    if not lanes:
+        if given is not None:
+            raise ShipError(f"--lane {given}: {epic or 'the workflow'} has no lanes", "run gin ship without --lane")
+        return "", ""
+    if given is not None:
+        if given not in lanes:
+            raise ShipError(f"--lane {given}: no track of {epic} is in that lane", f"pass one of: {', '.join(lanes)}")
+        return given, lanes[given]
+    lane = next((name for name, lane_branch in lanes.items() if lane_branch == branch), "")
+    if not lane:
+        raise ShipError(f"{branch or 'a detached HEAD'} is not the branch of a lane of {epic}",
+                        f"run gin ship from a lane branch ({', '.join(lanes.values())}), or pass --lane <name>")
+    return lane, lanes[lane]
+
+
+def _plan_repositories(space: Workspace, main_root: Path, workflow_id: str, plan: Path | None) -> tuple[str, ...]:
+    """The child repositories the approved plan's tracks name in `Repo:`, by track number; each must be workable and
+    cloned. () without a plan approval, which a standalone bead may lack."""
+    recorded = artifact_paths(_events(main_root), workflow_id)[1]
+    if not recorded:
+        return ()
+    if plan is None:
+        raise ShipError(f"the approved plan {recorded} is not in this checkout; a workspace ship reads its Repo: lines",
+                        "run gin ship from the feature branch checkout that holds the plan")
+    found = tuple(dict.fromkeys(track.repo for track in sorted(plan_tracks(plan), key=lambda track: track.number)
+                                if track.repo))
+    for path in found:
+        try:
+            team_beads._track_repo(space.root, path)
+        except team_beads.SyncConflict as error:
+            raise ShipError(str(error), f"gin workspace clone {path}, then run gin ship again") from error
+    return found
 
 
 def _children(worktree: Path, epic: str) -> tuple[Mapping[str, Any], ...]:
@@ -184,7 +256,58 @@ def _children(worktree: Path, epic: str) -> tuple[Mapping[str, Any], ...]:
     return tuple(child for child in found or () if isinstance(child, Mapping))
 
 
+def _lane_tracks(context: Context) -> list[Mapping[str, Any]]:
+    """The track beads of the lane, with their `Plan: <path>, Track <N>` line; prep and lane beads left out."""
+    return [child for child in tracks_of(context.children)
+            if (track := team_pending.track_lane(str(child.get("description") or ""))) and track[2] == context.lane]
+
+
+def _deliverable(context: Context) -> list[tuple[int, str, str, str]]:
+    """(track number, bead, plan path, title) of each closed track of the lane that no merged pull request lists on
+    its `Plan:` and `Tracks:` lines, by number. A host that cannot be asked exits 2: the gate is unknown."""
+    if "deliverable" not in context.found:
+        closed = [(team_pending.track_lane(str(bead.get("description") or "")), bead) for bead in _lane_tracks(context)
+                  if bead.get("status") == "closed"]
+        merged: dict[str, list[team_host.PrInfo]] = {}
+        try:
+            for track, _ in closed:
+                if track[0] not in merged:
+                    merged[track[0]] = team_host.merged_with_text(_host(context), track[0], context.worktree)
+        except (team_host.HostUnavailable, ValueError) as error:
+            raise ShipError(f"the lane gate is unknown: the host was not asked: {error}",
+                            "sign in to the host CLI, then run the same gin ship command again") from error
+        context.found["deliverable"] = sorted(
+            (track[1], str(bead.get("id")), track[0], str(bead.get("title") or "")) for track, bead in closed
+            if not any(team_beads._delivers(pr.body, track[0], track[1]) for pr in merged[track[0]]))
+    return context.found["deliverable"]
+
+
+def _lane_gate(context: Context) -> StepResult:
+    """Team mode: the lane delivers its closed tracks that no merged pull request lists; open ones stay for later.
+    `close` runs after that pull request merged, so there it needs closed tracks of the lane only."""
+    tracks = _lane_tracks(context)
+    still_open = [str(bead.get("id")) for bead in tracks if bead.get("status") != "closed"]
+    stays = f"; open tracks stay for a later pull request: {', '.join(still_open)}" if still_open else ""
+    if context.subcommand == "close":
+        closed = [str(bead.get("id")) for bead in tracks if bead.get("status") == "closed"]
+        if closed:
+            return StepResult("gate", "ok", f"lane {context.lane}: closed tracks {', '.join(closed)}{stays}")
+        return StepResult("gate", "failed", f"lane {context.lane}: no closed track",
+                          cause=f"lane {context.lane} of {context.epic} has no closed track to close out",
+                          next="ship the lane's closed tracks first, then run gin ship close again")
+    deliver = _deliverable(context)
+    if not deliver:
+        return StepResult("gate", "failed", f"lane {context.lane}: nothing to deliver",
+                          cause=f"lane {context.lane} of {context.epic} has no closed track that no merged pull "
+                                f"request lists{stays}",
+                          next="finish and close a track of the lane, then run gin ship check again")
+    return StepResult("gate", "ok", f"lane {context.lane} delivers "
+                                    f"{', '.join(f'track {number} ({bead})' for number, bead, _, _ in deliver)}{stays}")
+
+
 def gate(context: Context) -> StepResult:
+    if context.lane:
+        return _lane_gate(context)
     status = str(context.state.get("gates", {}).get("implementation_complete", "unknown"))
     if status == "unknown":
         causes = [warning for warning in context.state.get("warnings", []) if "unavailable" in warning
@@ -250,9 +373,10 @@ def prep(context: Context) -> StepResult:
     beads = [child for child in context.children if is_prep(child)]
     if not beads:
         return StepResult("prep", "ok", "none")
+    later = "stays open for gin team complete" if context.team is not None else "closes at close-out"
     return StepResult("prep", "warn", "; ".join(
         f"{bead.get('id')} {bead.get('title', '')} closed without review ({bead.get('close_reason') or 'no reason'})"
-        if bead.get("status") == "closed" else f"{bead.get('id')} {bead.get('title', '')} closes at close-out"
+        if bead.get("status") == "closed" else f"{bead.get('id')} {bead.get('title', '')} {later}"
         for bead in beads))
 
 
@@ -271,8 +395,9 @@ def _sdd_folders(context: Context) -> tuple[str, ...]:
 
 
 def _closed_tracks(context: Context) -> list[str]:
-    """Closed tracks that are not prep; a standalone bead is its own track."""
-    tracks = [{"id": context.epic, "status": "closed"}] if context.standalone else tracks_of(context.children)
+    """Closed tracks that are not prep; a standalone bead is its own track; in team mode, those of the lane only."""
+    tracks = [{"id": context.epic, "status": "closed"}] if context.standalone else (
+        _lane_tracks(context) if context.lane else tracks_of(context.children))
     return [str(track["id"]) for track in tracks if track.get("status") == "closed" and not is_prep(track)]
 
 
@@ -378,7 +503,8 @@ def sdd(context: Context) -> StepResult:
         return StepResult("sdd", "failed", f"specs lint --change {context.epic}", cause="; ".join(taken or findings),
                           next="gin specs renumber, then run the check again" if taken
                           else "fix the findings, then run gin ship check again")
-    code, payload, _ = _specs(context, "trace", "--change", context.epic)
+    refs = [argument for ref in _lane_refs(context) for argument in ("--ref", ref)]
+    code, payload, _ = _specs(context, "trace", "--change", context.epic, *refs)
     if not code:
         return StepResult("sdd", "ok", "lint passed; every requirement is traced")
     missing = ", ".join(str(item) for item in (payload or {}).get("missing", []))
@@ -386,6 +512,32 @@ def sdd(context: Context) -> StepResult:
         return StepResult("sdd", "warn", f"no test or code names {missing}")
     return StepResult("sdd", "failed", f"specs trace --change {context.epic}", cause=f"no test or code names {missing}",
                       next="add a test that names each REQ-ID, then run gin ship check again")
+
+
+def _lane_refs(context: Context) -> list[str]:
+    """Team mode in a workspace: `<repo>=<lane branch>` for each lane of the epic in a child repository whose branch
+    the child's default branch does not contain yet, local or on origin. `specs trace` then reads that lane's tests.
+    simplified: two unmerged lanes in one child give one ref, the later lane's; trace takes one ref per child."""
+    if context.team is None or context.space is None:
+        return []
+    refs: dict[str, str] = {}
+    for child in tracks_of(context.children):
+        description = str(child.get("description") or "")
+        found, lane_branch = team_beads.track_of(child), team_pending.lane_branch(description)
+        if found is None or found[2] in (None, ".") or not lane_branch:
+            continue
+        try:
+            checkout, entry = team_beads._track_repo(context.space.root, found[2])
+        except team_beads.SyncConflict:
+            continue  # trace reports the child it cannot list
+        default = team_beads.default_branch(checkout, entry)
+        ref = next((name for name in (lane_branch, f"origin/{lane_branch}")
+                    if _git(checkout, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").returncode == 0), "")
+        into = next((name for name in (f"origin/{default}", default)
+                     if _git(checkout, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").returncode == 0), "")
+        if ref and (not into or _git(checkout, "merge-base", "--is-ancestor", ref, into).returncode):
+            refs[found[2]] = ref
+    return [f"{repo}={ref}" for repo, ref in refs.items()]
 
 
 def qa(context: Context) -> StepResult:
@@ -407,28 +559,68 @@ def qa(context: Context) -> StepResult:
 
 
 def lane_plan(context: Context) -> StepResult:
-    # simplified: the lane plan is checked once team mode is supported; outside it there is none.
-    return StepResult("lane plan", "skipped", "outside team mode")
+    """Team mode with a lane plan: the findings of `gin team check-plan <lane plan>` must be none."""
+    if not context.lane:
+        return StepResult("lane plan", "skipped", "outside team mode" if context.team is None else "no lane")
+    plans = sorted({track[0] for bead in _lane_tracks(context)
+                    if (track := team_pending.track_lane(str(bead.get("description") or ""))) and plan_lane(track[0])})
+    if not plans:
+        return StepResult("lane plan", "skipped", f"lane {context.lane} has no lane plan")
+    findings: list[str] = []
+    for plan in plans:
+        path = context.worktree / plan
+        if not path.is_file():
+            findings.append(f"{plan} is not in this checkout")
+            continue
+        findings += check_lane_plan(context.team, path, context.worktree)
+        findings += check_plan_repos(context.space, path) if context.space is not None else []
+    if findings:
+        return StepResult("lane plan", "failed", f"gin team check-plan {', '.join(plans)}", cause="; ".join(findings),
+                          next="fix the lane plan (a question marked for the lane needs its Decision:), then run "
+                               "gin ship check again")
+    return StepResult("lane plan", "ok", f"gin team check-plan {', '.join(plans)} found nothing")
 
 
 def _track_worktrees(context: Context, feature: str = "") -> list[tuple[int, Worktree]]:
     """Worktrees inside the main checkout on a `<feature>-t<N>` branch, harness-owned ones too, with N, by N. The
-    feature branch is `feat/<topic>` unless given."""
+    feature branch is `feat/<topic>` unless given. None in team mode: a lane is one branch, and the other lanes'
+    `feat/<topic>-<lane>` branches are never merged into it."""
+    if context.lane:
+        return []
     named = feature or (f"feat/{context.topic}" if context.topic else "")
     pattern = re.compile(rf"{re.escape(named)}-t(\d+)")
-    return sorted(((int(match.group(1)), tree) for tree in worktrees(context.main_root) if named
+    return sorted(((int(match.group(1)), tree) for tree in _listed_worktrees(context) if named
                    and (match := pattern.fullmatch(tree.branch))), key=lambda item: item[0])
 
 
+def _listed_worktrees(context: Context) -> list[Worktree]:
+    """The worktrees of the repository: inside the main checkout, or for a child repository of a workspace those
+    under the parent's `.planning/worktrees/`, which `checkout.worktrees` leaves out as outside the child's folder."""
+    if context.parent is None:
+        return worktrees(context.main_root)
+    home = (context.parent / ".planning/worktrees").resolve()
+    found: list[Worktree] = []
+    path: Path | None = None
+    for line in _git(context.main_root, "worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = Path(os.path.realpath(line.removeprefix("worktree ")))
+        elif line.startswith("branch ") and path is not None and path.parent == home:
+            found.append(Worktree(path, line.removeprefix("branch ").removeprefix("refs/heads/")))
+    return found
+
+
 def _owned(context: Context, tree: Worktree) -> bool:
-    """The worktree is one `gin worktree` manages: directly under `.planning/worktrees/` of the main checkout."""
-    return tree.path.parent == (context.main_root / ".planning/worktrees").resolve()
+    """The worktree is one `gin worktree` manages: directly under `.planning/worktrees/` of the main checkout, or of
+    the workspace parent for a child repository."""
+    return tree.path.parent == (_home(context) / ".planning/worktrees").resolve()
 
 
 def track_branches(context: Context) -> list[str]:
-    """`feat/<topic>-t<N>` branches with a worktree under `.planning/worktrees/` not yet merged into HEAD, by N."""
+    """`feat/<topic>-t<N>` branches with a worktree under `.planning/worktrees/` not yet merged into the current
+    branch, by N."""
+    into = context.branch or "HEAD"
     return [tree.branch for _, tree in _track_worktrees(context) if _owned(context, tree)
-            and _git(context.worktree, "merge-base", "--is-ancestor", tree.branch, "HEAD").returncode]
+            and _git(context.worktree, "merge-base", "--is-ancestor", tree.branch, into).returncode]
 
 
 def _archived(context: Context) -> str:
@@ -487,7 +679,8 @@ def pull_request(context: Context) -> StepResult:
 
 def modes(context: Context) -> dict[str, Any]:
     return {"team": context.team is not None, "workspace": context.space is not None, "sdd": context.sdd,
-            "review_ledger": context.ledger, "run_at": context.run_at, "task_backend": context.backend}
+            "review_ledger": context.ledger, "run_at": context.run_at, "task_backend": context.backend,
+            "lane": context.lane or None}
 
 
 def options_for(context: Context) -> list[dict[str, str]]:
@@ -531,8 +724,9 @@ def _uncommitted(roots: Sequence[Path]) -> StepResult:
 
 
 def clean_tree(context: Context) -> StepResult:
-    """`merge`: nothing uncommitted in the worktree or in the main checkout."""
-    return _uncommitted((context.worktree, context.main_root))
+    """`merge`, `pr`, `close`: nothing uncommitted in the worktree, the main checkout, or a child repository."""
+    children = [team_beads._track_repo(context.space.root, path)[0] for path in context.repositories]
+    return _uncommitted((context.worktree, context.main_root, *children))
 
 
 def clean_main_checkout(context: Context) -> StepResult:
@@ -546,7 +740,7 @@ def _recorded_branch(context: Context) -> str:
     """The branch the workflow's latest `orchestration.ready` evidence (`<beads>; <worktree>; <branch>`) names; "" when
     it names none or no valid branch."""
     if "recorded branch" not in context.found:
-        ready = [event for event in _events(context.main_root)
+        ready = [event for event in _events(_home(context))
                  if event.workflow_id == context.workflow_id and event.event_type == "orchestration.ready"]
         parts = str((ready[-1].payload or {}).get("evidence", "")).split(";") if ready else []
         name = parts[2].strip() if len(parts) == 3 else ""
@@ -558,8 +752,10 @@ def _recorded_branch(context: Context) -> str:
 
 
 def _feature(context: Context) -> str:
-    """The feature branch the workflow recorded; else `feat/<topic>`, else the current branch; on the base, a
-    standalone bead's `feat/<bead>`."""
+    """In team mode the lane branch; else the feature branch the workflow recorded; else `feat/<topic>`, else the
+    current branch; on the base, a standalone bead's `feat/<bead>`."""
+    if context.lane_branch:
+        return context.lane_branch
     if recorded := _recorded_branch(context):
         return recorded
     if context.topic:
@@ -593,7 +789,7 @@ def _merged_by_history(context: Context, feature: str) -> str:
 def _workflow_start(context: Context) -> float | None:
     """When the workflow's latest plan approval or orchestration was recorded, in seconds; None without either."""
     times = [datetime.fromisoformat(event.timestamp.replace("Z", "+00:00")).timestamp()
-             for event in _events(context.main_root) if event.workflow_id == context.workflow_id and (
+             for event in _events(_home(context)) if event.workflow_id == context.workflow_id and (
                  event.event_type == "orchestration.ready" or event.event_type == "approval.recorded"
                  and (event.payload or {}).get("action") == "plan_approved")]
     return max(times) if times else None
@@ -857,7 +1053,7 @@ def _remove_worktrees(context: Context, name: str) -> tuple[list[str], list[str]
             left.append(f"left {tree.path} ({tree.branch}): not under .planning/worktrees")
             continue
         try:
-            remove_track_worktree(context.main_root, tree.path.name)
+            remove_track_worktree(context.main_root, tree.path.name, root=context.parent)
         except (RuntimeError, ValueError) as error:
             return removed, left, StepResult(name, "failed", f"worktree {tree.path} not removed", cause=str(error),
                                              next=f"commit or remove the changes in {tree.path}, then run the same "
@@ -890,16 +1086,46 @@ def _removal(name: str, changed: Sequence[str], left: Sequence[str], remedy: str
                       "; ".join([*(changed or ["already done: nothing to remove"]), *left, *notes]), next=remedy)
 
 
+def _remove_lane_worktree(context: Context) -> tuple[list[str], list[str], str, StepResult | None]:
+    """Team mode: remove `.planning/worktrees/<epic>-<lane>` of the main checkout, as `gin worktree cleanup` does,
+    only when the lane has no open track: (removed, left, the command for a worktree left, the failure)."""
+    track = _lane_tracks(context)[0]
+    key = team_beads._lane_key({**track, "parent": context.epic}, str(track.get("id")))
+    path = (context.main_root / ".planning/worktrees" / key).resolve()
+    still_open = [str(bead.get("id")) for bead in _lane_tracks(context) if bead.get("status") != "closed"]
+    if not path.exists():
+        return [], [], "", None
+    if still_open:
+        return [], [f"left {path}: lane {context.lane} has open tracks {', '.join(still_open)}"], "", None
+    if path == context.worktree:
+        return [], [f"left {path}: gin ship runs in it"], f"gin worktree cleanup {key}, from {context.main_root}", None
+    try:
+        removed = remove_track_worktree(context.main_root, key)
+    except (RuntimeError, ValueError) as error:
+        return [], [], "", StepResult("cleanup", "failed", f"worktree {path} not removed", cause=str(error),
+                                      next=f"commit or remove the changes in {path}, then run the same gin ship "
+                                           "command again")
+    pruned = _git(context.main_root, "worktree", "prune")
+    if pruned.returncode:
+        return [], [], "", StepResult("cleanup", "failed", "git worktree prune failed", cause=pruned.stderr.strip(),
+                                      next="run git worktree prune, then run the same gin ship command again")
+    return ([f"removed {removed}"] if removed else []), [], "", None
+
+
 def cleanup(context: Context) -> StepResult:
-    """Remove the track worktrees, then delete the merged feature branch with `git branch -d`. Without a known merge
-    commit the branch stays, so a later run can still find the merge."""
-    removed, left, failure = _remove_worktrees(context, "cleanup")
+    """Remove the track worktrees, in team mode the lane worktree, then delete the merged feature branch with `git
+    branch -d`. Without a known merge commit the branch stays, so a later run can still find the merge."""
+    remedy = ""
+    if context.lane:
+        removed, left, remedy, failure = _remove_lane_worktree(context)
+    else:
+        removed, left, failure = _remove_worktrees(context, "cleanup")
     if failure is not None:
         return failure
     if not merge_commit(context) and _exists(context.main_root, _feature(context)):
         return _removal("cleanup", removed, [*left, f"left {_feature(context)}: no merge commit is known"], "")
-    deleted, held, remedy = _delete_branch(context, "-d")
-    return _removal("cleanup", [*removed, *deleted], [*left, *held], remedy)
+    deleted, held, branch_remedy = _delete_branch(context, "-d")
+    return _removal("cleanup", [*removed, *deleted], [*left, *held], "; ".join(filter(None, (remedy, branch_remedy))))
 
 
 def _close(context: Context, bead: str, reason: str) -> str:
@@ -912,13 +1138,15 @@ def _close(context: Context, bead: str, reason: str) -> str:
     return tasks.query_result(context.worktree, argv)[1] or ""
 
 
-def _record_shipped(context: Context, evidence: str) -> tuple[str, str]:
-    """`gin record shipped` in process, its output captured: (what it recorded, "") or ("", why it failed)."""
+def _record_shipped(context: Context, evidence: Sequence[str]) -> tuple[str, str]:
+    """`gin record shipped` in process, one `--evidence` per value, its output captured: (what it recorded, "") or
+    ("", why it failed)."""
     from .lifecycle_cli import main as lifecycle_main
 
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = lifecycle_main(["record", "shipped", "--workflow-id", context.workflow_id, "--evidence", evidence,
+        code = lifecycle_main(["record", "shipped", "--workflow-id", context.workflow_id,
+                               *(argument for value in evidence for argument in ("--evidence", value)),
                                "--actor", context.actor, "--repository", str(context.worktree), "--format", "json"])
     try:
         payload = json.loads(out.getvalue())
@@ -933,7 +1161,7 @@ def _comment_dependents(context: Context, epic: Mapping[str, Any], evidence: str
     """The `[gin ship]` comment on each open dependent epic: (report lines, warnings, whether one was written)."""
     if context.backend != "beads":
         return ["no [gin ship] comments: the markdown task backend has no comments"], [], False
-    spec = artifact_paths(_events(context.main_root), context.workflow_id)[0] or "none"
+    spec = artifact_paths(_events(_home(context)), context.workflow_id)[0] or "none"
     marker = f"[gin ship] {context.epic} "
     written, present, warnings = [], [], []
     for dependent in epic.get("dependents") or ():
@@ -960,9 +1188,26 @@ def _comment_dependents(context: Context, epic: Mapping[str, Any], evidence: str
     return lines if lines or warnings else ["no open dependent epic"], warnings, bool(written)
 
 
-def close_out_with(context: Context, evidence: str) -> StepResult:
+def _team_close_out(context: Context, evidence: Sequence[str]) -> StepResult:
+    """Team mode: close no bead and write no comment, because an area lead closes the epic with `gin team complete`;
+    record `shipped` for a standalone bead; list the workflow's warnings."""
+    recorded, failure = _record_shipped(context, evidence) if context.standalone else ("", "")
+    if failure:
+        return StepResult("close out", "failed", "closed nothing", cause=f"record shipped: {failure}",
+                          next="fix the cause, then run the same gin ship command again")
+    stays = [] if context.standalone else [
+        f"closed nothing: in team mode {context.epic} stays open for gin team complete {context.epic}"]
+    return StepResult("close out", "ok", "\n".join([
+        f"evidence {', '.join(evidence)}", *stays, *([recorded] if recorded else []),
+        *(f"workflow warning: {warning}" for warning in context.state.get("warnings") or ())]))
+
+
+def close_out_with(context: Context, evidence: Sequence[str]) -> StepResult:
     """Close the open prep beads, the other open beads, then the epic; record `shipped` for a standalone bead; comment
     on the open dependent epics; list the workflow's warnings. Each part skips what a former run did."""
+    if context.team is not None:
+        return _team_close_out(context, evidence)
+    shipped = ", ".join(evidence)
     shown, cause = tasks.query_result(context.worktree, ["show", context.epic, *(
         ["--include-dependents"] if context.backend == "beads" else [])])
     epic = shown[0] if isinstance(shown, list) and shown else shown
@@ -971,9 +1216,9 @@ def close_out_with(context: Context, evidence: str) -> StepResult:
                           next=TRACKER_NEXT)
     plan = [(str(bead.get("id")), f"not needed: {context.epic} shipped") for bead in context.children
             if is_prep(bead) and bead.get("status") != "closed"]
-    plan += [(str(bead.get("id")), f"shipped: {evidence}") for bead in tracks_of(context.children)
+    plan += [(str(bead.get("id")), f"shipped: {shipped}") for bead in tracks_of(context.children)
              if bead.get("status") != "closed"]
-    plan += [(context.epic, f"shipped: {evidence}")] if epic.get("status") != "closed" else []
+    plan += [(context.epic, f"shipped: {shipped}")] if epic.get("status") != "closed" else []
     closed: list[str] = []
     for bead, reason in plan:
         if failure := _close(context, bead, reason):
@@ -985,9 +1230,9 @@ def close_out_with(context: Context, evidence: str) -> StepResult:
         return StepResult("close out", "failed", f"closed {', '.join(closed) or 'nothing'}",
                           cause=f"record shipped: {failure}",
                           next="fix the cause, then run the same gin ship command again")
-    commented, warnings, written = _comment_dependents(context, epic, evidence)
+    commented, warnings, written = _comment_dependents(context, epic, shipped)
     changed = bool(closed or recorded or written)
-    lines = [f"{'' if changed else 'already done: '}merge commit {evidence}",
+    lines = [f"{'' if changed else 'already done: '}merge commit {shipped}",
              *([f"closed {', '.join(closed)}"] if closed else []), *([recorded] if recorded else []), *commented,
              *(f"warning: {warning}" for warning in warnings),
              *(f"workflow warning: {warning}" for warning in context.state.get("warnings") or ())]
@@ -1005,7 +1250,17 @@ def close_out(context: Context) -> StepResult:
         return StepResult("close out", "failed", "no merge commit",
                           cause=f"neither the history nor the reflog of {context.base} shows a merge of "
                                 f"{_feature(context)}", next=_by_hand(context))
-    return close_out_with(context, context.found.get("evidence", commit))
+    if not context.repositories:
+        return close_out_with(context, [context.found.get("evidence", commit)])
+    evidence = []
+    for path in context.repositories:
+        child = _child(context, path)
+        if not (merged_at := context.found.get("repository commits", {}).get(path) or merge_commit(child)):
+            return StepResult("close out", "failed", f"no merge commit in {path}",
+                              cause=f"neither the history nor the reflog of {child.base} in {path} shows a merge of "
+                                    f"{_feature(child)}", next="gin ship merge, which merges each repository")
+        evidence.append(f"{path}:{merged_at}")
+    return close_out_with(context, [*evidence, f"parent:{commit}"])
 
 
 def keep(context: Context) -> StepResult:
@@ -1073,7 +1328,14 @@ def pr_branch(context: Context) -> StepResult:
             return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
                               cause="pr pushes the feature branch",
                               next="run gin ship pr from the feature branch checkout")
+        if context.lane_branch and context.branch != context.lane_branch:
+            return StepResult("branch", "failed", f"HEAD is on {context.branch}",
+                              cause=f"pr pushes the branch of lane {context.lane}, {context.lane_branch}",
+                              next=f"run gin ship pr from the {context.lane_branch} checkout")
         return StepResult("branch", "ok", context.branch)
+    if context.lane_branch:
+        return StepResult("branch", "failed", "detached HEAD", cause=f"pr pushes {context.lane_branch}",
+                          next=f"run gin ship pr from the {context.lane_branch} checkout")
     if not wanted:
         return StepResult("branch", "failed", "detached HEAD", cause="pr pushes a named branch",
                           next="run gin ship pr --branch <name>")
@@ -1117,6 +1379,53 @@ def push(context: Context) -> StepResult:
     return StepResult("push", "ok", f"pushed {branch} to origin")
 
 
+def _team_body(context: Context) -> tuple[str | None, str]:
+    """Team mode: the text of the pull request, `--body-file` when given, else for a lane the fields of the generated
+    template that `gin team deps` and `gin team complete` read; None without a lane, so the host fills it. ("", the
+    cause) when the delivered tracks name several plans."""
+    if context.body_file is not None:
+        return Path(context.body_file).read_text(encoding="utf-8"), ""
+    if not context.lane:
+        return None, ""
+    tracks = _deliverable(context)
+    plans = sorted({plan for _, _, plan, _ in tracks})
+    if len(plans) != 1:
+        return "", f"the delivered tracks name {len(plans)} plans ({', '.join(plans)}); a Plan: line holds one"
+    return "\n".join([f"Plan: {plans[0]}", f"Tracks: {', '.join(str(number) for number, _, _, _ in tracks)}",
+                      f"Beads: {', '.join(bead for _, bead, _, _ in tracks)}", "", "## Tracks", "",
+                      *(f"{number}. {title} ({bead})" for number, bead, _, title in tracks), ""]), ""
+
+
+def _team_create(context: Context, branch: str, title: str | None, body: str | None
+                 ) -> tuple[list[str], Callable[[str], str]]:
+    """The `team.host` command that opens a pull request of `branch`, and the reader of the URL it prints. The host
+    fills a missing `title` or `body` (`--fill`). simplified: the gitlab, gitea, and codecommit commands follow
+    team/references/hosts.md and their CLI help; the tests run GitHub's and GitLab's through fake CLIs only."""
+    host = context.team.host
+    if host == "codecommit":
+        from .hosts.codecommit import _console
+
+        region, repo = adapter(host)._origin(context.worktree)
+
+        def console(out: str) -> str:
+            number = (json.loads(out or "{}").get("pullRequest") or {}).get("pullRequestId")
+            return _console(region, repo, str(number)) if number else ""
+
+        return (["codecommit", "create-pull-request", "--region", region, "--title", title or _team_title(context),
+                 *(["--description", body] if body else []),
+                 "--targets", f"repositoryName={repo},sourceReference={branch},destinationReference={context.base}"],
+                console)
+    command, text = {"github": (["pr", "create"], "--body"), "gitlab": (["mr", "create"], "--description"),
+                     "gitea": (["pr", "create"], "--description")}[host]
+    return [*command, *([] if title is not None and body is not None else ["--fill"]),
+            *([f"--title={title}"] if title is not None else []), *([f"{text}={body}"] if body is not None else []),
+            *(["--yes"] if host == "gitlab" else [])], _url_line
+
+
+def _url_line(out: str) -> str:
+    return next((line.strip() for line in reversed(out.splitlines()) if line.strip().startswith("http")), "")
+
+
 def _create_argv(context: Context) -> list[str]:
     """`--title` and `--body-file` replace `--fill` when both are given; one of them keeps `--fill` for the other."""
     both = context.title is not None and context.body_file is not None
@@ -1134,25 +1443,45 @@ def open_pull_request(context: Context) -> StepResult:
         return StepResult("open", "failed", f"the host was not asked about {branch}", cause=str(error),
                           next="fix the host CLI, then run gin ship pr again")
     if found is not None and found.state == "open":
+        context.found["pull request"] = found.url
         return StepResult("open", "ok", f"reused {found.url}")
-    # simplified: outside team mode the host is GitHub, so `gh pr create` is the only command; Track 4 adds the others.
     spec = adapter(_host(context))
     executable = tool(spec.executable, context.worktree)
     if executable is None:
         raise ShipError(f"{spec.executable} is not installed", f"install it, then run {spec.login_fix}")
+    argv, read_url = _create_argv(context), _url_line
+    if context.team is not None:
+        body, cause = _team_body(context)
+        if cause:
+            return StepResult("open", "failed", "no pull request text", cause=cause,
+                              next="pass --body-file with the text, then run gin ship pr again")
+        try:
+            title = context.title or (_team_title(context) if context.lane else None)
+            argv, read_url = _team_create(context, branch, title, body)
+        except team_host.HostUnavailable as error:
+            raise ShipError(str(error), "fix the origin remote, then run gin ship pr again") from error
     try:
-        done = subprocess.run([executable, *_create_argv(context)], cwd=context.worktree, text=True, check=False,
+        done = subprocess.run([executable, *argv], cwd=context.worktree, text=True, check=False,
                               capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
-    except (OSError, subprocess.SubprocessError) as error:
-        return StepResult("open", "failed", f"{spec.executable} pr create failed", cause=str(error),
+        url = read_url(done.stdout) if done.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, AttributeError) as error:
+        return StepResult("open", "failed", f"{spec.executable} {' '.join(argv[:2])} failed", cause=str(error),
                           next="run gin ship pr again")
-    url = next((line.strip() for line in reversed(done.stdout.splitlines()) if line.strip().startswith("http")), "")
     if done.returncode or not url:
-        return StepResult("open", "failed", f"{spec.executable} pr create failed",
+        return StepResult("open", "failed", f"{spec.executable} {' '.join(argv[:2])} failed",
                           cause=(done.stderr or done.stdout).strip() or "it printed no pull request URL",
                           next="fix the cause, then run gin ship pr again; the branch is already pushed")
     old = [f"{found.url} is {found.state}; it is not reused"] if found is not None else []
+    context.found["pull request"] = url
     return StepResult("open", "ok", "\n".join([*old, f"opened {url}"]))
+
+
+def _team_title(context: Context) -> str:
+    """The title of a team pull request without `--title`: the epic's title, and the lane when there is one."""
+    shown, _ = tasks.query_result(context.worktree, ["show", context.epic])
+    epic = shown[0] if isinstance(shown, list) and shown else shown
+    title = str(epic.get("title") or "") if isinstance(epic, Mapping) else ""
+    return f"{title or context.epic} (lane {context.lane})" if context.lane else title or context.epic
 
 
 def _origin_on_github(context: Context) -> bool:
@@ -1161,7 +1490,11 @@ def _origin_on_github(context: Context) -> bool:
 
 
 def handoff(context: Context) -> StepResult:
-    """The `/steward` line, only on GitHub (the host and `origin`), outside team mode, with the review ledger off."""
+    """Team mode: the ship approval `gin team check --gate ship` checks before the merge. Otherwise the `/steward`
+    line, only on GitHub (the host and `origin`), outside team mode, with the review ledger off."""
+    if context.team is not None:
+        return StepResult("handoff", "ok", f"Needs ship approval: run gin team check --gate ship "
+                                           f"{context.found.get('pull request', '<pr-url>')} before merging.")
     if _host(context) == "github" and context.team is None and not context.ledger and _origin_on_github(context):
         return StepResult("handoff", "ok", STEWARD_LINE)
     return StepResult("handoff", "skipped", "no further suggestion")
@@ -1176,10 +1509,12 @@ def _resolved_commit(context: Context, text: str) -> str:
 
 
 def _known_feature(context: Context) -> str:
-    """The feature branch of `close`, or "" when only the current branch could name it: the workflow's record, the
-    plan's `feat/<topic>`, or a standalone bead's `feat/<bead>`. HEAD alone proves nothing about the workflow."""
-    standalone_on_base = context.standalone and context.branch == context.base
-    return _feature(context) if _recorded_branch(context) or context.topic or standalone_on_base else ""
+    """The feature branch of `close`, or "" when only the current branch could name it: the lane branch, the
+    workflow's record, the plan's `feat/<topic>`, or a standalone bead's `feat/<bead>`. HEAD alone proves nothing
+    about the workflow, so a topic taken from the current branch does not count."""
+    feature = _feature(context)
+    known = context.lane_branch or _recorded_branch(context) or context.planned_branch
+    return feature if known or context.standalone and feature == f"feat/{context.epic}" else ""
 
 
 def close_branch(context: Context) -> StepResult:
@@ -1345,6 +1680,97 @@ def merged(context: Context) -> StepResult:
     return StepResult("merged", "ok", f"{commit} is on {context.base}" + (f" ({hosted.url})" if hosted else ""))
 
 
+def _child(context: Context, path: str) -> Context:
+    """The context of one child repository of a workspace: its checkout, its `feat/<topic>`, and its default branch;
+    the events and the track worktrees stay with the parent."""
+    checkout, entry = team_beads._track_repo(context.space.root, path)
+    checkout = checkout.resolve()
+    return replace(context, main_root=checkout, worktree=checkout, branch=_feature(context),
+                   base=team_beads.default_branch(checkout, entry), space=None, sdd=False, ledger=False,
+                   repositories=(), parent=context.space.root, new_branch=None, title=None, body_file=None, found={})
+
+
+def child_branch(context: Context) -> StepResult:
+    """A child repository: check out its `feat/<topic>`, which orchestrate created from its default branch."""
+    feature = _feature(context)
+    if not _exists(context.main_root, feature):
+        return StepResult("branch", "failed", f"{feature} does not exist in {context.main_root}",
+                          cause="the tracks of this repository merge into its feature branch",
+                          next=f"git -C {context.main_root} branch {feature} origin/{context.base}, then run gin ship "
+                               f"{context.subcommand} again")
+    switched = _git(context.main_root, "checkout", "-q", feature)
+    if switched.returncode:
+        return StepResult("branch", "failed", f"git checkout {feature} failed in {context.main_root}",
+                          cause=switched.stderr.strip(),
+                          next=f"check out {feature} in {context.main_root}, then run gin ship {context.subcommand} "
+                               "again")
+    return StepResult("branch", "ok", f"{feature} in {context.main_root}")
+
+
+CHILD_MERGE_STEPS: tuple[Step, ...] = (child_branch, integrate, evidence, base, merge, cleanup)
+CHILD_PR_STEPS: tuple[Step, ...] = (child_branch, integrate, host_cli, evidence, push, open_pull_request)
+
+
+def _each_repository(context: Context, name: str, steps: Sequence[Step], outcome: str,
+                     done_already: Callable[[Context], str] | None = None, after: Sequence[Step] = ()
+                     ) -> StepResult:
+    """Run `steps` in each child repository, in plan order. The first failure stops the run and lists the
+    repositories already done; nothing is rolled back. A repository that `done_already` proves done runs only the
+    steps `after`, which finish what a stopped run left."""
+    finished: list[str] = []
+    lines: list[str] = []
+    warned = False
+    for path in context.repositories:
+        child = _child(context, path)
+        commit = done_already(child) if done_already is not None else ""
+        results, code = run_steps(child, after if commit else steps, lambda result: None)
+        last = results[-1]
+        if code:
+            return StepResult(name, "failed", f"{outcome}: {', '.join(finished) or 'none'}; {path} stopped at "
+                                              f"{last.name}: {last.detail}", cause=last.cause, next=last.next)
+        finished.append(path)
+        if done_already is not None:  # the close-out of this run names it after cleanup deleted the branch
+            context.found.setdefault("repository commits", {})[path] = commit or child.found["merge commit"]
+        warned = warned or any(result.status == "warn" for result in results)
+        lines += [f"{path}: already done: {_feature(child)} is merged into {child.base} at {commit}"] if commit else []
+        lines += [f"{path}: {result.name}: {result.detail}" for result in results
+                  if result.name in ("merge", "open") or result.status == "warn"]
+    return StepResult(name, "warn" if warned else "ok", "\n".join(lines) or "no child repository has tracks")
+
+
+def repositories(context: Context) -> StepResult:
+    """Workspace `merge`: per child, the track branches into its `feat/<topic>`, `gin evidence run` there, then
+    `feat/<topic>` into its default branch, and its track worktrees removed from the parent; the parent comes after."""
+    return _each_repository(context, "repositories", CHILD_MERGE_STEPS, "merged", merge_commit, (cleanup,))
+
+
+def pull_requests(context: Context) -> StepResult:
+    """Workspace `pr`: per child, the track branches into its `feat/<topic>`, then push and open its pull request."""
+    return _each_repository(context, "pull requests", CHILD_PR_STEPS, "opened")
+
+
+def beads_sync(context: Context) -> StepResult:
+    """Team mode with `team.beads_sync`: `gin team sync`, a pull then a push of the shared Beads data."""
+    if not context.team.beads_remote:
+        return StepResult("team sync", "skipped", "team.beads_sync.remote is not set")
+    try:
+        team_beads.sync(context.worktree)
+    except team_beads.SyncConflict as error:
+        return StepResult("team sync", "failed", "gin team sync found a conflict", cause=str(error),
+                          next="resolve the conflict, then run gin team sync")
+    except TeamError as error:
+        return StepResult("team sync", "failed", "gin team sync failed", cause=str(error), next="run gin team sync")
+    return StepResult("team sync", "ok", "synced the shared beads")
+
+
+def ship_policy(context: Context) -> StepResult:
+    """`merge` and `discard` under a `team.approvals.ship` policy: refused, because the pull request carries the
+    approval."""
+    return StepResult("ship policy", "failed", f"{context.subcommand} is not offered",
+                      cause="team.approvals.ship has a policy, so the change ships through an approved pull request",
+                      next="choose the pr or keep option")
+
+
 CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan, pending,
                                  pull_request, options)
 # A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only. `gate` always
@@ -1357,6 +1783,13 @@ PR_STEPS: tuple[Step, ...] = (clean_tree, pr_branch, gate, *(step for step in CH
                               integrate, archive, host_cli, evidence, push, open_pull_request, handoff)
 # `gate` runs first, so open tracks stop `close` before anything changes; `merged` then proves the merge.
 CLOSE_STEPS: tuple[Step, ...] = (clean_tree, close_branch, gate, merged, cleanup, close_out)
+TEAM_CLOSE_STEPS: tuple[Step, ...] = (*CLOSE_STEPS, beads_sync)
+# A workspace merges and opens a pull request in each child repository before the parent's own steps.
+WORKSPACE_MERGE_STEPS: tuple[Step, ...] = (*MERGE_STEPS[:MERGE_STEPS.index(gate) + 1], *map(before_merge, (
+    *(step for step in CHECK_STEPS if step not in (gate, options)), repositories, integrate, archive, ledger_cleanup,
+    evidence, base, merge)), cleanup, close_out)
+WORKSPACE_PR_STEPS: tuple[Step, ...] = (*PR_STEPS[:PR_STEPS.index(integrate)], pull_requests,
+                                        *PR_STEPS[PR_STEPS.index(integrate):])
 DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, discard)
 CONFIRMED_DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, reset, remove)
 SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "pr": PR_STEPS,
@@ -1364,7 +1797,7 @@ SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE
 # Steps that change nothing.
 CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "lane plan",
                          "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
-                         "handoff"))
+                         "handoff", "ship policy"))
 
 
 def applied(results: Sequence[StepResult]) -> list[str]:
@@ -1437,16 +1870,24 @@ def _check_evidence(context: Context) -> None:
                         "pass the URL of the pull request that merged this work, or the merge commit hash")
 
 
+def _check_policy_evidence(context: Context) -> None:
+    """`close` of a standalone bead under a `team.approvals.ship` policy: `record shipped` needs the pull request URL."""
+    if context.evidence is not None and "://" not in context.evidence and context.standalone \
+            and context.team is not None and has_policy("ship", context.team):
+        raise ShipError("with a team.approvals.ship policy, shipped is recorded with the pull request URL",
+                        "pass --evidence <pr-url>, or no --evidence")
+
+
 def refuse(context: Context, subcommand: str) -> None:
-    """What `merge`, `pr`, `discard`, or `close` cannot run, refused before any step changes anything."""
+    """What `merge`, `pr`, `discard`, or `close` cannot run, refused before any step changes anything: the cases the
+    spec does not define, team mode in a workspace and `close` or `discard` in a workspace, exit 2."""
     if subcommand not in ("merge", "pr", "discard", "close"):
         return
-    # simplified: Track 4 gives team mode and a workspace their own merge, pr, discard, close, and close-out; until
-    # then the solo close-out must never close a team epic or prep bead.
-    mode = "team mode" if context.team is not None else "a workspace" if context.space is not None else ""
+    mode = "team mode in a workspace" if context.team is not None and context.space is not None else \
+        "a workspace" if context.space is not None and subcommand in ("close", "discard") else ""
     if mode:
         raise ShipError(f"gin ship {subcommand} does not handle {mode}",
-                        f"ship {mode} by the steps of the ship skill; gin ship check and gin ship keep still run")
+                        "ship by the steps of the ship skill there; gin ship check and gin ship keep still run")
     if subcommand in ("merge", "close") and context.standalone and not context.actor:
         raise ShipError("recording shipped for a standalone bead needs an actor, and git config user.email is empty",
                         "pass --actor <id>")
@@ -1454,6 +1895,20 @@ def refuse(context: Context, subcommand: str) -> None:
         _check_pull_request_input(context)
     elif subcommand == "close":
         _check_evidence(context)
+        _check_policy_evidence(context)
+
+
+def steps_for(context: Context, subcommand: str, confirmed: bool) -> tuple[Step, ...]:
+    """The steps of the subcommand in the context's mode."""
+    if subcommand in ("merge", "discard") and context.team is not None and has_policy("ship", context.team):
+        return (ship_policy,)
+    if confirmed:
+        return CONFIRMED_DISCARD_STEPS
+    if context.repositories and subcommand in ("merge", "pr"):
+        return WORKSPACE_MERGE_STEPS if subcommand == "merge" else WORKSPACE_PR_STEPS
+    if context.team is not None and subcommand == "close":
+        return TEAM_CLOSE_STEPS
+    return SUBCOMMANDS[subcommand]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1492,7 +1947,7 @@ def main(argv: Sequence[str]) -> int:
     try:
         context = resolve_context(Path(args.repository) if args.repository is not None else Path.cwd(), args)
         refuse(context, args.subcommand)
-        steps = CONFIRMED_DISCARD_STEPS if getattr(args, "confirm", None) else SUBCOMMANDS[args.subcommand]
+        steps = steps_for(context, args.subcommand, bool(getattr(args, "confirm", None)))
         results, code = run_steps(context, steps, results.append if as_json else _text_emitter())
     except (ShipError, ConfigValidationError, specs.SpecsError, OSError) as error:
         cause, next_step = (error.cause, error.next) if isinstance(error, ShipError) else (str(error), "")

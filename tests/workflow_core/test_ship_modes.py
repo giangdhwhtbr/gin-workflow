@@ -1,0 +1,575 @@
+"""`gin ship` in team mode, in a workspace, and with the SDD layout, through the CLI on temporary repositories. The
+host is mocked at `team_host`; pushes go to bare repositories; no test needs `bd`, `gh`, or the network."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+from unittest import mock
+
+from workflow_core import team_host, worktrees
+from workflow_core.events import WorkflowEventStore
+from tests.workflow_core.team_fixtures import calls, fake_cli
+from tests.workflow_core.test_ship_cli import (EPIC, PLAN, STEWARD, SUITE, URL, ShipCloseCase,
+                                               ShipMergeCase, ShipPrCase, git, pull_request)
+
+TEAM = """team:
+  host: {host}
+  members:
+    t@example.com: {{roles: [be_dev], login: t-dev}}
+    q@example.com: {{roles: [qe], login: q-qe}}
+"""
+POLICY = "  approvals:\n    ship: [qe]\n"
+BEADS_SYNC = "  beads_sync:\n    remote: beads-origin\n"
+LANES = {f"{EPIC}.1": (1, "api"), f"{EPIC}.2": (2, "web")}
+FILLED = (f"Plan: {PLAN}\nTracks: 1\nBeads: {EPIC}.1\n\n## Tracks\n\n1. API ({EPIC}.1)\n")
+APPROVAL = f"Needs ship approval: run gin team check --gate ship {URL} before merging."
+
+
+def listing(*numbers: int, url: str = "https://github.com/org/app/pull/4") -> team_host.PrInfo:
+    """A merged pull request whose text lists `numbers` of the plan, as `gin team deps` reads it."""
+    body = f"Plan: {PLAN}\nTracks: {', '.join(map(str, numbers))}\n"
+    return team_host.PrInfo(url, "merged", True, "m" * 40, "", "", (), (), body)
+
+
+class TeamMixin:
+    """Team mode on top of a ship fixture: `ep.1` (track 1, lane api, closed), `ep.2` (track 2, lane web, closed),
+    and `ep.3` (track 3, lane api, open); HEAD on the lane branch `feat/login-api` with one commit."""
+
+    def team_setup(self, host: str = "github", extra: str = "") -> None:
+        self.write_config(SUITE + TEAM.format(host=host) + extra)
+        self.commit("chore: team mode")
+        self.task("create", "--parent", EPIC, "--title", "Rate limit")
+        for bead, (number, lane) in {**LANES, f"{EPIC}.3": (3, "api")}.items():
+            self.task("update", bead, "--description", f"Plan: {PLAN}, Track {number}\nLane: {lane}")
+        git(self.root, "checkout", "-q", "-b", "feat/login-api")
+        self.write("src/api.py", "# api\n")
+        self.commit("feat: api")
+
+    def team(self, subcommand: str, *args: str, merged=(), found=None, **kwargs) -> tuple[int, str, str]:
+        with mock.patch("workflow_core.team_host.merged_with_text", return_value=list(merged)), \
+                mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
+                mock.patch("workflow_core.team_host.fetch_pr", return_value=found):
+            return self.ship(subcommand, *args, **kwargs)
+
+    def team_json(self, subcommand: str, *args: str, **kwargs) -> tuple[int, dict]:
+        code, out, err = self.team(subcommand, "--format", "json", *args, **kwargs)
+        return code, json.loads(out)
+
+    def statuses(self) -> dict[str, str]:
+        return {bead: self.bead(bead)["status"] for bead in (EPIC, f"{EPIC}.1", f"{EPIC}.2", f"{EPIC}.3")}
+
+
+class TestTeamCheck(TeamMixin, ShipMergeCase):
+    def setUp(self):
+        super().setUp()
+        self.team_setup()
+
+    def test_lane_gate_needs_only_delivered_tracks(self):
+        code, payload = self.team_json("check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(f"lane api delivers track 1 ({EPIC}.1); open tracks stay for a later pull request: {EPIC}.3",
+                         self.step(payload, "gate")["detail"])
+        self.assertNotIn(f"{EPIC}.2", self.step(payload, "gate")["detail"])
+        # a merged pull request of the other lane does not deliver this lane's track
+        code, payload = self.team_json("check", merged=[listing(2)])
+        self.assertEqual(0, code, payload)
+        code, out, _ = self.team("check", merged=[listing(1)])
+        self.assertEqual(1, code, out)
+        self.assertIn("failed gate: lane api: nothing to deliver", out)
+        self.assertIn(f"no closed track that no merged pull request lists; open tracks stay for a later pull "
+                      f"request: {EPIC}.3", out)
+        with mock.patch("workflow_core.team_host.merged_with_text",
+                        side_effect=team_host.HostCliMissing("gh is not installed")):
+            code, out, err = self.ship("check")
+        self.assertEqual(2, code, out)
+        self.assertIn("the lane gate is unknown", err)
+
+    def test_lane_from_branch_name(self):
+        code, payload = self.team_json("check")
+        self.assertEqual((0, "api"), (code, payload["context"]["modes"]["lane"]), payload)
+        code, payload = self.team_json("check", "--lane", "web")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(f"lane web delivers track 2 ({EPIC}.2)", self.step(payload, "gate")["detail"])
+        git(self.root, "checkout", "-q", "feat/login")
+        code, out, err = self.team("check")
+        self.assertEqual(2, code, out)
+        self.assertIn("feat/login is not the branch of a lane of ep", err)
+        self.assertIn("pass --lane <name>", err)
+        code, out, err = self.team("check", "--lane", "docs")
+        self.assertEqual(2, code, out)
+        self.assertIn("--lane docs: no track of ep is in that lane", err)
+        self.write_config(SUITE)
+        self.commit("chore: solo again")
+        code, out, err = self.team("check", "--lane", "api")
+        self.assertEqual(2, code, out)
+        self.assertIn("--lane applies in team mode only", err)
+
+    def test_lane_plan_runs_the_lane_plan_check(self):
+        lane_plan = PLAN.replace(".md", ".lane-api.md")
+        self.task("update", f"{EPIC}.1", "--description", f"Plan: {lane_plan}, Track 1\nLane: api")
+        self.write(lane_plan, "# Plan: Login, lane api\n\n### Track 1: API\n- Lane: api\n")
+        self.commit("docs: lane plan")
+        code, out, _ = self.team("check")
+        self.assertEqual(1, code, out)
+        self.assertIn(f"failed lane plan: gin team check-plan {lane_plan}", out)
+        self.assertIn("lane api is not declared", out)
+
+
+class TestTeamPolicy(TeamMixin, ShipMergeCase):
+    def setUp(self):
+        super().setUp()
+        self.team_setup(extra=POLICY)
+
+    def test_merge_and_discard_refused_under_a_ship_policy(self):
+        before = (git(self.root, "for-each-ref"), self.statuses(), git(self.root, "status", "--porcelain"))
+        for argv in (("merge",), ("discard",), ("discard", "--confirm", "discard")):
+            with self.subTest(argv=argv):
+                code, out, _ = self.team(*argv)
+                self.assertEqual(1, code, out)
+                self.assertIn(f"failed ship policy: {argv[0]} is not offered", out)
+                self.assertIn("next: choose the pr or keep option", out)
+                self.assertNotIn("gate", out)
+        self.assertEqual(0, self.team("keep")[0])
+        self.assertEqual(before, (git(self.root, "for-each-ref"), self.statuses(),
+                                  git(self.root, "status", "--porcelain")))
+
+    def test_options_under_a_ship_policy(self):
+        code, payload = self.team_json("check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(["pr", "keep"], [item["option"] for item in payload["options"]])
+
+
+class TestTeamPr(TeamMixin, ShipPrCase):
+    def setUp(self):
+        super().setUp()
+        self.team_setup()
+
+    def test_team_pr_text_is_filled(self):
+        code, payload = self.team_json("pr")
+        self.assertEqual(0, code, payload)
+        self.assertEqual([["pr", "create", "--title=Login (lane api)", f"--body={FILLED}"]],
+                         self.gh_calls("pr", "create"))
+        self.assertNotEqual("", self.pushed("feat/login-api"))
+        self.assertEqual("", self.pushed("feat/login"))
+        code, payload = self.team_json("pr", found=pull_request("open", url=URL))
+        self.assertEqual(0, code, payload)
+        self.assertEqual(f"reused {URL}", self.step(payload, "open")["detail"])
+        self.assertEqual(1, len(self.gh_calls("pr", "create")))
+        self.write_config(SUITE + TEAM.format(host="gitlab"))
+        self.commit("chore: gitlab")
+        fake_cli(self.bin, "glab", [{"argv": ["auth", "status"]},
+                                    {"argv": ["mr", "create"], "stdout": "https://gitlab.com/org/app/-/merge_requests/3\n"}])
+        code, payload = self.team_json("pr")
+        self.assertEqual(0, code, payload)
+        made = [call[1:] for call in calls(self.bin) if call[:3] == ["glab", "mr", "create"]]
+        self.assertEqual([["mr", "create", "--title=Login (lane api)", f"--description={FILLED}", "--yes"]], made)
+
+    def test_team_pr_body_file_replaces_the_text(self):
+        body = self.tmp / "body.md"
+        body.write_text("Why\n", encoding="utf-8")
+        code, out, _ = self.team("pr", "--body-file", str(body))
+        self.assertEqual(0, code, out)
+        self.assertEqual(["pr", "create", "--title=Login (lane api)", "--body=Why\n"], self.gh_calls("pr", "create")[-1])
+        code, out, _ = self.team("pr", "--body-file", str(body), "--title", "API lane")
+        self.assertEqual(0, code, out)
+        self.assertEqual(["pr", "create", "--title=API lane", "--body=Why\n"], self.gh_calls("pr", "create")[-1])
+
+    def test_team_pr_ends_with_the_approval_line(self):
+        code, out, _ = self.team("pr")
+        self.assertEqual(0, code, out)
+        self.assertEqual(f"ok handoff: {APPROVAL}", out.strip().splitlines()[-1])
+        self.assertNotIn(STEWARD, out)  # GitHub, origin on github.com, ledger off: only team mode leaves it out
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_team_pr_pushes_only_the_lane_branch(self):
+        git(self.root, "checkout", "-q", "feat/login")
+        code, out, _ = self.team("pr", "--lane", "api")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on feat/login", out)
+        self.assertIn("next: run gin ship pr from the feat/login-api checkout", out)
+        self.assertEqual("", self.pushed("feat/login"))
+
+
+class TestTeamMerge(TeamMixin, ShipMergeCase):
+    def setUp(self):
+        super().setUp()
+        self.team_setup()
+
+    def test_team_close_out_leaves_epic_prep_and_other_lanes(self):
+        self.task("reopen", f"{EPIC}.2")
+        self.task("create", "--parent", EPIC, "--title", "Spike", "--labels", "prep")
+        code, payload = self.team_json("merge")
+        self.assertEqual(0, code, payload)
+        self.assertTrue(self.has("main", "src/api.py"))
+        self.assertEqual({EPIC: "open", f"{EPIC}.1": "closed", f"{EPIC}.2": "open", f"{EPIC}.3": "open"},
+                         self.statuses())
+        self.assertEqual("open", self.bead(f"{EPIC}.4")["status"])
+        detail = self.step(payload, "close out")["detail"]
+        self.assertIn(f"closed nothing: in team mode {EPIC} stays open for gin team complete {EPIC}", detail)
+        self.assertNotIn("[gin ship]", detail)
+        self.assertIn(f"{EPIC}.4 Spike stays open for gin team complete", self.step(payload, "prep")["detail"])
+
+
+class TestTeamCloseOutBeads(TeamMixin, ShipMergeCase):
+    """The Beads backend answered by a fake `bd` that logs each call."""
+
+    def test_team_close_out_writes_no_comment_and_closes_no_bead(self):
+        self.team_setup()
+        children = [{"id": bead, "status": "closed" if bead != f"{EPIC}.3" else "open", "labels": [],
+                     "description": f"Plan: {PLAN}, Track {number}\nLane: {lane}"}
+                    for bead, (number, lane) in {**LANES, f"{EPIC}.3": (3, "api")}.items()]
+        children.append({"id": f"{EPIC}.4", "status": "open", "labels": ["prep"]})
+        dependent = {"id": "next", "issue_type": "epic", "status": "open"}
+        fake_cli(self.bin, "bd", [
+            {"argv": ["list", "--parent", EPIC], "stdout": children},
+            {"argv": ["show", EPIC], "stdout": [{"id": EPIC, "title": "Login", "status": "in_progress",
+                                                 "issue_type": "epic", "dependents": [dependent]}]},
+            {"argv": ["comments"], "stdout": []},
+            {"argv": ["close"], "stdout": [{"status": "closed"}]},
+        ])
+        with mock.patch("workflow_core.tasks.backend", return_value="beads"), \
+                mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"):
+            code, payload = self.team_json("merge")
+        self.assertEqual(0, code, payload)
+        bd = [call[1:] for call in calls(self.bin) if call[0] == "bd"]
+        self.assertEqual([], [call for call in bd if call[0] == "close"])
+        self.assertEqual([], [call for call in bd if call[:2] == ["comments", "add"]])
+        self.assertIn(f"stays open for gin team complete {EPIC}", self.step(payload, "close out")["detail"])
+
+
+class TestTeamClose(TeamMixin, ShipCloseCase):
+    def setUp(self):
+        super().setUp()
+        self.team_setup()
+        git(self.root, "checkout", "-q", "feat/login")
+        self.lane = worktrees.checkout(self.root, f"{EPIC}-api", "feat/login-api")
+        self.merged = self.merge_lane()
+
+    def merge_lane(self) -> str:
+        """The host merges the lane's pull request into `main`; the main checkout is on `main`."""
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #9", "feat/login-api")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def found(self) -> team_host.PrInfo:
+        return pull_request("merged", self.merged, git(self.root, "rev-parse", "feat/login-api"))
+
+    def test_team_close_cleans_the_lane_worktree_only_without_open_tracks(self):
+        code, payload = self.team_json("close", "--lane", "api", found=self.found())
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "cleanup")
+        self.assertEqual("warn", step["status"])
+        self.assertIn(f"left {self.lane}: lane api has open tracks {EPIC}.3", step["detail"])
+        self.assertTrue(self.lane.is_dir())
+        self.assertEqual(f"lane api: closed tracks {EPIC}.1; open tracks stay for a later pull request: {EPIC}.3",
+                         self.step(payload, "gate")["detail"])
+        self.task("close", f"{EPIC}.3", "--reason", "done")
+        code, payload = self.team_json("close", "--lane", "api", found=self.found())
+        self.assertEqual(0, code, payload)
+        self.assertIn(f"removed {self.lane}", self.step(payload, "cleanup")["detail"])
+        self.assertFalse(self.lane.exists())
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/login-api"))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+        self.assertTrue((self.root / ".planning/worktrees").is_dir())
+
+    def test_team_close_leaves_the_lane_worktree_it_runs_in(self):
+        self.task("close", f"{EPIC}.3", "--reason", "done")
+        code, payload = self.team_json("close", found=self.found(), cwd=self.lane)
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "cleanup")
+        self.assertIn(f"left {self.lane}: gin ship runs in it", step["detail"])
+        self.assertIn(f"gin worktree cleanup {EPIC}-api", step["next"])
+        self.assertTrue(self.lane.is_dir())
+
+    def test_team_close_syncs_with_beads_sync(self):
+        fake_cli(self.bin, "bd", [{"argv": ["dolt", "pull"]}, {"argv": ["dolt", "push"]}])
+        code, payload = self.team_json("close", "--lane", "api", found=self.found())
+        self.assertEqual(0, code, payload)
+        self.assertEqual("skipped", self.step(payload, "team sync")["status"])
+        self.assertEqual([], [call for call in calls(self.bin) if call[0] == "bd"])
+        self.write_config(SUITE + TEAM.format(host="github") + BEADS_SYNC)
+        git(self.root, "commit", "-q", "-am", "chore: share the beads")
+        code, payload = self.team_json("close", "--lane", "api", found=self.found())
+        self.assertEqual(0, code, payload)
+        self.assertEqual(("ok", "team sync"), (payload["steps"][-1]["status"], payload["steps"][-1]["name"]))
+        self.assertEqual([["bd", "dolt", "pull"], ["bd", "dolt", "push"]],
+                         [call for call in calls(self.bin) if call[0] == "bd"])
+        fake_cli(self.bin, "bd", [{"argv": ["dolt", "pull"], "stderr": "merge conflict in issues\n", "exit": 1}])
+        code, payload = self.team_json("close", "--lane", "api", found=self.found())
+        self.assertEqual(1, code, payload)
+        self.assertEqual("resolve the conflict, then run gin team sync", payload["steps"][-1]["next"])
+
+    def test_team_close_records_shipped_with_the_pull_request_url(self):
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/solo"}, "solo")
+        git(self.root, "checkout", "-q", "-b", "feat/solo", "main")
+        self.write("src/typo.py", "# fixed\n")
+        tip = self.commit("fix: the typo")
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #9", "feat/solo")
+        merged = git(self.root, "rev-parse", "HEAD")
+        code, payload = self.team_json("close", workflow="solo", found=pull_request("merged", merged, tip))
+        self.assertEqual(0, code, payload)
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        shipped = [event for event in events if (event.workflow_id, event.event_type) == ("solo", "delivery.shipped")]
+        self.assertEqual(1, len(shipped))
+        self.assertEqual("t@example.com", shipped[0].actor)
+        self.assertIn(URL, str(dict(shipped[0].payload)))
+        self.write_config(SUITE + TEAM.format(host="github") + POLICY)
+        git(self.root, "commit", "-q", "-am", "chore: ship policy")
+        code, out, err = self.team("close", "--evidence", merged, workflow="solo")
+        self.assertEqual(2, code, out)
+        self.assertIn("shipped is recorded with the pull request URL", err)
+
+
+class TestCloseFeatureBranch(ShipCloseCase):
+    def test_close_refuses_a_topic_taken_from_the_current_branch(self):
+        self.event("approval.recorded", {"action": "plan_approved", "decision": {"status": "approved"},
+                                         "evidence": ".planning/plans/2026-11-29-elsewhere.md"}, "wf4")
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2"}, "wf4")
+        git(self.root, "checkout", "-q", "-b", "feat/other", "main")
+        self.write("src/other.py", "# other\n")
+        tip = self.commit("feat: other")
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #5", "feat/other")
+        merged = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "feat/other")
+        before = self.snapshot()
+        code, out, _ = self.close("--evidence", merged, workflow="wf4", found=pull_request("merged", merged, tip))
+        self.assertEqual(1, code, out)
+        self.assertIn("cause: the feature branch is unknown", out)
+        self.assertEqual(before, self.snapshot())
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/other"))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+
+WORKSPACE = """workspace:
+  repos:
+    - path: services/api
+      url: git@example.com:acme/api.git
+      shape: backend
+    - path: apps/web
+      url: git@example.com:acme/web.git
+      shape: frontend
+"""
+WORKSPACE_PLAN = """# Plan: Login
+
+## Tasks
+
+### Track 1: Form
+- **Repo**: apps/web
+
+### Track 2: API
+- **Repo**: services/api
+
+## Integration
+
+- **Branch**: feat/login
+"""
+
+
+class WorkspaceCase(ShipMergeCase):
+    """The parent on `feat/login`; `apps/web` (track 1, `ep.1`) and `services/api` (track 2, `ep.2`) cloned, each with
+    `feat/login` and a track worktree under the parent's `.planning/worktrees/`."""
+
+    config = SUITE + WORKSPACE
+
+    def setUp(self):
+        super().setUp()
+        with open(self.root / ".git/info/exclude", "a", encoding="utf-8") as exclude:
+            exclude.write("apps/\nservices/\n")
+        self.write(PLAN, WORKSPACE_PLAN)
+        self.commit("docs: workspace plan")
+        self.children = {path: self.child(path, number) for number, path in ((1, "apps/web"), (2, "services/api"))}
+
+    def child(self, path: str, number: int) -> Path:
+        root = self.root / path
+        root.mkdir(parents=True)
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.email", "t@example.com")
+        git(root, "config", "user.name", "T")
+        self.write("f.txt", "base\n", root)
+        self.commit("base", root)
+        git(root, "branch", "feat/login")
+        track = worktrees.create(root, f"{EPIC}.{number}", f"feat/login-t{number}", "feat/login", root=self.root)
+        self.write(f"src/t{number}.py", f"# track {number}\n", track)
+        self.commit(f"feat: track {number}", track)
+        return root
+
+    def on(self, path: str, revision: str, relative: str) -> bool:
+        return subprocess.run(["git", "cat-file", "-e", f"{revision}:{relative}"], cwd=self.root / path).returncode == 0
+
+
+class TestWorkspaceMerge(WorkspaceCase):
+    def test_workspace_merge_order_parent_last(self):
+        code, payload = self.merge_json()
+        self.assertEqual(0, code, payload)
+        names = [step["name"] for step in payload["steps"]]
+        self.assertLess(names.index("repositories"), names.index("integrate"))
+        self.assertLess(names.index("repositories"), names.index("merge"))
+        detail = self.step(payload, "repositories")["detail"]
+        self.assertLess(detail.index("apps/web: merge: merged feat/login into main"),
+                        detail.index("services/api: merge: merged feat/login into main"))
+        commits = {}
+        for number, (path, root) in enumerate(self.children.items(), 1):
+            self.assertTrue(self.on(path, "main", f"src/t{number}.py"), path)
+            self.assertEqual("", git(root, "branch", "--list", "feat/login"))
+            self.assertFalse((self.root / f".planning/worktrees/{EPIC}.{number}").exists())
+            commits[path] = git(root, "rev-parse", "main")
+        parent = git(self.root, "rev-parse", "main")
+        self.assertTrue(self.has("main", PLAN))
+        self.assertEqual(f"shipped: apps/web:{commits['apps/web']}, services/api:{commits['services/api']}, "
+                         f"parent:{parent}", self.bead(EPIC)["close_reason"])
+
+    def test_workspace_stop_in_the_second_repository(self):
+        api = self.children["services/api"]
+        git(api, "checkout", "-q", "feat/login")
+        self.write("f.txt", "feature\n", api)
+        self.commit("feat: on the feature", api)
+        git(api, "checkout", "-q", "main")
+        self.write("f.txt", "main\n", api)
+        self.commit("fix: on main", api)
+        parent = git(self.root, "rev-parse", "main")
+        code, out, _ = self.merge()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed repositories: merged: apps/web; services/api stopped at merge", out)
+        self.assertIn("git merge --abort", self.line(out, "next:"))
+        self.assertTrue(self.on("apps/web", "main", "src/t1.py"))  # stays merged: nothing is rolled back
+        self.assertEqual(parent, git(self.root, "rev-parse", "main"))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+        self.write("f.txt", "resolved\n", api)
+        resolved = self.commit("Resolve the login merge", api)
+        code, payload = self.merge_json()
+        self.assertEqual(0, code, payload)
+        detail = self.step(payload, "repositories")["detail"]
+        self.assertIn("apps/web: already done: feat/login is merged into main", detail)
+        self.assertIn(f"services/api: already done: feat/login is merged into main at {resolved}", detail)
+        self.assertFalse((self.root / f".planning/worktrees/{EPIC}.2").exists())
+        self.assertIn(f"services/api:{resolved}", self.bead(EPIC)["close_reason"])
+
+    def test_workspace_record_shipped_per_repository(self):
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("approval.recorded", {"action": "plan_approved", "decision": {"status": "approved"},
+                                         "evidence": PLAN}, "solo")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/login"}, "solo")
+        code, payload = self.merge_json("--actor", "lead@corp.com", workflow="solo")
+        self.assertEqual(0, code, payload)
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        shipped = [event for event in events if (event.workflow_id, event.event_type) == ("solo", "delivery.shipped")]
+        self.assertEqual(1, len(shipped))
+        recorded = str(dict(shipped[0].payload))
+        for path, root in self.children.items():
+            self.assertIn(f"{path}:{git(root, 'rev-parse', 'main')}", recorded)
+        self.assertIn(f"parent:{git(self.root, 'rev-parse', 'main')}", recorded)
+
+    def test_workspace_needs_the_plan_and_each_clone(self):
+        self.event("approval.recorded", {"action": "plan_approved", "decision": {"status": "approved"},
+                                         "evidence": ".planning/plans/2026-11-29-elsewhere.md"}, "wf5")
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; feat/login"}, "wf5")
+        code, out, err = self.merge(workflow="wf5")
+        self.assertEqual(2, code, out)
+        self.assertIn("the approved plan .planning/plans/2026-11-29-elsewhere.md is not in this checkout", err)
+        (self.children["services/api"] / ".git").rename(self.children["services/api"] / "moved.git")
+        code, out, err = self.merge()
+        self.assertEqual(2, code, out)
+        self.assertIn("services/api is not cloned", err)
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+
+class TestWorkspacePr(WorkspaceCase):
+    def test_workspace_pr_per_repository(self):
+        self.origin()
+        for path, root in self.children.items():
+            bare = self.tmp / f"{path.replace('/', '-')}.git"
+            git(self.tmp, "init", "-q", "--bare", "-b", "main", str(bare))
+            git(root, "remote", "add", "origin", str(bare))
+        fake_cli(self.bin, "gh", [{"argv": ["auth", "status"]},
+                                  {"argv": ["pr", "create"], "stdout": f"Creating pull request\n{URL}\n"}])
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
+            code, payload = self.ship_json("pr")
+        self.assertEqual(0, code, payload)
+        names = [step["name"] for step in payload["steps"]]
+        self.assertLess(names.index("pull requests"), names.index("push"))
+        detail = self.step(payload, "pull requests")["detail"]
+        self.assertLess(detail.index(f"apps/web: open: opened {URL}"), detail.index(f"services/api: open: opened {URL}"))
+        for number, path in enumerate(self.children, 1):
+            bare = self.tmp / f"{path.replace('/', '-')}.git"
+            self.assertNotEqual("", git(self.root, "ls-remote", "--heads", str(bare), "feat/login"))
+            self.assertTrue(self.on(path, "feat/login", f"src/t{number}.py"))
+        self.assertNotEqual("", git(self.root, "ls-remote", "--heads", str(self.tmp / "origin.git"), "feat/login"))
+        self.assertEqual(3, len([call for call in calls(self.bin) if call[:3] == ["gh", "pr", "create"]]))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+
+class TestUndefinedModes(WorkspaceCase):
+    def test_workspace_close_and_discard_are_refused(self):
+        for argv in (("close",), ("discard", "--confirm", "discard")):
+            with self.subTest(argv=argv):
+                code, out, err = self.ship(*argv)
+                self.assertEqual(2, code, out + err)
+                self.assertIn(f"gin ship {argv[0]} does not handle a workspace", err)
+                self.assertEqual("", out)
+        self.assertEqual(0, self.ship("check")[0])
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+
+    def test_team_mode_in_a_workspace_is_refused(self):
+        self.write_config(SUITE + WORKSPACE + TEAM.format(host="github"))
+        self.commit("chore: team mode")
+        for argv in (("merge",), ("pr",), ("close",), ("discard", "--confirm", "discard")):
+            with self.subTest(argv=argv):
+                code, out, err = self.ship(*argv)
+                self.assertEqual(2, code, out + err)
+                self.assertIn(f"gin ship {argv[0]} does not handle team mode in a workspace", err)
+        self.assertEqual(0, self.ship("check")[0])
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+
+class TestSdd(WorkspaceCase):
+    def test_sdd_trace_refs_for_unmerged_lanes(self):
+        self.write_config(SUITE + WORKSPACE + TEAM.format(host="github") + "artifacts:\n  layout: sdd\n")
+        self.commit("chore: team mode, SDD layout")
+        for bead, (number, lane, path) in {f"{EPIC}.1": (1, "web", "apps/web"),
+                                           f"{EPIC}.2": (2, "api", "services/api")}.items():
+            self.task("update", bead, "--description", f"Plan: {PLAN}, Track {number}\nLane: {lane}\nRepo: {path}")
+            root = self.children[path]
+            git(root, "branch", f"feat/login-{lane}", f"feat/login-t{number}")
+        git(self.children["apps/web"], "merge", "-q", "--ff-only", "feat/login-web")  # lane web has merged
+        seen: list[list[str]] = []
+
+        def specs_main(argv):
+            seen.append(list(argv))
+            print(json.dumps({"findings": [], "missing": []}))
+            return 0
+
+        with mock.patch("workflow_core.specs_cli.main", specs_main), \
+                mock.patch("workflow_core.team_host.merged_with_text", return_value=[]):
+            code, payload = self.check_json("--lane", "api")
+        self.assertEqual(0, code, payload)
+        trace = next(argv for argv in seen if argv[0] == "trace")
+        self.assertIn("services/api=feat/login-api", trace)
+        self.assertEqual("--ref", trace[trace.index("services/api=feat/login-api") - 1])
+        self.assertFalse([item for item in trace if item.startswith("apps/web=")])
+        lint = next(argv for argv in seen if argv[0] == "lint")
+        self.assertNotIn("--ref", lint)
+
+
+class TestSddArchivePlace(ShipPrCase):
+    config = SUITE + "artifacts:\n  layout: sdd\nproject:\n  rigor: easy\n"
+
+    def test_sdd_archive_runs_at_the_start_of_pr_not_in_check(self):
+        self.sdd_change(covered=True)
+        head = git(self.root, "rev-parse", "HEAD")
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertIn("archive ep-lockout", self.step(payload, "pending")["detail"])
+        code, payload = self.pr_json()
+        self.assertEqual(0, code, payload)
+        names = [step["name"] for step in payload["steps"]]
+        self.assertLess(names.index("archive"), names.index("push"))
+        self.assertEqual(f"docs(specs): archive {EPIC}", git(self.root, "log", "-1", "--format=%s"))
+        self.assertTrue(self.pushed().startswith(git(self.root, "rev-parse", "HEAD")))

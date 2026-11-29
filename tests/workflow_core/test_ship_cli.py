@@ -988,31 +988,6 @@ class TestCloseOut(ShipMergeCase):
         self.assertIn("already done", self.step(payload, "close out")["detail"])
 
 
-class TestModesNotHandled(ShipMergeCase):
-    def refused(self, mode: str) -> None:
-        main = git(self.root, "rev-parse", "main")
-        for argv in (("merge",), ("discard", "--confirm", "discard")):
-            code, out, err = self.ship(*argv)
-            self.assertEqual(2, code, out + err)
-            self.assertIn(f"error: gin ship {argv[0]} does not handle {mode}", err)
-            self.assertEqual("", out)
-        self.assertEqual(0, self.ship("keep")[0])
-        self.assertEqual(main, git(self.root, "rev-parse", "main"))
-        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
-        self.assertEqual("open", self.bead(EPIC)["status"])
-
-    def test_merge_and_discard_refuse_team_mode(self):
-        self.write_config(SUITE + BA_TEAM)
-        self.commit("chore: team mode")
-        self.refused("team mode")
-
-    def test_merge_and_discard_refuse_a_workspace(self):
-        self.write_config(SUITE + "workspace:\n  repos:\n    - path: services/api\n"
-                                  "      url: git@example.com:acme/api.git\n      shape: backend\n")
-        self.commit("chore: a workspace")
-        self.refused("a workspace")
-
-
 class BeadsCloseOutCase(ShipCheckCase):
     """The Beads backend answered by a fake `bd` that logs each call; no track worktree."""
 
@@ -1429,9 +1404,7 @@ class TestPr(ShipPrCase):
     def test_steward_line_conditions(self):
         cases = [("solo github, ledger off", "", GITHUB_ORIGIN, True, 0),
                  ("solo github, ledger on", "project:\n  review_ledger: true\n", GITHUB_ORIGIN, False, 0),
-                 ("solo, origin is not github.com", "", "git@git.corp.com:org/app.git", False, 0),
-                 ("team on github", BA_TEAM, GITHUB_ORIGIN, False, 2),
-                 ("team on gitlab", BA_TEAM.replace("github", "gitlab"), GITHUB_ORIGIN, False, 2)]
+                 ("solo, origin is not github.com", "", "git@git.corp.com:org/app.git", False, 0)]
         for number in (1, 2):
             self.event("review.waived", {"reason": "docs only"}, task_id=f"{EPIC}.{number}")
         for name, extra, origin, offered, expected in cases:
@@ -1961,19 +1934,6 @@ class TestClose(ShipCloseCase):
         self.assertIn("cause: the feature branch is unknown", out)
         self.assertEqual(before, self.snapshot())
         self.assertNotEqual("", git(self.root, "branch", "--list", "fix/typo"))
-
-
-class TestPrAndCloseModesNotHandled(TestModesNotHandled):
-    def refused(self, mode: str) -> None:
-        main = git(self.root, "rev-parse", "main")
-        git(self.root, "remote", "add", "origin", GITHUB_ORIGIN)
-        for argv in (("pr",), ("close", "--evidence", "a" * 40)):
-            code, out, err = self.ship(*argv)
-            self.assertEqual(2, code, out + err)
-            self.assertIn(f"error: gin ship {argv[0]} does not handle {mode}", err)
-            self.assertEqual("", out)
-        self.assertEqual(main, git(self.root, "rev-parse", "main"))
-        self.assertEqual("open", self.bead(EPIC)["status"])
 
 
 if __name__ == "__main__":
