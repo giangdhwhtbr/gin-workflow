@@ -882,6 +882,21 @@ class TestMerge(ShipMergeCase):
         self.assertFalse(any(path.exists() for path in tracks))
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
+    def test_open_tracks_stop_merge_after_the_plan_reached_the_base(self):
+        for number in (1, 2):
+            self.task("reopen", f"{EPIC}.{number}")
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "-q", "--ff-only", "feat/login")  # the plan was shared after orchestration
+        git(self.root, "checkout", "-q", "feat/login")
+        tracker = {str(p): p.read_text(encoding="utf-8") for p in sorted((self.root / ".planning/tasks").rglob("*.md"))}
+        code, out, _ = self.merge()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed gate", out)
+        self.assertNotIn("already done", out)
+        self.assertEqual(tracker, {str(p): p.read_text(encoding="utf-8")
+                                   for p in sorted((self.root / ".planning/tasks").rglob("*.md"))})
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+
     def test_a_feature_branch_without_commits_is_not_merged_already(self):
         git(self.root, "checkout", "-q", "main")
         git(self.root, "branch", "-D", "feat/login")

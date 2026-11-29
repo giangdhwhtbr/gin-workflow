@@ -579,8 +579,8 @@ def _merged_by_reflog(context: Context, feature: str) -> str:
 def merge_commit(context: Context) -> str:
     """The base commit that merged the feature branch; "" while anything is left to merge: a commit of the feature
     branch, or a track branch with a worktree under `.planning/worktrees/`, that the base lacks. The history shows
-    the merge while the branch exists, else the reflog of the base; either counts only since the workflow started.
-    The first one found holds for the rest of the run."""
+    the merge while the branch exists, and only once it is deleted the reflog of the base; either counts only since
+    the workflow started. The first one found holds for the rest of the run."""
     feature, root = _feature(context), context.main_root
     if "merge commit" in context.found or not feature or feature == context.base:
         return context.found.get("merge commit", "")
@@ -589,7 +589,7 @@ def merge_commit(context: Context) -> str:
             _owned(context, tree) and _git(root, "merge-base", "--is-ancestor", tree.branch, context.base).returncode
             for _, tree in _track_worktrees(context)):
         return ""
-    if commit := exists and _merged_by_history(context, feature) or _merged_by_reflog(context, feature):
+    if commit := _merged_by_history(context, feature) if exists else _merged_by_reflog(context, feature):
         context.found["merge commit"] = commit
     return commit
 
@@ -1012,10 +1012,11 @@ def remove(context: Context) -> StepResult:
 
 CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan, pending,
                                  pull_request, options)
-# A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only.
-MERGE_STEPS: tuple[Step, ...] = (clean_tree, branch, *map(before_merge, (
-    *(step for step in CHECK_STEPS if step is not options), integrate, archive, ledger_cleanup, evidence, base,
-    merge)), cleanup, close_out)
+# A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only. `gate` always
+# runs: open tracks stop a merge even when the base already holds the feature branch.
+MERGE_STEPS: tuple[Step, ...] = (clean_tree, branch, gate, *map(before_merge, (
+    *(step for step in CHECK_STEPS if step not in (gate, options)), integrate, archive, ledger_cleanup, evidence,
+    base, merge)), cleanup, close_out)
 DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, discard)
 CONFIRMED_DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, reset, remove)
 SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "keep": (keep,),
