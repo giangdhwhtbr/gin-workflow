@@ -589,7 +589,7 @@ A failed `evidence` stops before the base changes. When the ledger cleanup is co
 
 `cleanup` leaves a track worktree outside `.planning/worktrees/`, which the harness owns, and a feature branch checked out in another worktree. It also leaves the feature branch when no merge commit is known. It names each one and warns.
 
-The merge commit is the first commit on the base's first-parent line that contains the tip of the feature branch, or the tip itself after a fast-forward. Once the branch is deleted, it is the newest reflog entry of the base that records the merge, made no earlier than the second of the workflow's latest plan approval or orchestration. Once the merge commit is known, steps 3 to 9 report `already done`, so a second run goes on with `cleanup`.
+The merge commit is the first commit on the base's first-parent line that contains the tip of the feature branch, or the tip itself after a fast-forward. Without that match, or once the branch is deleted, it is the newest reflog entry of the base that records the merge. Either counts only when made no earlier than the second of the workflow's latest plan approval or orchestration. Neither counts while the base lacks a commit of the feature branch or of a track branch with a worktree under `.planning/worktrees/`. Once the merge commit is known, steps 3 to 9 report `already done`, so a second run goes on with `cleanup`.
 
 `merge` and `discard` exit 2 in team mode and in a workspace, before any step runs, with `gin ship <subcommand> does not handle team mode` or `a workspace`; `check` and `keep` run there. For a standalone bead, `--actor` names who records `shipped`, and defaults to `git config user.email`. Without either, `merge` exits 2 before any step runs.
 
