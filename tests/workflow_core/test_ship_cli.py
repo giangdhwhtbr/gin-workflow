@@ -277,6 +277,27 @@ class TestCheckSteps(ShipCheckCase):
         code, payload = self.check_json()
         self.assertEqual((0, "release"), (code, payload["context"]["base"]))
 
+    def test_base_from_the_plan_skips_fenced_code(self):
+        git(self.root, "branch", "release")
+        self.write(PLAN, PLAN_TEXT + "- **Base**: release\n\n```markdown\n- **Base**: nope\n## Other\n```\n")
+        self.commit("docs: plan quotes an example")
+        code, payload = self.check_json()
+        self.assertEqual((0, "release"), (code, payload["context"]["base"]), payload)
+
+    def test_check_from_a_linked_worktree(self):
+        code, main = self.check_json()
+        self.assertEqual(0, code, main)
+        git(self.root, "checkout", "-q", "main")
+        linked = self.tmp / "linked"
+        git(self.root, "worktree", "add", "-q", str(linked), "feat/login")
+        code, payload = self.check_json(cwd=linked)
+        self.assertEqual(0, code, payload)
+        self.assertEqual(str(linked), payload["context"].pop("worktree"))
+        main["context"].pop("worktree")
+        self.assertEqual(main["context"], payload["context"])
+        self.assertEqual([(step["name"], step["status"]) for step in main["steps"]],
+                         [(step["name"], step["status"]) for step in payload["steps"]])
+
     def test_default_workflow_id(self):
         self.record("default-workflow")
         code, payload = self.check_json(workflow=None)
@@ -425,6 +446,18 @@ class TestLedger(ShipCheckCase):
         self.assertNotIn("src/t1.py", step["cause"])
 
 
+    def test_ledger_warns_without_an_approved_commit(self):
+        self.close(f"{EPIC}.1", f"{EPIC}.2")
+        passed = subprocess.CompletedProcess([], 0, "validated\n", "")
+        with mock.patch("workflow_core.ship._review_ledger", return_value=passed):
+            code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "ledger")
+        self.assertEqual("warn", step["status"])
+        self.assertIn(f"{EPIC}.1, {EPIC}.2", step["detail"])
+        self.assertIn("path rule was not applied", step["detail"])
+
+
 class TestLedgerOff(ShipCheckCase):
     def test_ledger_off_is_skipped(self):
         code, payload = self.check_json()
@@ -496,6 +529,25 @@ class TestPendingAndOptions(ShipCheckCase):
         self.assertEqual(0, code)
         detail = self.step(payload, "pending")["detail"]
         self.assertEqual("merge feat/login-t2 into feat/login; merge feat/login-t10 into feat/login", detail)
+
+    def test_pending_topic_from_the_current_branch(self):
+        self.write(PLAN, PLAN_TEXT.replace("feat/login", "login"))
+        self.commit("docs: plan names a bare branch")
+        self.track_worktree(1)
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("merge feat/login-t1 into feat/login", self.step(payload, "pending")["detail"])
+
+    def test_pending_topic_unknown(self):
+        self.write(PLAN, PLAN_TEXT.replace("feat/login", "login"))
+        self.commit("docs: plan names a bare branch")
+        self.track_worktree(1)
+        git(self.root, "branch", "-m", "feat/login", "login")
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "pending")
+        self.assertEqual("warn", step["status"])
+        self.assertIn("topic is unknown", step["detail"])
 
     def test_options_named_branch(self):
         code, out, _ = self.check()

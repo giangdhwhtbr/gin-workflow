@@ -528,23 +528,23 @@ Exit codes: 0 ok; 1 invalid configuration, invalid request, or malformed task fi
 ## `gin ship`
 
 ```
-gin ship check [--workflow-id ID] [--base BRANCH] [--format text|json] [--repository PATH]
+gin ship check [--workflow-id ID] [--base BRANCH] [--lane NAME] [--format text|json] [--repository PATH]
 ```
 
-`gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
+`gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` is only checked to be a valid lane name today; no step reads it. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
 
-The base branch is `--base`, else the `- **Base**:` line of the `## Integration` section of the workflow's approved plan. Without either, it is `main` or `master`, whichever shares history with `HEAD`. A base that is not a local branch, or no base at all, exits 2 with `next: pass --base <branch>`.
+The base branch is `--base`, else the `- **Base**:` line of the `## Integration` section of the workflow's approved plan, outside fenced code. Without either, it is `main` or `master`, whichever shares history with `HEAD`. A base that is not a local branch, or no base at all, exits 2 with `next: pass --base <branch>`.
 
 Each step prints one line: `ok`, `warn`, `skipped`, or `failed`, the step name, and a short detail; further lines are indented. A failed step adds `cause:`, `done:` (the steps that changed something, else `none`), and `next:`, and ends the run. `--format json` prints one object: `status` (`ok` or `failed`), `subcommand`, `context` (`workflow_id`, `epic`, `branch`, `base`, `worktree`, `modes`), `steps` (each with `name`, `status`, `detail`, `cause`, `next`), `done`, and `options`. On exit 2 the JSON object is `{"status": "error", "subcommand", "cause", "next", "steps"}`; text output prints `error:` and `next:` on stderr.
 
-Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 bad arguments, no git checkout, no base branch, an `implementation_complete` gate that is `unknown`, a `gin specs` usage error, or a missing `review-ledger.py`.
+Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 a problem to fix before ship can run: bad arguments, no git checkout, no base branch, or invalid configuration. An unavailable tracker, an `implementation_complete` gate that is `unknown`, a `gin specs` usage error, or a missing `review-ledger.py` also exits 2.
 
 ### `gin ship check`
 
 `check` writes no commit, file, bead, or event, so it can run at any time. The one exception is a review ref that `review-ledger.py validate` fetches from `origin` when a review base is missing locally. The steps run in this order, and a warning never stops the run:
 
 1. `gate`: `implementation_complete`, read as `gin state` reads it. Unmet fails and names the open tracks; `unknown` exits 2 with the tracker cause.
-2. `hooks`: warns when a hook in [`gin hooks status`](#gin-hooks) is not `ok`, or when no verify command is configured and `verify.run_at` is not `host`. `next:` names `gin hooks install`.
+2. `hooks`: warns when a hook in [`gin hooks status`](#gin-hooks) is not `ok`, or when no verify command is configured and `verify.run_at` is not `host`. `next:` names `gin hooks install` for a hook and `set verify.checks (gin setup configure)` for the missing verify command.
 3. `review waivers`: warns with each `review_waivers` entry of `gin state` as a track closed without review, with its reason and actor.
 4. `acceptance`: with the Beads backend and a team member with the role `ba`, warns `no BA acceptance ([gin accept]) on <epic>` when no epic comment starts with `[gin accept]`. Otherwise it is skipped.
 5. `prep`: warns with each `prep` bead of the epic. A closed one is listed as closed without review, with its close reason; an open one as closed at close-out.
@@ -552,11 +552,11 @@ Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 bad argum
 7. `sdd`: with `artifacts.layout: sdd`, runs `gin specs lint --change <epic> --against <base>` and `gin specs trace --change <epic>`. A `missing` requirement warns under `easy` rigor and fails under `standard` and `strict`.
 8. `qa`: with the SDD layout and `gin-qa` on PATH, runs `gin-qa cases check --change <epic> --format json`. Exit 1 fails with its findings; exit 2 skips the step with its message. Otherwise it is skipped as `QA check`.
 9. `lane plan`: skipped outside team mode.
-10. `pending`: what `merge` or `pr` does before it integrates. It lists each `feat/<topic>-t<N>` branch with a worktree under `.planning/worktrees/` that `HEAD` does not contain yet, by `<N>`, and the archive of the epic's SDD change.
+10. `pending`: what `merge` or `pr` does before it integrates. It lists each `feat/<topic>-t<N>` branch with a worktree under `.planning/worktrees/` that `HEAD` does not contain yet, by `<N>`, and the archive of the epic's SDD change. `feat/<topic>` is the `Branch` line of the plan's `## Integration` section when it has that form, else the current branch when it has it. Without one, the step warns that the topic is unknown.
 11. `pull request`: the URL and state (`open`, `merged`, `closed`) of the branch's newest pull request on `team.host`, else GitHub. A merged one adds `next: gin ship close --evidence <pr-url>`.
 12. `options`: the workflow, epic, branch, base, worktree, and modes, then the options to present.
 
-After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD --not <approved commits>`. They may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. With the ledger off, the step is skipped.
+After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD --not <approved commits>`. They may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
 
 A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `<topic>` comes from the `- **Branch**: feat/<topic>` line of the plan's `## Integration` section, else from the current branch. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 

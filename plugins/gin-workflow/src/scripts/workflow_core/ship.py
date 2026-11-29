@@ -21,7 +21,8 @@ from .events import EventPersistenceError, WorkflowEventStore
 from .executables import tool
 from .hooks import status_report
 from .prep import is_prep, tracks_of
-from .team import TeamConfig, has_policy, team_for_repo, valid_lane
+from .prime import artifact_paths
+from .team import _FENCE, TeamConfig, has_policy, team_for_repo, valid_lane
 from .workspace import Workspace
 
 REVIEW_LEDGER = Path(__file__).resolve().parents[1] / "review-ledger.py"
@@ -48,7 +49,8 @@ class Context:
     workflow_id: str
     epic: str                  # "" when the workflow has none
     standalone: bool           # the workflow is a bead that is its own epic
-    topic: str
+    children: tuple[Mapping[str, Any], ...]  # the epic's child beads, prep beads included
+    topic: str                 # "" when neither the plan's Branch nor the current branch is feat/<topic>
     state: Mapping[str, Any]   # the payload of gin state
     team: TeamConfig | None
     space: Workspace | None
@@ -81,20 +83,22 @@ def _approved_plan(main_root: Path, worktree: Path, workflow_id: str) -> Path | 
         events = WorkflowEventStore(path).read_all() if path.is_file() else []
     except (EventPersistenceError, OSError, ValueError):
         return None  # gin state reports the unreadable log as the gate's cause
-    plans = [event.payload.get("evidence") for event in events
-             if event.workflow_id == workflow_id and event.event_type == "approval.recorded"
-             and isinstance(event.payload, Mapping) and event.payload.get("action") == "plan_approved"]
-    if not plans or not isinstance(plans[-1], str):
-        return None
-    return next((root / plans[-1] for root in (worktree, main_root) if (root / plans[-1]).is_file()), None)
+    _, plan = artifact_paths(events, workflow_id)
+    return next((root / plan for root in (worktree, main_root) if plan and (root / plan).is_file()), None)
 
 
 def _integration(plan: Path | None) -> dict[str, str]:
-    """`Branch` and `Base` of the plan's `## Integration` section."""
+    """`Branch` and `Base` of the plan's `## Integration` section; fenced code is skipped."""
     found: dict[str, str] = {}
     inside = False
+    fence = ""
     for line in (plan.read_text(encoding="utf-8").splitlines() if plan is not None else ()):
-        if line.startswith("## "):
+        opener = _FENCE.match(line)
+        if fence:
+            fence = "" if line.strip() == fence else fence
+        elif opener:
+            fence = opener.group(1)
+        elif line.startswith("## "):
             inside = line.strip() == "## Integration"
         elif inside and (match := _INTEGRATION.match(line)):
             found[match.group(1).lower()] = match.group(2)
@@ -138,25 +142,24 @@ def resolve_context(start: Path, args: argparse.Namespace) -> Context:
     except (ConfigValidationError, workspace.WorkspaceError) as error:
         raise ShipError(str(error)) from error
     epic = state.get("epic") or ""
-    children = tasks.query(worktree, ["list", "--parent", epic, "--all", "--limit", "0"]) if epic else None
+    children = _children(worktree, epic) if epic else ()
     plan = _integration(_approved_plan(main_root, worktree, args.workflow_id))
-    feature = plan.get("branch") or branch
     project = state["project"]
     return Context(
         main_root=main_root, worktree=worktree, branch=branch, base=_base(worktree, args.base, plan.get("base")),
-        workflow_id=args.workflow_id, epic=epic,
-        standalone=bool(epic) and isinstance(children, list) and not tracks_of(children),
-        topic=feature.removeprefix("feat/") if feature.startswith("feat/") else "", state=state, team=team,
+        workflow_id=args.workflow_id, epic=epic, standalone=bool(epic) and not tracks_of(children), children=children,
+        topic=next((name.removeprefix("feat/") for name in (plan.get("branch", ""), branch)
+                    if name.startswith("feat/")), ""), state=state, team=team,
         space=space, sdd=project.get("layout") == "sdd", ledger=bool(project.get("review_ledger")),
         run_at=str(project.get("run_at", "push")), backend=backend)
 
 
-def _children(context: Context) -> list[Mapping[str, Any]]:
+def _children(worktree: Path, epic: str) -> tuple[Mapping[str, Any], ...]:
     """The epic's child beads, prep beads included."""
-    found, cause = tasks.query_result(context.worktree, ["list", "--parent", context.epic, "--all", "--limit", "0"])
+    found, cause = tasks.query_result(worktree, ["list", "--parent", epic, "--all", "--limit", "0"])
     if cause:
         raise ShipError(f"tracker unavailable: {cause}", "fix the tracker, then run gin ship check again")
-    return [child for child in found or () if isinstance(child, Mapping)]
+    return tuple(child for child in found or () if isinstance(child, Mapping))
 
 
 def gate(context: Context) -> StepResult:
@@ -175,7 +178,7 @@ def gate(context: Context) -> StepResult:
     if context.standalone:
         return StepResult("gate", "failed", "implementation_complete unmet", cause=f"{context.epic} is not closed",
                           next=f"close {context.epic} after its review, then run gin ship check again")
-    unfinished = [str(child.get("id")) for child in tracks_of(_children(context)) if child.get("status") != "closed"]
+    unfinished = [str(child.get("id")) for child in tracks_of(context.children) if child.get("status") != "closed"]
     return StepResult("gate", "failed", "implementation_complete unmet",
                       cause=f"open tracks of {context.epic}: {', '.join(unfinished)}",
                       next="finish and close each open track, then run gin ship check again")
@@ -222,7 +225,7 @@ def acceptance(context: Context) -> StepResult:
 def prep(context: Context) -> StepResult:
     if not context.epic:
         return StepResult("prep", "skipped", "no epic")
-    beads = [child for child in _children(context) if is_prep(child)]
+    beads = [child for child in context.children if is_prep(child)]
     if not beads:
         return StepResult("prep", "ok", "none")
     return StepResult("prep", "warn", "; ".join(
@@ -248,7 +251,7 @@ def _sdd_folders(context: Context) -> tuple[str, ...]:
 def _reviewed_beads(context: Context) -> list[str]:
     """Closed tracks (a standalone bead is its own track) that are neither waived nor prep."""
     waived = {entry.get("task_id") for entry in context.state.get("review_waivers") or ()}
-    tracks = [{"id": context.epic, "status": "closed"}] if context.standalone else tracks_of(_children(context))
+    tracks = [{"id": context.epic, "status": "closed"}] if context.standalone else tracks_of(context.children)
     return [str(track["id"]) for track in tracks
             if track.get("status") == "closed" and track.get("id") not in waived and not is_prep(track)]
 
@@ -268,8 +271,11 @@ def ledger(context: Context) -> StepResult:
                                   cause=(done.stderr or done.stdout).strip(),
                                   next=f"fix the review of {bead}, then run gin ship check again")
             approved.update((sha, bead) for sha in _APPROVED.findall(done.stdout))
+    if not beads:
+        return StepResult("ledger", "ok", "no closed track to validate")
     if not approved:
-        return StepResult("ledger", "ok", f"validated {', '.join(beads) or 'no track'}; no approved commit to compare")
+        return StepResult("ledger", "warn", f"validated {', '.join(beads)}; no approved commit was found, so the path "
+                                            "rule was not applied")
     # Only commits no approved commit contains are judged; -c lists a merge only for paths that differ from every
     # parent, so a clean track merge lists nothing and an edit inside a merge is still seen.
     log = _git(context.worktree, "log", "-c", "--name-only", "--format=", "HEAD", "--not", *approved)
@@ -374,6 +380,10 @@ def pending(context: Context) -> StepResult:
     items = [f"merge {branch} into {context.branch or 'HEAD'}" for branch in track_branches(context)]
     if (change := _change(context)) is not None:
         items.append(f"archive {change.name}")
+    if not context.topic:
+        return StepResult("pending", "warn", "; ".join(["track branches not listed: the topic is unknown, because "
+                                                         "neither the plan's Branch nor the current branch is "
+                                                         "feat/<topic>", *items]))
     return StepResult("pending", "ok", "; ".join(items) or "nothing to merge or archive")
 
 
