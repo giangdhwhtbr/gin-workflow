@@ -561,9 +561,9 @@ A second run of the same subcommand finishes the work of a run that stopped. Eac
 11. `pull request`: the URL and state (`open`, `merged`, `closed`) of the branch's newest pull request on `team.host`, else GitHub. A merged one adds `next: gin ship close --evidence <pr-url>`.
 12. `options`: the workflow, epic, branch, base, worktree, and modes, then the options to present.
 
-A track whose branch `pending` lists still has its ledger only in its worktree, so `validate` and `render` run there. After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD <pending track branches> --not <approved commits>`. They may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
+A track whose branch `pending` lists still has its ledger only in its worktree, so `validate` and `render` run there. After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD <pending track branches> --not <approved commits>`. The tip of each pending branch of a waived or `prep` bead counts as approved. These commits may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
 
-Once `merge` has committed its ledger cleanup on the feature branch, `ledger` validates nothing and judges only the commits after that cleanup commit. A path outside the folders above then fails with `next: git revert <cleanup commit>, gin task reopen <track>, then review again`. `sdd` is `ok` without running `gin specs` when the epic's change is already in the archive folder.
+While the newest commit since the base that touches `.planning/reviews/` is the ledger cleanup of `merge`, `ledger` validates nothing and judges only the commits after it. A revert of that commit brings back the full check. A path outside the folders above then fails with `next: git revert <cleanup commit>, gin task reopen <track>, then review again`. `sdd` is `ok` without running `gin specs` when the epic's change is already in the archive folder.
 
 A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 
@@ -587,11 +587,15 @@ A requirement ID that `lint` finds already used on the base fails `sdd` with `ne
 
 A failed `evidence` stops before the base changes. When the ledger cleanup is committed, its `next:` adds `git revert <cleanup commit>` for a merge that is abandoned. A base that cannot fast-forward fails with `next: decide how to update <base>`, and the command never rebases it. A conflict in `merge` leaves the merge in progress, and `next:` names `git merge --abort`.
 
-`cleanup` leaves a track worktree outside `.planning/worktrees/`, which the harness owns, and a feature branch checked out in another worktree. It names each one and warns. Once the reflog of the base records the merge of the feature branch, steps 3 to 9 report `already done`, so a second run goes on with `cleanup`. `--actor` names who records `shipped` for a standalone bead, and defaults to `git config user.email`.
+`cleanup` leaves a track worktree outside `.planning/worktrees/`, which the harness owns, and a feature branch checked out in another worktree. It also leaves the feature branch when no merge commit is known. It names each one and warns.
+
+The merge commit is the first commit on the base's first-parent line that contains the tip of the feature branch, or the tip itself after a fast-forward. Once the branch is deleted, it is the newest reflog entry of the base that records the merge, made no earlier than the second of the workflow's latest plan approval or orchestration. Once the merge commit is known, steps 3 to 9 report `already done`, so a second run goes on with `cleanup`.
+
+`merge` and `discard` exit 2 in team mode and in a workspace, before any step runs, with `gin ship <subcommand> does not handle team mode` or `a workspace`; `check` and `keep` run there. For a standalone bead, `--actor` names who records `shipped`, and defaults to `git config user.email`. Without either, `merge` exits 2 before any step runs.
 
 ### Close-out
 
-The close-out is the last step of `merge`. It takes the merge commit from the reflog of the base, and fails without one. Then:
+The close-out is the last step of `merge`. It uses the merge commit that `merge` found. Without one it fails, and `next:` names `gin task close <epic> --reason "shipped: <merge commit>"`, or `gin record shipped` for a standalone bead. Then:
 
 1. Each open `prep` bead of the epic closes with the reason `not needed: <epic> shipped`.
 2. Each other open bead of the epic, then the epic, closes with the reason `shipped: <merge commit>`. Each close passes the checks of `gin task close`.
