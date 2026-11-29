@@ -528,16 +528,21 @@ Exit codes: 0 ok; 1 invalid configuration, invalid request, or malformed task fi
 ## `gin ship`
 
 ```
-gin ship check [--workflow-id ID] [--base BRANCH] [--lane NAME] [--format text|json] [--repository PATH]
+gin ship check   [--workflow-id ID] [--base BRANCH] [--lane NAME] [--format text|json] [--repository PATH]
+gin ship merge   [same flags] [--actor ID]
+gin ship keep    [same flags]
+gin ship discard [same flags] [--confirm discard]
 ```
 
 `gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` is checked to be a valid lane name; no step reads it outside team mode. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
 
 The base branch is `--base`, else the `- **Base**:` line of the `## Integration` section of the workflow's approved plan, outside fenced code. Without either, it is `main` or `master`, whichever shares history with `HEAD`. A base that is not a local branch, or no base at all, exits 2 with `next: pass --base <branch>`.
 
-Each step prints one line: `ok`, `warn`, `skipped`, or `failed`, the step name, and a short detail; further lines are indented. A failed step adds `cause:`, `done:` (the steps that changed something, else `none`), and `next:`, and ends the run. `--format json` prints one object: `status` (`ok` or `failed`), `subcommand`, `context` (`workflow_id`, `epic`, `branch`, `base`, `worktree`, `modes`), `steps` (each with `name`, `status`, `detail`, `cause`, `next`), `done`, and `options`. On exit 2 the JSON object is `{"status": "error", "subcommand", "cause", "next", "steps"}`; text output prints `error:` and `next:` on stderr.
+Each step prints one line: `ok`, `warn`, `skipped`, or `failed`, the step name, and a short detail; further lines are indented. A failed step adds `cause:`, `done:` (the steps that changed something or found it done, else `none`), and `next:`, and ends the run. `--format json` prints one object: `status` (`ok` or `failed`), `subcommand`, `context` (`workflow_id`, `epic`, `branch`, `base`, `worktree`, `modes`), `steps` (each with `name`, `status`, `detail`, `cause`, `next`), `done`, and `options`. On exit 2 the JSON object is `{"status": "error", "subcommand", "cause", "next", "steps"}`; text output prints `error:` and `next:` on stderr.
 
 Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 a problem to fix before ship can run: bad arguments, no git checkout, no base branch, or invalid configuration. An unavailable tracker, an `implementation_complete` gate that is `unknown`, a `gin specs` usage error, or a missing `review-ledger.py` also exits 2.
+
+A second run of the same subcommand finishes the work of a run that stopped. Each step that a former run applied reports `ok` with the detail `already done` and changes nothing. Nothing is rolled back.
 
 ### `gin ship check`
 
@@ -556,11 +561,59 @@ Exit codes: 0 every step passed, warnings included; 1 a step failed; 2 a problem
 11. `pull request`: the URL and state (`open`, `merged`, `closed`) of the branch's newest pull request on `team.host`, else GitHub. A merged one adds `next: gin ship close --evidence <pr-url>`.
 12. `options`: the workflow, epic, branch, base, worktree, and modes, then the options to present.
 
-After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD --not <approved commits>`. They may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
+A track whose branch `pending` lists still has its ledger only in its worktree, so `validate` and `render` run there. After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD <pending track branches> --not <approved commits>`. They may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
+
+Once `merge` has committed its ledger cleanup on the feature branch, `ledger` validates nothing and judges only the commits after that cleanup commit. A path outside the folders above then fails with `next: git revert <cleanup commit>, gin task reopen <track>, then review again`. `sdd` is `ok` without running `gin specs` when the epic's change is already in the archive folder.
 
 A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 
 `options` lists `1. Merge back to <base> locally`, `2. Push and create a Pull Request`, `3. Keep the branch as-is`, and `4. Discard this work` on a named branch. On a detached HEAD it lists `1. Push as new branch and create a PR`, `2. Keep as-is`, and `3. Discard`. With a `team.approvals.ship` policy, only the pull request and keep options remain.
+
+### `gin ship merge`
+
+`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is `feat/<topic>`, else the current branch. For a standalone bead run from the base, it is `feat/<bead>`. The steps run in this order:
+
+1. `clean tree`: fails when the worktree or the main checkout has uncommitted or untracked files, and names them.
+2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch.
+3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
+4. `integrate`: in the worktree, `git merge --no-edit` of each track branch that `pending` lists. A conflict runs `git merge --abort` and fails with both branches and the conflicting files.
+5. `archive`: with the SDD layout, `gin specs archive --change <epic>`, then the commit `docs(specs): archive <epic>` of the living specs and changes folders. Exit 1 of the archive fails with its findings.
+6. `ledger cleanup`: with the review ledger on, `review-ledger.py cleanup --bead-id <id>` for each closed track that is not `prep`, then one commit `chore(reviews): remove the review ledgers of <epic>`. A ledger the script skips, or a `remote_error`, makes the step warn.
+7. `evidence`: with `verify.run_at: push`, [`gin evidence run`](#gin-evidence) on the feature branch. A passing record for the same tree counts as done. The output of the checks goes to stderr.
+8. `base`: in the main checkout, `git checkout <base>`, then `git pull --ff-only --no-rebase` when the base has an upstream. Without an upstream the pull is skipped.
+9. `merge`: in the main checkout, `git merge --no-edit <feature branch>`.
+10. `cleanup`: from the main checkout, [`gin worktree cleanup`](#gin-worktree) of each track worktree under `.planning/worktrees/`, `git worktree prune`, then `git branch -d <feature branch>`.
+11. `close out`: see [Close-out](#close-out).
+
+A failed `evidence` stops before the base changes. When the ledger cleanup is committed, its `next:` adds `git revert <cleanup commit>` for a merge that is abandoned. A base that cannot fast-forward fails with `next: decide how to update <base>`, and the command never rebases it. A conflict in `merge` leaves the merge in progress, and `next:` names `git merge --abort`.
+
+`cleanup` leaves a track worktree outside `.planning/worktrees/`, which the harness owns, and a feature branch checked out in another worktree. It names each one and warns. Once the reflog of the base records the merge of the feature branch, steps 3 to 9 report `already done`, so a second run goes on with `cleanup`. `--actor` names who records `shipped` for a standalone bead, and defaults to `git config user.email`.
+
+### Close-out
+
+The close-out is the last step of `merge`. It takes the merge commit from the reflog of the base, and fails without one. Then:
+
+1. Each open `prep` bead of the epic closes with the reason `not needed: <epic> shipped`.
+2. Each other open bead of the epic, then the epic, closes with the reason `shipped: <merge commit>`. Each close passes the checks of `gin task close`.
+3. For a standalone bead, it records `shipped` as `gin record shipped --workflow-id <id> --evidence <merge commit> --actor <actor>` does.
+4. With the Beads backend, each dependent of the epic with `issue_type: epic` and status `open` or `in_progress` gets a `[gin ship]` comment. With the markdown backend, the step says there are no comments.
+5. The detail lists the merge commit, the beads closed, the epics commented, and each `warnings` entry of `gin state`.
+
+The comment reads `[gin ship] <epic> <title> shipped (merge <merge commit>). Spec: <design doc>.`, followed by a sentence that names the next `/discuss` of that epic. The design doc is the evidence of the workflow's latest `requirement.confirmed` event, else `none`. A dependent that already has a comment starting `[gin ship] <epic>` gets no second one. A failed comment makes the step warn and never stops it.
+
+A failed close stops the step with `next: fix the tracker, then run the same gin ship command again`. A second run skips each bead already closed, a `shipped` already recorded, and each comment already written.
+
+### `gin ship keep`
+
+`keep` changes nothing. Its one step prints the branch and the worktree path, and it exits 0.
+
+### `gin ship discard`
+
+Without `--confirm discard`, `discard` changes nothing: it lists what it deletes and exits 1 with `next: the user types discard`. The list holds the branch with its commits that are on no other branch, each track worktree under `.planning/worktrees/`, and the uncommitted and untracked files of the worktree.
+
+With `--confirm discard`, `reset` runs `git reset --hard HEAD` and `git clean -fd` in the worktree. For a named branch, `remove` then removes the track worktrees as `cleanup` does, runs `git checkout <base>` in the main checkout, and runs `git branch -D <feature branch>`. On a detached HEAD only the tree is reset, because the harness owns that checkout.
+
+`discard` fails when `HEAD` is a named branch other than the feature branch, and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
 
 ## `review-ledger.py`
 
