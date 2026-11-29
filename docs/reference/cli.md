@@ -573,7 +573,7 @@ A requirement ID that `lint` finds already used on the base fails `sdd` with `ne
 
 ### `gin ship merge`
 
-`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is `feat/<topic>`, else the current branch. For a standalone bead run from the base, it is `feat/<bead>`. The steps run in this order:
+`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it names a branch, else `feat/<topic>`, else the current branch. For a standalone bead run from the base, it is `feat/<bead>`. The steps run in this order:
 
 1. `clean tree`: fails when the worktree or the main checkout has uncommitted or untracked files, and names them.
 2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch.
@@ -614,14 +614,14 @@ A failed close stops the step with `next: fix the tracker, then run the same gin
 `pr` pushes the branch and opens a pull request. It closes no bead and removes no branch or worktree; after the pull request merges, [`close`](#gin-ship-close) does both. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails.
+2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate` and `archive`, as in `merge`.
 5. `host`: the host CLI (`gh`) is on PATH, answers its sign-in check, and `origin` exists. Otherwise the command exits 2 before anything is pushed. The output of the sign-in check is not shown.
 6. `evidence`, as in `merge`. A failure stops before the push.
 7. `push`: `git push -u origin <branch>`, with prompts off. It never forces a push.
 8. `open`: `gh pr create --fill`, which prints the pull request URL. When both `--title` and `--body-file` are given they replace `--fill`; with one of them, `--fill` fills the other. A pull request of the branch that is `open` is reused. A `merged` or `closed` one is named in the output, and a new one is opened.
-9. `handoff`: when the host is GitHub, team mode is off, and the review ledger is off, the output ends with `Optional: type /steward to have Claude watch this pull request's checks and comments.`
+9. `handoff`: when the host is GitHub, `origin` is on github.com, team mode is off, and the review ledger is off, the output ends with `Optional: type /steward to have Claude watch this pull request's checks and comments.`
 
 `--branch` must be a valid branch name, `--title` must not be blank, and `--body-file` must be a file; otherwise the command exits 2 before any step runs. A failed `push` or `open` names the cause, and a second run pushes again and reuses the pull request that exists.
 
@@ -642,14 +642,25 @@ With `--confirm discard`, `reset` runs `git reset --hard HEAD` and `git clean -f
 `close` cleans up and closes out after a merge that happened on the host. It changes no bead and removes nothing unless its `merged` step proved the merge. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `gate`: as in `check`. Open tracks stop `close` before it looks at the merge.
-3. `merged`: proves the merge in one of three ways, then names the commit it found. `--evidence <commit>` is a commit hash that the base holds. `--evidence <pr-url>` is a pull request that the host reports `merged`. Without `--evidence`, the newest pull request of the branch must be `merged`. Anything else fails with exit 1.
-4. `cleanup`: as in `merge`.
-5. `close out`: see [Close-out](#close-out), with the commit or the pull request URL as evidence.
+2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`, and a feature branch that cannot be named fails with `the feature branch is unknown`.
+3. `gate`: as in `check`. Open tracks stop `close` before it looks at the merge.
+4. `merged`: proves that the feature branch was merged, then names the commit it found. Anything else fails with exit 1.
+5. `cleanup`: as in `merge`.
+6. `close out`: see [Close-out](#close-out), with the commit or the pull request URL as evidence.
 
-`merged` checks out the base in the main checkout and runs `git pull --ff-only --no-rebase` there when the base has an upstream. A pull request counts only with a merge commit that the base then holds. The merge commit must be made no earlier than the second of the workflow's latest plan approval or orchestration. While the feature branch exists, its tip must be in the merge commit, or equal the head the host reports for the pull request. Otherwise the step fails with `feat/<topic> holds commits the merge does not contain`. After a squash merge the tip is not in the merge commit, so only the host's report proves it, and `cleanup` then leaves the branch and names `git branch -D <branch>`.
+`merged` accepts three kinds of proof.
 
-`--evidence` must be a hash of 7 to 64 hexadecimal digits that resolves to a commit, or the URL of a pull request in the repository that `origin` names; a branch name, `HEAD`, and any other URL exit 2 before any step runs. A host CLI that cannot be asked exits 2 with `next: sign in to the host CLI, or pass --evidence <merge commit>`. For a standalone bead, `--actor` is required as in `merge`.
+- `--evidence <commit>` names a commit that the base holds and that contains the tip of the feature branch. Once the branch is gone, the commit must be the merge that the reflog of the base records for the branch, or the merge commit of the branch's merged pull request.
+- `--evidence <pr-url>` must be the newest pull request of the feature branch, and the host must report it `merged`.
+- Without `--evidence`, the newest pull request of the feature branch must be `merged`.
+
+For a pull request, the host must report a head commit and a merge commit. The head commit must equal the tip of the feature branch, or the tip must be in the merge commit. While the branch is gone, only the merge commit is checked. A branch that moved on after the merge fails with `holds commits the merge does not contain`. After a squash merge, run `close --evidence <pr-url>`, because the tip is not in the squash commit. `cleanup` then leaves the branch and names `git branch -D <branch>`.
+
+The merge commit must be on the base and made no earlier than the second of the workflow's latest plan approval or orchestration. When the main checkout is on the base, `merged` runs `git pull --ff-only --no-rebase` there. Otherwise it fast-forwards the base ref from its upstream with a fetch into that ref, which git refuses unless it fast-forwards, and moves no checkout. Without an upstream it fetches nothing. The checkout of the base happens only after the proof held. A merge that was reverted on the base later is not detected.
+
+A failed proof changes no bead, branch, or worktree. When the commit cannot be tied to the feature branch, `next:` names `gin task close <epic> --reason "shipped: <merge commit>"`, or `gin record shipped` for a standalone bead.
+
+`--evidence` must be one of two things. It is a hash of 7 to 64 hexadecimal digits that resolves to a commit in the main checkout, or the URL of a pull request in the repository that `origin` names. A branch name, `HEAD`, and any other URL exit 2 before any step runs. A host CLI that cannot be asked exits 2 with `next: sign in to the host CLI, then run gin ship close again`. For a standalone bead, `--actor` is required as in `merge`.
 
 ## `review-ledger.py`
 
