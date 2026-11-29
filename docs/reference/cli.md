@@ -132,7 +132,7 @@ The command first checks, and writes nothing until every check passes. A workflo
 - The spec's `Epic:` bead cannot be read. Without an epic to reuse, the spec needs a `# <title>` heading, and a `Kind:` line, when present, must be valid.
 - When worktrees are due, the branch `feat/<topic>` does not exist, or the worktree path of an existing track bead holds another branch. A branch `feat/<topic>-t<N>` that exists without its worktree is a finding too: for a track bead it names `gin worktree checkout <bead> feat/<topic>-t<N>`, and for a track without a bead it asks to rename or delete the branch.
 
-`--check` stops after these checks and prints `check: no findings` (status `checked`).
+`--check` runs these checks except the first one, because it is meant to run before the plan is approved. It stops after them and prints `check: no findings` (status `checked`).
 
 The command then creates, under a lock on `.agent-workflow/runtime/orchestrate-<workflow-id>.lock` in the main checkout. A second run waits at most 60 seconds for it, then exits 1. Each step reads what exists first:
 

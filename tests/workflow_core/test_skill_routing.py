@@ -488,7 +488,8 @@ class LeanLifecycleSkillTests(unittest.TestCase):
 
     def test_orchestrate_and_worktrees_follow_the_settings(self):
         orchestrate = read("skills/orchestrate/SKILL.md")
-        self.assertTrue(line_with(orchestrate, "`project.worktree`", "`--no-worktrees`"))
+        self.assertTrue(line_with(orchestrate, "`project.worktree`", "worktree"))
+        self.assertTrue(line_with(orchestrate, "`--no-worktrees`", "approved"))
         self.assertNotIn("Isolate by default", orchestrate)
         worktrees = read("skills/worktrees/SKILL.md")
         baseline = worktrees[worktrees.index("## 3. Baseline"):worktrees.index("## Cleanup")]

@@ -387,7 +387,7 @@ def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Pa
 
 
 def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: TeamConfig | None,
-           member: str) -> tuple[_Checked, list[str], list[str]]:
+           member: str, check: bool = False) -> tuple[_Checked, list[str], list[str]]:
     """Phase 1: what the later phases act on, every finding, and the warnings. Writes nothing. A shipped workflow,
     a configuration that cannot be read, and an unavailable tracker raise OrchestrateError."""
     events = _events(root)
@@ -403,7 +403,8 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
     plan_path = shown(root, path)
     findings: list[str] = []
     gate = state_payload(root, workflow_id, bind=False, warnings=False)[0]["gates"]["plan_approved"]
-    if gate != "satisfied" and not gate.startswith("waived"):
+    # `--check` runs before approval (the plan stage), so an unmet gate is not a finding there
+    if not check and gate != "satisfied" and not gate.startswith("waived"):
         record = (f"--evidence <plan-pr-url> --workflow-id {workflow_id}" if team is not None
                   else f"--evidence {plan_path} --workflow-id {workflow_id} --actor <id>")
         findings.append(f"Plan: plan_approved is {gate}; record it with gin record plan-approved {record}")
@@ -773,7 +774,7 @@ def run(root: Path, plan: Path, workflow_id: str, *, actor: str | None, check: b
         if team is None and not check and not actor:
             raise OrchestrateError("--actor is required", 2)
         member = _member(root, team, actor) if team is not None else ""
-        checked, findings, warnings = _check(root, plan, workflow_id, no_worktrees, team, member)
+        checked, findings, warnings = _check(root, plan, workflow_id, no_worktrees, team, member, check)
         result["warnings"] += warnings
         for warning in warnings:
             emit(f"warning: {warning}")

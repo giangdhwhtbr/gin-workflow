@@ -358,6 +358,19 @@ class MarkdownTests(Shared, Base):
         self.assertEqual(before, tree(self.root))
         self.assertEqual([], self.beads())
 
+    def test_check_before_plan_approval_has_no_finding_and_writes_nothing(self):
+        self.write_plan()
+        self.configure("always")
+        before = tree(self.root)
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual("checked", payload["status"])
+        self.assertEqual(before, tree(self.root))
+        self.assertEqual([], self.beads())
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertTrue(payload["diagnostics"][0].startswith("Plan: plan_approved is unmet"))
+
     def test_waived_plan_approval_proceeds(self):
         self.write_plan()
         self.configure("never")
