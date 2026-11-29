@@ -48,7 +48,6 @@ from .specs import (CHANGE_FILES, SpecsError, design_doc, find_change, line_valu
 from .team import (_FENCE, _LANE_HEADING, _LANES_HEADING, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
                    check_plan_repos, current_member, git_email, lead_plan, plan_lane, plan_lanes, require_member,
                    team_for_repo)
-from .team_beads import default_branch
 from .team_pending import lane_bead, topic_of, track_lane
 
 DEFAULT_WORKFLOW = "default-workflow"
@@ -449,9 +448,13 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
     if due and no_worktrees:
         warnings.append(NO_WORKTREES)
     due = due and not no_worktrees
-    # outside team mode a child track gets a worktree whatever project.worktree says
-    places = {track.number: _child(space, track) for track in doc.tracks
-              if team is None and (_child(space, track) or due)}
+    # outside team mode a child track gets a worktree whatever project.worktree says; a `Repo:` that is not in
+    # workspace.repos is a finding of check_plan_repos
+    places: dict[int, str] = {}
+    for track in doc.tracks if team is None else ():
+        child = _child(space, track)
+        if (child and space.repo(child) is not None) or (not child and due):
+            places[track.number] = child
     if places and topic:
         findings += _worktree_findings(root, space, topic, doc.tracks, matched, places)
     return (_Checked(doc, plan_path, spec_text, topic, config, harness, places, team, member, lane, unplanned,
@@ -680,16 +683,34 @@ def _child_branch(repo: Path, child: str, base: str, default: str, emit: Callabl
     emit(f"branch: {child} {base} ({state})")
 
 
+def _origin_default(root: Path) -> str:
+    """The default branch of a fetched origin: the branch `origin/HEAD` names, else `main`, else `master`. Raises
+    RuntimeError when origin has none of them."""
+    head = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if head.returncode == 0 and head.stdout.strip().startswith("origin/"):
+        return head.stdout.strip().removeprefix("origin/")
+    for name in ("main", "master"):
+        if _git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}").returncode == 0:
+            return name
+    raise RuntimeError("origin has no HEAD, main, or master; run git remote set-head origin -a")
+
+
 def _push_parent_branch(root: Path, base: str, emit: Callable[[str], None]) -> None:
     """Team mode in a workspace: the parent's `feat/<topic>` on origin, which holds the knowledge records and the
-    review ledgers. A branch that origin has after a fetch counts as done; else the local branch, created from
-    `origin/<default branch>` when missing, is pushed. Raises OrchestrateError when git fails."""
+    review ledgers. A branch that origin has after a fetch counts as done. Else the local branch is pushed: created
+    from `origin/<default branch>` when missing, refused when it does not contain that branch. Raises
+    OrchestrateError when git fails or the branch is refused."""
     try:
         worktrees._git(root, "fetch", "origin")
         state = "existing"
         if _git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}").returncode:
+            default = f"origin/{_origin_default(root)}"
             if not _branch_exists(root, base):
-                worktrees._git(root, "branch", base, f"origin/{default_branch(root, None)}")
+                worktrees._git(root, "branch", base, default)
+            elif _git(root, "merge-base", "--is-ancestor", default, base).returncode:
+                tip = worktrees._git(root, "rev-parse", "--short=12", default)
+                raise OrchestrateError(f"branch {base} is not on origin and does not contain {default} ({tip}); "
+                                       f"rename or delete it, or rebase it onto {default}")
             worktrees._git(root, "push", "-u", "origin", base)
             state = "pushed"
     except RuntimeError as error:

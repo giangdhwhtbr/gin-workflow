@@ -143,10 +143,11 @@ def make_workspace(directory: Path, team: bool, *sets: str) -> None:
 
 
 def tree(root: Path) -> dict[str, tuple[int, int]]:
-    """Every file under `root` with its size and modification time, except lock files: a read of the event log or
-    of the markdown store creates its lock file."""
+    """Every file under `root` with its size and modification time, `.git` included, except the Beads store and
+    lock files: a read of the event log or of the markdown store creates its lock file."""
     return {path.relative_to(root).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
-            for path in sorted(root.rglob("*")) if path.is_file() and path.suffix != ".lock"}
+            for path in sorted(root.rglob("*")) if path.is_file() and path.suffix != ".lock"
+            and ".beads" not in path.relative_to(root).parts}
 
 
 class Base(unittest.TestCase):
@@ -314,6 +315,13 @@ class SoloWorkspaceTests(WorkspaceBase):
         self.assertEqual(["Track 1: `services/api/README.md` is in repo services/api; set Repo: services/api",
                           "Track 2: Reads: libs/other is not in workspace.repos"], payload["diagnostics"])
 
+    def test_unknown_repo_is_a_plan_repos_finding(self):
+        self.ready()
+        self.write(PLAN_PATH, plan_text(DOCS, API.replace("Repo: services/api", "Repo: services/other")))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 2: Repo: services/other is not in workspace.repos"], payload["diagnostics"])
+
     def test_parent_track_has_no_repo(self):
         for meta in ("", "- Repo: .\n"):
             with self.subTest(meta=meta):
@@ -416,6 +424,66 @@ class TeamWorkspaceShared:
         self.assertEqual(0, code, payload)
         self.assertEqual(before, self.remote_head("parent", "feat/demo"))
         self.assertEqual("", git(self.root, "branch", "--list", "feat/demo"))
+
+    def test_team_workspace_pushes_a_local_branch_that_holds_the_default_branch(self):
+        self.ready()
+        git(self.root, "branch", "feat/demo", "origin/main")
+        git(self.root, "switch", "-q", "feat/demo")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "knowledge record")
+        git(self.root, "switch", "-q", "main")
+        mine = git(self.root, "rev-parse", "feat/demo")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(mine, self.remote_head("parent", "feat/demo"))
+
+    def test_team_workspace_refuses_a_local_branch_behind_the_default_branch(self):
+        self.ready()
+        git(self.root, "branch", "feat/demo", "origin/main")
+        later = self.advance("parent")
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual([f"branch feat/demo is not on origin and does not contain origin/main ({later[:12]}); "
+                          "rename or delete it, or rebase it onto origin/main"], payload["diagnostics"])
+        self.assertEqual(None, payload["gate"])
+        self.assertEqual([], self.events("orchestration.ready"))
+        self.assertNotEqual("", git(self.remotes / "parent.git", "branch", "--list", "main"))
+        self.assertEqual("", git(self.remotes / "parent.git", "branch", "--list", "feat/demo"))
+
+    def origin_with_only(self, branch: str) -> str:
+        """The parent's origin replaced by a bare repository that has only `branch`, which the workspace has not
+        fetched yet; the id `branch` points at."""
+        bare = self.remotes / f"only-{branch}.git"
+        git(self.remotes, "init", "-q", "--bare", "-b", branch, str(bare))
+        git(self.root, "push", "-q", str(bare), f"main:refs/heads/{branch}")
+        git(self.root, "remote", "set-url", "origin", str(bare))
+        git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        return git(bare, "rev-parse", branch)
+
+    def test_team_workspace_parent_branch_from_origin_master(self):
+        self.ready()
+        master = self.origin_with_only("master")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(master, git(self.root, "rev-parse", "feat/demo"))
+        self.assertEqual(master, git(self.remotes / "only-master.git", "rev-parse", "feat/demo"))
+
+    def test_team_workspace_without_a_default_branch_names_set_head(self):
+        self.ready()
+        self.origin_with_only("trunk")
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["branch feat/demo not pushed: origin has no HEAD, main, or master; "
+                          "run git remote set-head origin -a"], payload["diagnostics"])
+        self.assertEqual([], self.events("orchestration.ready"))
+
+    def test_team_workspace_check_neither_fetches_nor_writes(self):
+        self.ready()
+        self.advance("parent")
+        before = tree(self.root)
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(before, tree(self.root))
+        self.assertEqual("", git(self.remotes / "parent.git", "branch", "--list", "feat/demo"))
 
     def test_team_workspace_creates_no_child_branch(self):
         self.ready()

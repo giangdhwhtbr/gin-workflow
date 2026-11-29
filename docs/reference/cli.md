@@ -167,7 +167,11 @@ In a workspace, a track's `Repo:` names its child repository; a track without on
 - For each `Repo:` child that lacks `feat/<topic>`, the run fetches `origin` there and creates `feat/<topic>` from `origin/<default_branch>`, with the `default_branch` of its `workspace.repos` entry. A branch that exists is kept.
 - Each child track gets `.planning/worktrees/<bead>` in the checkout the command runs in, on a new branch `feat/<topic>-t<N>` from the child's `feat/<topic>`. This holds whatever `project.worktree` says, and with `--no-worktrees` too.
 
-In team mode the run creates no child branch and no worktree. It fetches the parent's `origin` and pushes the parent's `feat/<topic>` with `git push -u origin feat/<topic>`, creating it first when it is missing, from the branch `origin/HEAD` names, else `origin/main`. A branch that origin already has counts as done. That branch holds the knowledge records and the review ledgers.
+In team mode the run creates no child branch and no worktree. It fetches the parent's `origin` and pushes the parent's `feat/<topic>` with `git push -u origin feat/<topic>`. That branch holds the knowledge records and the review ledgers. A branch that origin already has counts as done. Otherwise:
+
+- The base is the branch `origin/HEAD` names, else `origin/main`, else `origin/master`. When origin has none of them, the run stops with exit 1 and names `git remote set-head origin -a`.
+- A missing local `feat/<topic>` is created from the base. A local one is pushed only when it contains the base. Otherwise the run stops with exit 1 and asks to rename or delete the branch, or rebase it onto the base.
+- A run that stops here records no gate.
 
 With `project.layout: sdd`, the spec is the change folder's `03-design.md`, and the plan must be its `04-plan.md`. The epic is reused, so the design needs an `Epic:` line that names a bead that exists. The `<topic>` is the change folder name `<epic>-<slug>`. Each track bead gets `--spec-id <epic>-<slug>` and one `req:<REQ-ID>` label for each id on its `Requirements:` line.
 
