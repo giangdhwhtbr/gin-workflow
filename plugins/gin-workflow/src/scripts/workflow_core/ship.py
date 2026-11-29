@@ -65,7 +65,8 @@ class Context:
     run_at: str
     backend: str               # "beads" | "markdown"
     actor: str = ""            # --actor, else git config user.email
-    found: dict[str, str] = field(default_factory=dict)  # what a step finds for later steps of the run: "merge commit"
+    # The one mutable part: what a step finds for later steps of the same run ("merge commit"); not hashed or compared.
+    found: dict[str, str] = field(default_factory=dict, hash=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -532,16 +533,23 @@ def _exists(root: Path, branch: str) -> bool:
     return bool(branch) and _git(root, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
 
 
+def _since_start(context: Context, commit: str) -> bool:
+    """The commit was made no earlier than the second the workflow started, counted in whole seconds as the reflog
+    counts them; True when the workflow has no start."""
+    start = _workflow_start(context)
+    when = _git(context.main_root, "show", "-s", "--format=%ct", commit).stdout.strip()
+    return start is None or when.isdigit() and int(when) >= int(start)
+
+
 def _merged_by_history(context: Context, feature: str) -> str:
-    """The first commit on the base's first-parent line that contains the feature tip: the tip itself after a
-    fast-forward. "" while the base lacks a commit of the feature branch."""
+    """The first commit on the base's first-parent line that contains the feature tip, the tip itself after a
+    fast-forward, when it was made since the workflow started. A tip the base held before is no merge of this one."""
     root = context.main_root
-    if _git(root, "merge-base", "--is-ancestor", feature, context.base).returncode:
-        return ""
     tip = _git(root, "rev-parse", feature).stdout.strip()
     line = _git(root, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{tip}..{context.base}").stdout
     oldest = line.split()[0] if line.split() else ""
-    return tip if not oldest or _git(root, "rev-parse", f"{oldest}^").stdout.strip() == tip else oldest
+    commit = tip if not oldest or _git(root, "rev-parse", f"{oldest}^").stdout.strip() == tip else oldest
+    return commit if _since_start(context, commit) else ""
 
 
 def _workflow_start(context: Context) -> float | None:
@@ -569,12 +577,19 @@ def _merged_by_reflog(context: Context, feature: str) -> str:
 
 
 def merge_commit(context: Context) -> str:
-    """The base commit that merged the feature branch; "" while it is not merged. The history shows it while the
-    branch exists, and the reflog of the base once it is deleted. The first one found holds for the rest of the run."""
-    feature = _feature(context)
+    """The base commit that merged the feature branch; "" while anything is left to merge: a commit of the feature
+    branch, or a track branch with a worktree under `.planning/worktrees/`, that the base lacks. The history shows
+    the merge while the branch exists, else the reflog of the base; either counts only since the workflow started.
+    The first one found holds for the rest of the run."""
+    feature, root = _feature(context), context.main_root
     if "merge commit" in context.found or not feature or feature == context.base:
         return context.found.get("merge commit", "")
-    if commit := (_merged_by_history if _exists(context.main_root, feature) else _merged_by_reflog)(context, feature):
+    exists = _exists(root, feature)
+    if exists and _git(root, "merge-base", "--is-ancestor", feature, context.base).returncode or any(
+            _owned(context, tree) and _git(root, "merge-base", "--is-ancestor", tree.branch, context.base).returncode
+            for _, tree in _track_worktrees(context)):
+        return ""
+    if commit := exists and _merged_by_history(context, feature) or _merged_by_reflog(context, feature):
         context.found["merge commit"] = commit
     return commit
 

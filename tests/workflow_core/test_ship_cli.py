@@ -867,6 +867,35 @@ class TestMerge(ShipMergeCase):
         self.assertEqual(f'gin task close {EPIC} --reason "shipped: <merge commit>"', close["next"])
         self.assertEqual("open", self.bead(EPIC)["status"])
 
+    def test_a_feature_tip_on_the_base_still_merges_its_tracks(self):
+        tracks = [self.track_worktree(1), self.track_worktree(2)]
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "-q", "--ff-only", "feat/login")  # the plan reached the base on its own
+        git(self.root, "checkout", "-q", "feat/login")
+        code, payload = self.merge_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("implementation_complete satisfied", self.step(payload, "gate")["detail"])
+        self.assertEqual("merged feat/login-t1; merged feat/login-t2", self.step(payload, "integrate")["detail"])
+        self.assertFalse(self.step(payload, "evidence")["detail"].startswith("already done"))
+        for relative in ("src/t1.py", "src/t2.py"):
+            self.assertTrue(self.has("main", relative), relative)
+        self.assertFalse(any(path.exists() for path in tracks))
+        self.assertEqual("closed", self.bead(EPIC)["status"])
+
+    def test_a_feature_branch_without_commits_is_not_merged_already(self):
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "branch", "-D", "feat/login")
+        git(self.root, "checkout", "-q", "-b", "feat/login", "main")
+        later = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z")
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; feat/login"}, "wf2",
+                   timestamp=later)
+        code, payload = self.merge_json(workflow="wf2")
+        self.assertEqual(0, code, payload)
+        steps = payload["steps"]
+        before = steps[:[step["name"] for step in steps].index("merge")]
+        self.assertFalse([step["name"] for step in before if "is merged into" in step["detail"]], payload)
+        self.assertEqual("implementation_complete satisfied", self.step(payload, "gate")["detail"])
+
     def test_an_older_merge_of_the_same_branch_closes_no_new_epic(self):
         code, payload = self.merge_json()
         self.assertEqual(0, code, payload)
