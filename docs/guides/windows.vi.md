@@ -94,8 +94,7 @@ Bên trong AI harness của bạn (Claude Code, Antigravity, và các harness kh
 
 - `/gin:setup`: khởi tạo `.agent-workflow/config.yaml`.
 - `/gin:discuss`: khám phá requirement và viết spec.
-- `/gin:plan`: biến spec thành plan triển khai.
-- `/gin:orchestrate`: tạo worktree và khởi tạo task.
+- `/gin:plan`: biến spec thành plan triển khai, rồi tạo worktree và khởi tạo task.
 - `/gin:execute`: triển khai thay đổi và xác minh bằng test.
 - `/gin:review`: chạy các chu kỳ review độc lập.
 - `/gin:ship`: đóng task và merge.

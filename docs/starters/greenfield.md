@@ -86,13 +86,9 @@ Typical tracks:
 
 Approve the plan to record `plan-approved`.
 
-### Orchestrate and execute
-Run `/gin:orchestrate` and `/gin:execute` to build the foundation test-first:
+### Execute
+Approving the plan runs `gin orchestrate`, which creates the track beads and worktrees. Run `/gin:execute` to build the foundation test-first:
 
-```text
-/gin:orchestrate project-scaffolding
-Create the track beads and worktrees from the approved plan.
-```
 ```text
 /gin:execute
 Start with the directory structure track and run the project's checks before closing it.
@@ -127,17 +123,15 @@ Every feature moves through the same cycle:
 ```mermaid
 flowchart TD
   D["Discuss<br/>writes the change spec"] -->|"requirement_confirmed"| P["Plan<br/>breaks it into tracks"]
-  P -->|"plan_approved"| O["Orchestrate<br/>creates tasks and a worktree"]
-  O -->|"orchestration_ready"| E["Execute<br/>test-first, with review"]
+  P -->|"plan_approved, then gin orchestrate"| E["Execute<br/>test-first, with review"]
   E -->|"repeat per track"| E
   E --> S["Ship<br/>merge or pull request, then archive"]
 ```
 
 1. `/gin:discuss <feature>` creates a change folder `docs/changes/<epic>-<slug>/` holding `01-proposal.md`, `02-spec-delta.md`, and `03-design.md`, with traceable requirement IDs (`REQ-<MODULE>-001`).
-2. `/gin:plan <feature>` maps requirements to tracks and files.
-3. `/gin:orchestrate <feature>` sets up the track tasks and an isolated Git worktree.
-4. `/gin:execute` builds the tracks test-first with independent review checkpoints.
-5. `/gin:ship` archives the change's spec delta into the living project specs (`docs/specs/<capability>/spec.md`) on the feature branch, then merges or opens a pull request.
+2. `/gin:plan <feature>` maps requirements to tracks and files, then runs `gin orchestrate` to set up the track tasks and an isolated Git worktree.
+3. `/gin:execute` builds the tracks test-first with independent review checkpoints.
+4. `/gin:ship` archives the change's spec delta into the living project specs (`docs/specs/<capability>/spec.md`) on the feature branch, then merges or opens a pull request.
 
 ---
 
