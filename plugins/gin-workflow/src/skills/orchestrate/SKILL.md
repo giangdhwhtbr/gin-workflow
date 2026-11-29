@@ -13,7 +13,7 @@ Run one command that turns an approved plan into Beads tracks, routes, dependenc
 
 ## Steps
 
-1. Ask for approval, and record it in the epic's notes (stage-contract Approvals) once the command has created it, before production-impacting parallel work, before a change of execution strategy, and before skipping a worktree that `project.worktree` asks for.
+1. Ask for approval before production-impacting parallel work, a change of execution strategy, and skipping a worktree that `project.worktree` asks for. Record each in the epic's notes (stage-contract Approvals) once the command has created it.
 2. Run `gin orchestrate --plan <path> --workflow-id <id> --actor <id>`, adding `--no-worktrees` when the skip was approved. In team mode (`project.team.enabled`) omit `--actor`; with `team.beads_sync`, run `gin team sync` before and after it. Team mode follows the `team` skill and `references/lanes.md`; `project.layout: sdd` follows the `sdd` skill.
 3. Exit 1: show every diagnostic, fix what the configuration or the plan allows without changing scope, and run it again. Never create beads by hand. Exit 2: report the cause and stop.
 
