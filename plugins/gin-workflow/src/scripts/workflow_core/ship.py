@@ -24,6 +24,7 @@ from .configuration import ConfigValidationError
 from .events import EventPersistenceError, WorkflowEventStore
 from .executables import tool
 from .hooks import status_report
+from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
 from .team import _FENCE, TeamConfig, has_policy, team_for_repo, valid_lane
@@ -65,6 +66,11 @@ class Context:
     run_at: str
     backend: str               # "beads" | "markdown"
     actor: str = ""            # --actor, else git config user.email
+    subcommand: str = "merge"  # the gin ship subcommand that runs, named in each `next:` that reruns it
+    evidence: str | None = None    # close: --evidence, a merge commit or a pull request URL
+    new_branch: str | None = None  # pr: --branch, the branch a detached HEAD is pushed as
+    title: str | None = None       # pr: --title
+    body_file: str | None = None   # pr: --body-file
     # The one mutable part: what a step finds for later steps of the same run ("merge commit"); not hashed or compared.
     found: dict[str, str] = field(default_factory=dict, hash=False, compare=False)
 
@@ -164,7 +170,10 @@ def resolve_context(start: Path, args: argparse.Namespace) -> Context:
                     if name.startswith("feat/")), ""), state=state, team=team,
         space=space, sdd=project.get("layout") == "sdd", ledger=bool(project.get("review_ledger")),
         run_at=str(project.get("run_at", "push")), backend=backend,
-        actor=getattr(args, "actor", None) or _git(worktree, "config", "user.email").stdout.strip())
+        actor=getattr(args, "actor", None) or _git(worktree, "config", "user.email").stdout.strip(),
+        subcommand=args.subcommand, evidence=getattr(args, "evidence", None),
+        new_branch=getattr(args, "branch", None), title=getattr(args, "title", None),
+        body_file=getattr(args, "body_file", None))
 
 
 def _children(worktree: Path, epic: str) -> tuple[Mapping[str, Any], ...]:
@@ -449,18 +458,27 @@ def pending(context: Context) -> StepResult:
     return StepResult("pending", "ok", "; ".join(items) or "nothing to merge or archive")
 
 
+def _host(context: Context) -> str:
+    return context.team.host if context.team is not None else "github"
+
+
+def _head_branch(context: Context) -> str:
+    """The branch HEAD is on; "" on a detached HEAD, until `pr` creates the branch it was given."""
+    return context.branch or context.found.get("branch", "")
+
+
 def pull_request(context: Context) -> StepResult:
-    if not context.branch:
+    branch = _head_branch(context)
+    if not branch:
         return StepResult("pull request", "skipped", "detached HEAD")
     if _git(context.worktree, "remote", "get-url", "origin").returncode:
         return StepResult("pull request", "skipped", "no origin remote")
-    host = context.team.host if context.team is not None else "github"
     try:
-        found = team_host.pr_for_branch(host, context.branch, context.worktree)
+        found = team_host.pr_for_branch(_host(context), branch, context.worktree)
     except (team_host.HostUnavailable, ValueError) as error:
         return StepResult("pull request", "skipped", f"the host was not asked: {error}")
     if found is None:
-        return StepResult("pull request", "ok", f"none for {context.branch}")
+        return StepResult("pull request", "ok", f"none for {branch}")
     return StepResult("pull request", "ok", f"{found.url} ({found.state})",
                       next=f"gin ship close --evidence {found.url}" if found.state == "merged" else "")
 
@@ -610,6 +628,10 @@ def _on_feature(context: Context, subcommand: str) -> StepResult:
     feature = _feature(context)
     if context.branch == feature and feature != context.base:
         return StepResult("branch", "ok", feature)
+    if subcommand == "merge" and feature != context.base and not _exists(context.main_root, feature):
+        # The feature branch is gone: a run of merge removed it, or it never existed. Only close can finish the work.
+        return StepResult("branch", "failed", f"HEAD is on {context.branch}", cause=f"{feature} does not exist",
+                          next="gin ship close --evidence <merge commit>")
     if feature == context.base:
         return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
                           cause="the feature branch is unknown",
@@ -651,7 +673,8 @@ def integrate(context: Context) -> StepResult:
                                                                 f"{track} does not merge"]),
                               cause=f"merging {track} into {feature} conflicts in {files}" if files
                               else (done.stderr or done.stdout).strip(),
-                              next=f"merge {track} into {feature} by hand, then run gin ship merge again")
+                              next=f"merge {track} into {feature} by hand, then run gin ship {context.subcommand} "
+                                   "again")
         merged.append(track)
     return StepResult("integrate", "ok", "; ".join(f"merged {name}" for name in merged)
                       or "already done: no track branch left to merge")
@@ -680,11 +703,11 @@ def archive(context: Context) -> StepResult:
     if code:
         return StepResult("archive", "failed", f"specs archive --change {context.epic}",
                           cause="; ".join(str(item) for item in (payload or {}).get("findings", [])),
-                          next="fix the findings, then run gin ship merge again")
+                          next=f"fix the findings, then run gin ship {context.subcommand} again")
     commit, cause = _commit(context.worktree, f"docs(specs): archive {context.epic}", _sdd_folders(context))
     if cause:
         return StepResult("archive", "failed", "the archive is not committed", cause=cause,
-                          next=f"commit the archive of {context.epic}, then run gin ship merge again")
+                          next=f"commit the archive of {context.epic}, then run gin ship {context.subcommand} again")
     return StepResult("archive", "ok", f"archived to {(payload or {}).get('archived_to')}; committed {commit[:12]}")
 
 
@@ -754,12 +777,13 @@ def evidence(context: Context) -> StepResult:
     with _stdout_to_stderr():
         code = verification.run(context.worktree)
     if code == 0:
-        return StepResult("evidence", "ok", f"gin evidence run passed on {_feature(context)}")
+        return StepResult("evidence", "ok", f"gin evidence run passed on {_head_branch(context) or _feature(context)}")
     removed = _ledger_cleanup_commit(context)
     revert = f"; to abandon the merge, git revert {removed} restores the review ledgers" if removed else ""
     return StepResult("evidence", "failed", "gin evidence run failed",
-                      cause=f"the pre-push checks exited {code} on {_feature(context)}; their output is on stderr",
-                      next=f"fix the failure, then run gin ship merge again{revert}")
+                      cause=f"the pre-push checks exited {code} on {_head_branch(context) or _feature(context)}; "
+                            "their output is on stderr",
+                      next=f"fix the failure, then run gin ship {context.subcommand} again{revert}")
 
 
 def base(context: Context) -> StepResult:
@@ -770,7 +794,7 @@ def base(context: Context) -> StepResult:
     switched = _git(root, "checkout", "-q", target)
     if switched.returncode:
         return StepResult("base", "failed", f"git checkout {target} failed in {root}", cause=switched.stderr.strip(),
-                          next=f"check out {target} in {root}, then run gin ship merge again")
+                          next=f"check out {target} in {root}, then run gin ship {context.subcommand} again")
     upstream = _git(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{target}@{{upstream}}")
     if upstream.returncode:
         pulled = "no upstream, pull skipped"
@@ -781,7 +805,7 @@ def base(context: Context) -> StepResult:
             back = f", then git checkout {_feature(context)} and" if root == context.worktree else ", then"
             return StepResult("base", "failed", f"{target} cannot fast-forward to {upstream.stdout.strip()}",
                               cause=(pull.stderr or pull.stdout).strip(),
-                              next=f"decide how to update {target}{back} run gin ship merge again")
+                              next=f"decide how to update {target}{back} run gin ship {context.subcommand} again")
         moved = _git(root, "rev-parse", target).stdout.strip() != before[1]
         pulled = f"{'fast-forwarded to' if moved else 'up to date with'} {upstream.stdout.strip()}"
     if before == (target, _git(root, "rev-parse", target).stdout.strip()):
@@ -958,7 +982,7 @@ def close_out(context: Context) -> StepResult:
                           next=f"gin record shipped --workflow-id {context.workflow_id} --evidence <merge commit> "
                                "--actor <id>" if context.standalone
                           else f'gin task close {context.epic} --reason "shipped: <merge commit>"')
-    return close_out_with(context, commit)
+    return close_out_with(context, context.found.get("evidence", commit))
 
 
 def keep(context: Context) -> StepResult:
@@ -1010,6 +1034,175 @@ def remove(context: Context) -> StepResult:
     return _removal("remove", [*removed, *deleted], [*left, *held], remedy, stays)
 
 
+STEWARD_LINE = "Optional: type /steward to have Claude watch this pull request's checks and comments."
+_COMMIT = re.compile(r"[0-9a-fA-F]{7,64}")
+
+
+def pr_branch(context: Context) -> StepResult:
+    """`pr`: HEAD is a named branch other than the base, or a detached HEAD that `--branch` names and creates."""
+    wanted = context.new_branch
+    if context.branch:
+        if wanted and wanted != context.branch:
+            return StepResult("branch", "failed", f"HEAD is on {context.branch}",
+                              cause=f"--branch {wanted} names the branch of a detached HEAD only",
+                              next="run gin ship pr without --branch")
+        if context.branch == context.base:
+            return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
+                              cause="pr pushes the feature branch",
+                              next="run gin ship pr from the feature branch checkout")
+        return StepResult("branch", "ok", context.branch)
+    if not wanted:
+        return StepResult("branch", "failed", "detached HEAD", cause="pr pushes a named branch",
+                          next="run gin ship pr --branch <name>")
+    made = _git(context.worktree, "checkout", "-q", "-b", wanted)
+    if made.returncode:
+        return StepResult("branch", "failed", f"git checkout -b {wanted} failed", cause=made.stderr.strip(),
+                          next="pass a branch name that does not exist yet, then run gin ship pr again")
+    context.found["branch"] = wanted
+    return StepResult("branch", "ok", f"created {wanted} at HEAD")
+
+
+def host_cli(context: Context) -> StepResult:
+    """The host CLI is on PATH and signed in, and `origin` exists; else exit 2 before anything is pushed."""
+    spec = adapter(_host(context))
+    if _git(context.worktree, "remote", "get-url", "origin").returncode:
+        raise ShipError("no origin remote to push to", "git remote add origin <url>, then run gin ship pr again")
+    executable = tool(spec.executable, context.worktree)
+    if executable is None:
+        raise ShipError(f"{spec.executable} is not installed", f"install it, then run {spec.login_fix}")
+    try:
+        # The output of the sign-in check is dropped: it can name the account or the token.
+        signed_in = subprocess.run([executable, *spec.auth_check_argv(context.worktree)[1:]], cwd=context.worktree,
+                                   capture_output=True, stdin=subprocess.DEVNULL, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ShipError(f"{spec.executable} failed: {error}", f"run {spec.login_fix}") from error
+    if signed_in.returncode:
+        raise ShipError(f"{spec.executable} is not signed in", f"run {spec.login_fix}")
+    return StepResult("host", "ok", f"{spec.executable} is signed in")
+
+
+def push(context: Context) -> StepResult:
+    """`git push -u origin <branch>`; never forced."""
+    branch = _head_branch(context)
+    done = subprocess.run(["git", "push", "-u", "origin", branch], cwd=context.worktree, text=True, check=False,
+                          capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if done.returncode:
+        return StepResult("push", "failed", f"git push -u origin {branch} failed",
+                          cause=(done.stderr or done.stdout).strip(),
+                          next="reconcile the branch with origin yourself, since gin never forces a push, "
+                               "then run gin ship pr again")
+    return StepResult("push", "ok", f"pushed {branch} to origin")
+
+
+def _create_argv(context: Context) -> list[str]:
+    """`--title` and `--body-file` replace `--fill` when both are given; one of them keeps `--fill` for the other."""
+    both = context.title is not None and context.body_file is not None
+    return ["pr", "create", *([] if both else ["--fill"]),
+            *([f"--title={context.title}"] if context.title is not None else []),
+            *([f"--body-file={Path(context.body_file).resolve()}"] if context.body_file is not None else [])]
+
+
+def open_pull_request(context: Context) -> StepResult:
+    """Reuse the branch's pull request while it is open; a merged or closed one is reported and a new one opened."""
+    branch = _head_branch(context)
+    try:
+        found = team_host.pr_for_branch(_host(context), branch, context.worktree)
+    except (team_host.HostUnavailable, ValueError) as error:
+        return StepResult("open", "failed", f"the host was not asked about {branch}", cause=str(error),
+                          next="fix the host CLI, then run gin ship pr again")
+    if found is not None and found.state == "open":
+        return StepResult("open", "ok", f"reused {found.url}")
+    # simplified: outside team mode the host is GitHub, so `gh pr create` is the only command; Track 4 adds the others.
+    spec = adapter(_host(context))
+    executable = tool(spec.executable, context.worktree)
+    if executable is None:
+        raise ShipError(f"{spec.executable} is not installed", f"install it, then run {spec.login_fix}")
+    try:
+        done = subprocess.run([executable, *_create_argv(context)], cwd=context.worktree, text=True, check=False,
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError) as error:
+        return StepResult("open", "failed", f"{spec.executable} pr create failed", cause=str(error),
+                          next="run gin ship pr again")
+    url = next((line.strip() for line in reversed(done.stdout.splitlines()) if line.strip().startswith("http")), "")
+    if done.returncode or not url:
+        return StepResult("open", "failed", f"{spec.executable} pr create failed",
+                          cause=(done.stderr or done.stdout).strip() or "it printed no pull request URL",
+                          next="fix the cause, then run gin ship pr again; the branch is already pushed")
+    old = [f"{found.url} is {found.state}; it is not reused"] if found is not None else []
+    return StepResult("open", "ok", "\n".join([*old, f"opened {url}"]))
+
+
+def handoff(context: Context) -> StepResult:
+    """The `/steward` line, only on GitHub, outside team mode, with the review ledger off."""
+    if _host(context) == "github" and context.team is None and not context.ledger:
+        return StepResult("handoff", "ok", STEWARD_LINE)
+    return StepResult("handoff", "skipped", "no further suggestion")
+
+
+def _resolved_commit(context: Context, text: str) -> str:
+    """The commit a hash names, in full; "" for anything else, a branch name or `HEAD` included."""
+    if not _COMMIT.fullmatch(text):
+        return ""
+    done = _git(context.main_root, "rev-parse", "--verify", "--quiet", f"{text}^{{commit}}")
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _pull_request_branch(context: Context) -> str:
+    head = _head_branch(context)
+    return head if head and head != context.base else _feature(context)
+
+
+def _unproven(detail: str, cause: str, next_step: str) -> StepResult:
+    return StepResult("merged", "failed", detail, cause=cause, next=next_step)
+
+
+def merged(context: Context) -> StepResult:
+    """`close`: prove the merge before anything changes. Either a merge commit that the base holds after the
+    fast-forward, or a pull request the host reports merged whose merge commit the base holds, from `--evidence` or
+    the branch's own. Nothing else counts: not a branch name, a deleted branch, or a tip that the base contains."""
+    evidence = context.evidence or ""
+    commit = "" if "://" in evidence else _resolved_commit(context, evidence)
+    hosted = None
+    branch = _pull_request_branch(context)
+    if not commit:
+        try:
+            hosted = (team_host.fetch_pr(evidence, _host(context), context.worktree) if evidence
+                      else team_host.pr_for_branch(_host(context), branch, context.worktree))
+        except (team_host.HostUnavailable, ValueError) as error:
+            raise ShipError(f"the host was not asked: {error}",
+                            "sign in to the host CLI, or pass --evidence <merge commit>") from error
+        if hosted is None:
+            return _unproven(f"no pull request for {branch}", "close runs after the merge on the host",
+                             "merge the pull request, or pass --evidence <merge commit|pull request URL>")
+        if hosted.state != "merged":
+            return _unproven(f"{hosted.url} is {hosted.state}", "close runs after the merge on the host",
+                             f"merge {hosted.url} on the host, then run gin ship close again")
+        commit = hosted.merge_commit
+        if not commit:
+            return _unproven(f"{hosted.url} reports no merge commit",
+                             f"the host gave no commit to look for on {context.base}", "pass --evidence <merge commit>")
+    updated = base(context)
+    if updated.status == "failed":
+        return updated
+    root = context.main_root
+    if _git(root, "merge-base", "--is-ancestor", commit, context.base).returncode:
+        return _unproven(f"{commit[:12]} is not on {context.base}", f"{context.base} does not hold that commit",
+                         f"pull the merge into {context.base}, or pass the merge commit that {context.base} holds")
+    if not _since_start(context, commit):
+        return _unproven(f"{commit[:12]} was made before the workflow started",
+                         "an older merge is no evidence of this work", "pass the merge commit of this work")
+    tip = _git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip() \
+        if branch != context.base else ""
+    if tip and _git(root, "merge-base", "--is-ancestor", tip, commit).returncode \
+            and not (hosted is not None and hosted.head_sha in ("", tip)):
+        return _unproven(f"{branch} holds commits the merge does not contain",
+                         f"{branch} is at {tip[:12]}, and {commit[:12]} does not contain it",
+                         "push or discard those commits, then run gin ship close again")
+    context.found["merge commit"] = commit
+    context.found["evidence"] = (hosted.url or evidence) if hosted is not None else commit
+    return StepResult("merged", "ok", f"{commit} is on {context.base}" + (f" ({hosted.url})" if hosted else ""))
+
+
 CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan, pending,
                                  pull_request, options)
 # A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only. `gate` always
@@ -1017,13 +1210,19 @@ CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, 
 MERGE_STEPS: tuple[Step, ...] = (clean_tree, branch, gate, *map(before_merge, (
     *(step for step in CHECK_STEPS if step not in (gate, options)), integrate, archive, ledger_cleanup, evidence,
     base, merge)), cleanup, close_out)
+PR_STEPS: tuple[Step, ...] = (clean_tree, pr_branch, gate, *(step for step in CHECK_STEPS
+                                                             if step not in (gate, options)),
+                              integrate, archive, host_cli, evidence, push, open_pull_request, handoff)
+# `gate` runs first, so open tracks stop `close` before anything changes; `merged` then proves the merge.
+CLOSE_STEPS: tuple[Step, ...] = (clean_tree, gate, merged, cleanup, close_out)
 DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, discard)
 CONFIRMED_DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout, reset, remove)
-SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "keep": (keep,),
-                                            "discard": DISCARD_STEPS}
+SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "pr": PR_STEPS,
+                                            "keep": (keep,), "discard": DISCARD_STEPS, "close": CLOSE_STEPS}
 # Steps that change nothing.
 CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "lane plan",
-                         "pending", "pull request", "options", "clean tree", "branch", "keep", "discard"))
+                         "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
+                         "handoff"))
 
 
 def applied(results: Sequence[StepResult]) -> list[str]:
@@ -1063,19 +1262,55 @@ def _text_emitter() -> Callable[[StepResult], None]:
     return emit
 
 
-def refuse(context: Context, subcommand: str) -> None:
-    """What `merge` or `discard` cannot run, refused before any step changes anything."""
-    if subcommand not in ("merge", "discard"):
+def _check_pull_request_input(context: Context) -> None:
+    """`pr`: `--branch` is a branch name, `--title` is not blank, and `--body-file` is a file."""
+    if context.new_branch is not None:
+        named = _git(context.worktree, "check-ref-format", "--branch", context.new_branch)
+        if named.returncode or named.stdout.strip() != context.new_branch:
+            raise ShipError("--branch is not a branch name", "pass a name such as feat/<topic>")
+    if context.title is not None and not context.title.strip():
+        raise ShipError("--title is empty", "pass the title of the pull request")
+    if context.body_file is not None and not Path(context.body_file).is_file():
+        raise ShipError(f"--body-file {context.body_file} is not a file", "pass the path of the text file")
+
+
+def _check_evidence(context: Context) -> None:
+    """`close`: `--evidence` is a commit hash that resolves, or a pull request URL of this repository's host."""
+    text = context.evidence
+    if text is None:
         return
-    # simplified: Track 4 gives team mode and a workspace their own merge, discard, and close-out; until then the
-    # solo close-out must never close a team epic or prep bead.
+    if "://" not in text:
+        if not _resolved_commit(context, text):
+            raise ShipError("--evidence is neither a commit hash that resolves nor a pull request URL",
+                            "pass the merge commit hash or the pull request URL")
+        return
+    origin = _git(context.worktree, "remote", "get-url", "origin")
+    if origin.returncode:
+        raise ShipError("--evidence names a pull request, and there is no origin remote to compare it with",
+                        "pass the merge commit hash instead")
+    spec = adapter(_host(context))
+    if spec.repo_id(text, pr=True) != spec.repo_id(origin.stdout.strip()):
+        raise ShipError("--evidence is not a pull request of this repository's host",
+                        "pass the URL of the pull request that merged this work, or the merge commit hash")
+
+
+def refuse(context: Context, subcommand: str) -> None:
+    """What `merge`, `pr`, `discard`, or `close` cannot run, refused before any step changes anything."""
+    if subcommand not in ("merge", "pr", "discard", "close"):
+        return
+    # simplified: Track 4 gives team mode and a workspace their own merge, pr, discard, close, and close-out; until
+    # then the solo close-out must never close a team epic or prep bead.
     mode = "team mode" if context.team is not None else "a workspace" if context.space is not None else ""
     if mode:
         raise ShipError(f"gin ship {subcommand} does not handle {mode}",
                         f"ship {mode} by the steps of the ship skill; gin ship check and gin ship keep still run")
-    if subcommand == "merge" and context.standalone and not context.actor:
+    if subcommand in ("merge", "close") and context.standalone and not context.actor:
         raise ShipError("recording shipped for a standalone bead needs an actor, and git config user.email is empty",
                         "pass --actor <id>")
+    if subcommand == "pr":
+        _check_pull_request_input(context)
+    elif subcommand == "close":
+        _check_evidence(context)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1091,9 +1326,16 @@ def _parser() -> argparse.ArgumentParser:
     merging = commands.add_parser("merge", parents=[common],
                                   help="integrate, merge into the base locally, clean up, and close out")
     merging.add_argument("--actor", help="who records shipped for a standalone bead; default: git config user.email")
+    pushing = commands.add_parser("pr", parents=[common], help="integrate, push, and open a pull request")
+    pushing.add_argument("--branch", help="the name a detached HEAD is pushed as")
+    pushing.add_argument("--title", help="the pull request title; with --body-file it replaces --fill")
+    pushing.add_argument("--body-file", help="a text file with the pull request description")
     commands.add_parser("keep", parents=[common], help="print the branch and the worktree; changes nothing")
     discarding = commands.add_parser("discard", parents=[common], help="list what discard deletes")
     discarding.add_argument("--confirm", choices=("discard",), help="delete it: the branch, worktrees, and changes")
+    closing = commands.add_parser("close", parents=[common], help="clean up and close out after a merge on the host")
+    closing.add_argument("--actor", help="who records shipped for a standalone bead; default: git config user.email")
+    closing.add_argument("--evidence", help="the merge commit hash, or the URL of the merged pull request")
     return parser
 
 

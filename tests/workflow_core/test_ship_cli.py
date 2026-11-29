@@ -1242,5 +1242,478 @@ class TestDiscard(ShipMergeCase):
         self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
 
 
+URL = "https://github.com/org/app/pull/9"
+GITHUB_ORIGIN = "git@github.com:org/app.git"
+STEWARD = "Optional: type /steward to have Claude watch this pull request's checks and comments."
+
+
+def pull_request(state: str, commit: str = "", head: str = "", url: str = URL) -> team_host.PrInfo:
+    return team_host.PrInfo(url, state, state == "merged", commit, head, "", (), ())
+
+
+class ShipPrCase(ShipMergeCase):
+    """`feat/login` in the main checkout; a bare `origin` that `main` tracks; a fake `gh` that is signed in."""
+
+    def setUp(self):
+        super().setUp()
+        self.remote = self.origin()
+        self.gh()
+
+    def gh(self, *rules: dict, created: str = URL) -> None:
+        fake_cli(self.bin, "gh", [*rules, {"argv": ["auth", "status"]},
+                                  {"argv": ["pr", "list"], "stdout": []},
+                                  {"argv": ["pr", "create"], "stdout": f"Creating pull request\n{created}\n"}])
+
+    def gh_calls(self, *prefix: str) -> list[list[str]]:
+        return [call[1:] for call in calls(self.bin) if call[0] == "gh" and call[1:1 + len(prefix)] == list(prefix)]
+
+    def pushed(self, branch: str = "feat/login") -> str:
+        return git(self.root, "ls-remote", "--heads", str(self.remote), branch)
+
+    def pr(self, *args: str, found: team_host.PrInfo | None = None, **kwargs) -> tuple[int, str, str]:
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found):
+            return self.ship("pr", *args, **kwargs)
+
+    def pr_json(self, *args: str, found: team_host.PrInfo | None = None, **kwargs) -> tuple[int, dict]:
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found):
+            return self.ship_json("pr", *args, **kwargs)
+
+    def tracker(self) -> dict:
+        return {str(p): p.read_text(encoding="utf-8") for p in sorted((self.root / ".planning/tasks").rglob("*.md"))}
+
+
+class TestPr(ShipPrCase):
+    def test_pr_step_order(self):
+        checks = [step.__name__ for step in ship.CHECK_STEPS if step is not ship.options]
+        self.assertEqual(["clean_tree", "pr_branch", *checks, "integrate", "archive", "host_cli", "evidence", "push",
+                          "open_pull_request", "handoff"], [step.__name__ for step in ship.PR_STEPS])
+        tracks = [self.track_worktree(1), self.track_worktree(2)]
+        code, payload = self.pr_json()
+        self.assertEqual(0, code, payload)
+        names = [step["name"] for step in payload["steps"]]
+        self.assertEqual(["clean tree", "branch", "gate"], names[:3])
+        self.assertEqual(["integrate", "archive", "host", "evidence", "push", "open", "handoff"], names[-7:])
+        self.assertEqual(["integrate", "evidence", "push", "open"], payload["done"])
+        self.assertIn(URL, self.step(payload, "open")["detail"])
+        self.assertTrue(all(path.is_dir() for path in tracks))
+        self.assertTrue(self.has("feat/login", "src/t1.py"))
+
+    def test_pr_evidence_before_push(self):
+        self.write_config(SUITE.replace("echo suite-output", "false"))
+        self.commit("chore: failing suite")
+        code, out, _ = self.pr()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed evidence", out)
+        self.assertIn("done: ", out)
+        self.assertEqual("", self.pushed())
+        self.assertEqual([], self.gh_calls("pr", "create"))
+        self.write_config(SUITE)
+        self.commit("chore: passing suite")
+        code, payload = self.pr_json()
+        self.assertEqual(0, code, payload)
+        names = [step["name"] for step in payload["steps"]]
+        self.assertLess(names.index("evidence"), names.index("push"))
+        self.assertNotEqual("", self.pushed())
+
+    def test_pr_no_push_without_host_cli(self):
+        real = ship.tool
+        with mock.patch("workflow_core.ship.tool", lambda name, root=None: None if name == "gh" else real(name, root)):
+            code, out, err = self.pr()
+        self.assertEqual(2, code, out)
+        self.assertIn("gh is not installed", err)
+        self.assertIn("next: ", err)
+        self.assertEqual("", self.pushed())
+        self.assertNotIn("evidence", out)
+        self.gh({"argv": ["auth", "status"], "stderr": "token ghp_secret rejected\n", "exit": 1})
+        code, out, err = self.pr()
+        self.assertEqual(2, code, out)
+        self.assertIn("gh is not signed in", err)
+        self.assertNotIn("ghp_secret", out + err)
+        self.assertEqual("", self.pushed())
+        self.assertEqual([], self.gh_calls("pr", "create"))
+
+    def test_pr_without_an_origin_remote_exits_2(self):
+        git(self.root, "remote", "remove", "origin")
+        code, out, err = self.pr()
+        self.assertEqual(2, code, out)
+        self.assertIn("no origin remote", err)
+
+    def test_pr_reuses_an_open_pull_request(self):
+        code, out, _ = self.pr(found=pull_request("open", url="https://github.com/org/app/pull/3"))
+        self.assertEqual(0, code, out)
+        self.assertIn("reused https://github.com/org/app/pull/3", out)
+        self.assertEqual([], self.gh_calls("pr", "create"))
+        self.assertNotEqual("", self.pushed())
+
+    def test_pr_does_not_reuse_a_merged_pull_request(self):
+        for state in ("merged", "closed"):
+            with self.subTest(state=state):
+                old = "https://github.com/org/app/pull/3"
+                code, payload = self.pr_json(found=pull_request(state, "a" * 40, url=old))
+                self.assertEqual(0, code, payload)
+                detail = self.step(payload, "open")["detail"]
+                self.assertIn(f"{old} is {state}", detail)
+                self.assertIn(f"opened {URL}", detail)
+        self.assertEqual(2, len(self.gh_calls("pr", "create")))
+
+    def test_pr_detached_head_needs_branch(self):
+        git(self.root, "checkout", "-q", "--detach")
+        code, out, _ = self.pr()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: detached HEAD", out)
+        self.assertIn("next: run gin ship pr --branch <name>", out)
+        self.assertEqual("", self.pushed("feat/second"))
+        code, payload = self.pr_json("--branch", "feat/second")
+        self.assertEqual(0, code, payload)
+        self.assertEqual("feat/second", git(self.root, "branch", "--show-current"))
+        self.assertNotEqual("", self.pushed("feat/second"))
+        for name in ("-x", "has space", "@{-1}", ""):
+            with self.subTest(name=name), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(2, self.pr("--branch", name)[0])
+
+    def test_pr_branch_option_does_not_rename_a_named_branch(self):
+        code, out, _ = self.pr("--branch", "feat/other")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch", out)
+        self.assertEqual("", self.pushed("feat/other"))
+
+    def test_pr_refuses_the_base_branch(self):
+        git(self.root, "checkout", "-q", "main")
+        code, out, _ = self.pr()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on the base main", out)
+
+    def test_pr_never_forces(self):
+        other = self.tmp / "other"
+        git(self.tmp, "clone", "-q", str(self.remote), str(other))
+        git(other, "config", "user.email", "o@example.com")
+        git(other, "config", "user.name", "O")
+        git(other, "checkout", "-q", "-b", "feat/login")
+        self.write("src/theirs.py", "# theirs\n", other)
+        theirs = self.commit("feat: theirs", other)
+        git(other, "push", "-q", "origin", "feat/login")
+        code, out, _ = self.pr()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed push", out)
+        self.assertIn("cause: ", out)
+        self.assertTrue(self.pushed().startswith(theirs))
+        self.assertEqual([], self.gh_calls("pr", "create"))
+
+    def test_pr_title_and_body_file_replace_fill(self):
+        body = self.tmp / "body.md"
+        body.write_text("Why\n", encoding="utf-8")
+        code, out, _ = self.pr("--title=-Login", "--body-file", str(body))
+        self.assertEqual(0, code, out)
+        self.assertEqual([["pr", "create", "--title=-Login", f"--body-file={body}"]], self.gh_calls("pr", "create"))
+        code, out, _ = self.pr()
+        self.assertEqual(0, code, out)
+        self.assertEqual(["pr", "create", "--fill"], self.gh_calls("pr", "create")[-1])
+        for argv in (["--title", " "], ["--body-file", str(self.tmp / "missing.md")], ["--body-file", str(self.tmp)]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(2, self.pr(*argv)[0])
+
+    def test_pr_json_stdout_holds_only_the_steps(self):
+        done = subprocess.run([sys.executable, str(LAUNCHER), "ship", "pr", "--repository", str(self.root),
+                               "--workflow-id", WORKFLOW, "--format", "json"], capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertIn("suite-output", done.stderr)
+        self.assertEqual("ok", json.loads(done.stdout)["status"])
+
+    def test_steward_line_conditions(self):
+        cases = [("solo github, ledger off", "", True, 0),
+                 ("solo github, ledger on", "project:\n  review_ledger: true\n", False, 0),
+                 ("team on github", BA_TEAM, False, 2),
+                 ("team on gitlab", BA_TEAM.replace("github", "gitlab"), False, 2)]
+        for number in (1, 2):
+            self.event("review.waived", {"reason": "docs only"}, task_id=f"{EPIC}.{number}")
+        for name, extra, offered, expected in cases:
+            with self.subTest(name):
+                self.write_config(SUITE + extra + f"# {name}\n")
+                self.commit(f"chore: {name}")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code, out, _ = self.pr()
+                self.assertEqual((expected, offered), (code, STEWARD in out), out)
+
+    def test_pr_closes_no_bead(self):
+        track = self.track_worktree(1)
+        self.task("create", "--parent", EPIC, "--title", "Spike", "--labels", "prep")
+        def snapshot():
+            listed = git(self.root, "worktree", "list", "--porcelain").splitlines()
+            return self.tracker(), [line for line in listed if not line.startswith("HEAD")]
+
+        before = snapshot()
+        code, out, _ = self.pr()
+        self.assertEqual(0, code, out)
+        self.assertEqual(before, snapshot())
+        self.assertEqual("open", self.bead(f"{EPIC}.3")["status"])
+        self.assertTrue(track.is_dir())
+        self.assertEqual("feat/login", git(self.root, "branch", "--show-current"))
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+
+
+class ShipCloseCase(ShipMergeCase):
+    """`feat/login` in the main checkout; `origin` names GitHub, and `main` has no upstream to pull."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.root, "remote", "add", "origin", GITHUB_ORIGIN)
+
+    def merged_on_the_host(self, squash: bool = False) -> str:
+        """What the host does when the pull request merges: a commit on `main`; `feat/login` stays where it is."""
+        git(self.root, "checkout", "-q", "main")
+        if squash:
+            git(self.root, "merge", "--squash", "-q", "feat/login")
+            git(self.root, "commit", "-q", "-m", "feat: login (#9)")
+        else:
+            git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #9", "feat/login")
+        commit = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "feat/login")
+        return commit
+
+    def close(self, *args: str, found: team_host.PrInfo | None = None, **kwargs) -> tuple[int, str, str]:
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
+                mock.patch("workflow_core.team_host.fetch_pr", return_value=found):
+            return self.ship("close", *args, **kwargs)
+
+    def close_json(self, *args: str, found: team_host.PrInfo | None = None, **kwargs) -> tuple[int, dict]:
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
+                mock.patch("workflow_core.team_host.fetch_pr", return_value=found):
+            return self.ship_json("close", *args, **kwargs)
+
+    def snapshot(self) -> dict:
+        return {"refs": git(self.root, "for-each-ref"),
+                "worktrees": sorted(path.name for path in (self.root / ".planning/worktrees").glob("*")),
+                "tracker": {str(p): p.read_text(encoding="utf-8")
+                            for p in sorted((self.root / ".planning/tasks").rglob("*.md"))},
+                "events": (self.root / ".agent-workflow/runtime/events.jsonl").read_text(encoding="utf-8")}
+
+
+class TestClose(ShipCloseCase):
+    def test_close_refuses_an_unmerged_branch(self):
+        tip = git(self.root, "rev-parse", "HEAD")
+        before = self.snapshot()
+        for argv, found in ((["--evidence", tip], None), (["--evidence", URL], pull_request("open", "", tip)),
+                            (["--evidence", URL], pull_request("closed", "", tip)), ([], pull_request("open")),
+                            ([], pull_request("closed")), ([], None)):
+            with self.subTest(argv=argv, found=found):
+                code, out, _ = self.close(*argv, found=found)
+                self.assertEqual(1, code, out)
+                self.assertIn("failed merged", out)
+                self.assertNotIn("cleanup", out)
+                self.assertEqual(before, self.snapshot())
+                self.assertEqual("open", self.bead(EPIC)["status"])
+                self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+
+    def test_close_checks_the_merge_against_the_branch(self):
+        commit = self.merged_on_the_host()
+        tip = git(self.root, "rev-parse", "HEAD")
+        self.write("src/later.py", "# committed after the merge\n")
+        self.commit("feat: after the merge")
+        before = self.snapshot()
+        code, out, _ = self.close("--evidence", commit)
+        self.assertEqual(1, code, out)
+        self.assertIn("feat/login holds commits the merge does not contain", out)
+        code, out, _ = self.close("--evidence", URL, found=pull_request("merged", commit, tip))
+        self.assertEqual(1, code, out)
+        self.assertEqual(before["refs"], self.snapshot()["refs"])
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_close_accepts_only_a_commit_or_a_url_of_this_host(self):
+        merged = self.merged_on_the_host()
+        for evidence in ("main", "HEAD", "feat/login", "-x", "zzzzzzz", "0" * 40, "https://github.com/other/app/pull/9",
+                         "https://gitlab.com/org/app/pull/9", "ssh://x"):
+            with self.subTest(evidence=evidence), contextlib.redirect_stderr(io.StringIO()) as err:
+                code = self.close("--evidence", evidence, found=pull_request("merged", merged))[0]
+                self.assertEqual(2, code, err.getvalue())
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_close_with_a_merge_commit(self):
+        track = self.track_worktree(1)
+        self.task("close", f"{EPIC}.1", "--reason", "done")
+        git(self.root, "merge", "-q", "feat/login-t1")
+        merged = self.merged_on_the_host()
+        code, payload = self.close_json("--evidence", merged[:12])
+        self.assertEqual(0, code, payload)
+        self.assertEqual(["merged", "cleanup", "close out"], [step["name"] for step in payload["steps"]][-3:])
+        self.assertEqual(["merged", "cleanup", "close out"], payload["done"])
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/login"))
+        self.assertFalse(track.exists())
+        self.assertEqual("main", git(self.root, "branch", "--show-current"))
+        self.assertEqual(("closed", f"shipped: {merged}"),
+                         tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
+        code, payload = self.close_json("--evidence", merged)
+        self.assertEqual(0, code, payload)
+        self.assertIn("already done", self.step(payload, "close out")["detail"])
+
+    def test_close_with_a_merged_pull_request(self):
+        merged = self.merged_on_the_host()
+        tip = git(self.root, "rev-parse", "feat/login")
+        code, payload = self.close_json("--evidence", URL, found=pull_request("merged", merged, tip))
+        self.assertEqual(0, code, payload)
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/login"))
+        self.assertEqual(("closed", f"shipped: {URL}"),
+                         tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
+
+    def test_close_needs_the_merge_commit_of_the_pull_request_on_the_base(self):
+        git(self.root, "checkout", "-q", "-b", "other", "main")
+        self.write("src/other.py", "# not on main\n")
+        elsewhere = self.commit("feat: elsewhere")
+        git(self.root, "checkout", "-q", "feat/login")
+        before = self.snapshot()
+        for found in (pull_request("merged", elsewhere), pull_request("merged", "")):
+            code, out, _ = self.close("--evidence", URL, found=found)
+            self.assertEqual(1, code, out)
+            self.assertIn("failed merged", out)
+        self.assertEqual(before["tracker"], self.snapshot()["tracker"])
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+
+    def test_close_without_evidence_looks_up_the_branch(self):
+        merged = self.merged_on_the_host()
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=pull_request("merged", merged)) as asked:
+            code, payload = self.ship_json("close")
+        self.assertEqual(0, code, payload)
+        asked.assert_called_with("github", "feat/login", self.root)
+        self.assertEqual(f"shipped: {URL}", self.bead(EPIC)["close_reason"])
+
+    def test_close_ignores_a_pull_request_merged_before_the_workflow(self):
+        old = git(self.root, "rev-parse", "main")
+        later = (datetime.now(timezone.utc) + timedelta(seconds=3)).isoformat().replace("+00:00", "Z")
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; feat/login", "again": True},
+                   timestamp=later)
+        code, out, _ = self.close(found=pull_request("merged", old))
+        self.assertEqual(1, code, out)
+        self.assertIn("before the workflow started", out)
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_close_host_unreachable_exits_2(self):
+        with mock.patch("workflow_core.team_host.pr_for_branch", side_effect=team_host.HostCliMissing("gh missing")):
+            code, out, err = self.ship("close")
+        self.assertEqual(2, code, out)
+        self.assertIn("gh missing", err)
+        self.assertIn("--evidence <merge commit>", err)
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+    def test_close_after_squash_leaves_the_branch(self):
+        squashed = self.merged_on_the_host(squash=True)
+        tip = git(self.root, "rev-parse", "feat/login")
+        code, payload = self.close_json("--evidence", URL, found=pull_request("merged", squashed, tip))
+        self.assertEqual(0, code, payload)
+        cleanup = self.step(payload, "cleanup")
+        self.assertEqual("warn", cleanup["status"])
+        self.assertIn("left feat/login", cleanup["detail"])
+        self.assertEqual("git branch -D feat/login", cleanup["next"])
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+        self.assertEqual("closed", self.bead(EPIC)["status"])
+
+    def test_close_gate_runs_first(self):
+        merged = self.merged_on_the_host()
+        self.task("reopen", f"{EPIC}.2")
+        code, out, _ = self.close("--evidence", merged)
+        self.assertEqual(1, code, out)
+        self.assertIn("failed gate", out)
+        self.assertNotIn("merged", out)
+        self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
+
+    def test_close_refuses_a_dirty_tree(self):
+        self.write("notes.txt", "draft\n")
+        code, out, _ = self.close("--evidence", self.merged_on_the_host())
+        self.assertEqual(1, code, out)
+        self.assertIn("failed clean tree", out)
+
+    def test_close_runs_the_close_out(self):
+        self.task("create", "--parent", EPIC, "--title", "Spike", "--labels", "prep")
+        merged = self.merged_on_the_host()
+        code, payload = self.close_json("--evidence", merged)
+        self.assertEqual(0, code, payload)
+        self.assertEqual(("closed", f"not needed: {EPIC} shipped"),
+                         tuple(self.bead(f"{EPIC}.3")[key] for key in ("status", "close_reason")))
+        self.assertEqual(("closed", f"shipped: {merged}"),
+                         tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
+        self.assertIn(f"closed {EPIC}.3, {EPIC}", self.step(payload, "close out")["detail"])
+
+    def test_close_records_shipped_for_a_standalone_bead(self):
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/solo"}, "solo")
+        git(self.root, "checkout", "-q", "-b", "feat/solo", "main")
+        self.write("src/typo.py", "# fixed\n")
+        self.commit("fix: the typo")
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "--no-ff", "-q", "-m", "Merge pull request #9", "feat/solo")
+        merged = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "feat/solo")
+        code, payload = self.close_json("--evidence", URL, "--actor", "lead@corp.com", workflow="solo",
+                                        found=pull_request("merged", merged, git(self.root, "rev-parse", "feat/solo")))
+        self.assertEqual(0, code, payload)
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        shipped = [event for event in events if (event.workflow_id, event.event_type) == ("solo", "delivery.shipped")]
+        self.assertEqual(1, len(shipped))
+        self.assertIn(URL, str(dict(shipped[0].payload)))
+        self.assertEqual("lead@corp.com", shipped[0].actor)
+
+    def test_close_standalone_without_an_actor_exits_2(self):
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/solo"}, "solo")
+        git(self.root, "config", "--unset", "user.email")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}):
+            code, out, err = self.close("--evidence", "a" * 40, workflow="solo")
+        self.assertEqual(2, code, out + err)
+        self.assertIn("next: pass --actor <id>", err)
+
+    def test_merge_rerun_names_close_when_the_feature_branch_is_gone(self):
+        """A standalone bead worked on `fix/typo`: a run that stopped after `cleanup` deleted the branch."""
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; fix/typo"}, "solo")
+        git(self.root, "checkout", "-q", "-b", "fix/typo", "main")
+        self.write("src/typo.py", "# fixed\n")
+        self.commit("fix: the typo")
+        steps = ship.MERGE_STEPS[:-1]  # everything but the close-out
+        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": steps}):
+            code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
+        self.assertEqual(0, code, out)
+        merged = git(self.root, "rev-parse", "main")
+        self.assertEqual("", git(self.root, "branch", "--list", "fix/typo"))
+        code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on main", out)
+        self.assertIn("cause: feat/solo does not exist", out)
+        self.assertIn("next: gin ship close --evidence <merge commit>", out)
+        self.assertNotIn("checkout", out.split("next:")[1])
+        code, out, _ = self.close("--evidence", merged, "--actor", "lead@corp.com", workflow="solo")
+        self.assertEqual(0, code, out)
+        shipped = [event for event in WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+                   if (event.workflow_id, event.event_type) == ("solo", "delivery.shipped")]
+        self.assertEqual(1, len(shipped))
+        self.assertIn(merged, str(dict(shipped[0].payload)))
+
+    def test_next_lines_name_the_built_close(self):
+        merged = self.merged_on_the_host()
+        found = pull_request("merged", merged)
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found):
+            code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        next_step = self.step(payload, "pull request")["next"]
+        self.assertEqual(f"gin ship close --evidence {URL}", next_step)
+        tail = next_step.split("gin ship close ")[1].split()
+        self.assertEqual(("--evidence", URL), tuple(tail))
+        code, out, _ = self.close(*tail, found=found)
+        self.assertEqual(0, code, out)
+
+
+class TestPrAndCloseModesNotHandled(TestModesNotHandled):
+    def refused(self, mode: str) -> None:
+        main = git(self.root, "rev-parse", "main")
+        git(self.root, "remote", "add", "origin", GITHUB_ORIGIN)
+        for argv in (("pr",), ("close", "--evidence", "a" * 40)):
+            code, out, err = self.ship(*argv)
+            self.assertEqual(2, code, out + err)
+            self.assertIn(f"error: gin ship {argv[0]} does not handle {mode}", err)
+            self.assertEqual("", out)
+        self.assertEqual(main, git(self.root, "rev-parse", "main"))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
+
 if __name__ == "__main__":
     unittest.main()
