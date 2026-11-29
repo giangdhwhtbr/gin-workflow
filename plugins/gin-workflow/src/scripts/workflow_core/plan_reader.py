@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
+from .specs import REQ_ID
 from .team import Lane, Track, _FENCE, _TRACK, plan_lanes, plan_tracks
 
 
@@ -42,7 +43,8 @@ _QUOTED = re.compile(r"`([^`]*)`")
 _NOTE = re.compile(r"\s*\([^()]*\)\s*$")
 _TRACK_REFERENCE = re.compile(r"Track (\d+)")
 _ID_REFERENCE = re.compile(r"track-(\d+)")
-_REQUIREMENT = re.compile(r"\bREQ-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
+_OTHER_FIELD = re.compile(r"\*\*[A-Z][^*]*(?:\*\*:|:\*\*)")  # `**Provider role**:` or `**Provider role:**`
+_MULTILINE = ("Why", "Human gate", "Acceptance criteria")  # a value may continue on later lines
 _MODES = ("sequential", "parallel")
 
 
@@ -51,11 +53,16 @@ def _unquoted(value: str) -> str:
     return found.group(1).strip() if found else value
 
 
+def _plain(value: str) -> str:
+    """A value without its trailing period, its trailing note in parentheses, and the backticks around it."""
+    return _unquoted(_NOTE.sub("", value.strip().rstrip(".")).strip().rstrip(".").strip())
+
+
 def _dependencies(value: str, number: int) -> tuple[tuple[int, ...], str | None]:
     """The track numbers a Dependencies value names, and the diagnostic when it cannot be read."""
-    if "**" in value:
+    if _OTHER_FIELD.search(value):
         return (), f"Track {number}: Dependencies and other fields on one line"
-    text = _NOTE.sub("", _unquoted(value)).strip().rstrip(".").strip()
+    text = _plain(value)
     if text.lower() in ("none", "[]"):
         return (), None
     if text.startswith("[") and text.endswith("]"):
@@ -69,31 +76,47 @@ def _dependencies(value: str, number: int) -> tuple[tuple[int, ...], str | None]
 
 
 def _track_fields(text: str) -> list[dict[str, str]]:
-    """The first value of each label in each `### Track N:` section; fenced code is skipped as `plan_tracks` does."""
+    """The first value of each label in each `### Track N:` section; fenced code is skipped as `plan_tracks` does.
+    The value of a multi-line label also holds the nested list items and continuation lines indented under it:
+    each item on its own line, a continuation joined to the line before it."""
     sections: list[dict[str, str]] = []
     current: dict[str, str] | None = None
     fence = ""
+    open_label: tuple[str, int] | None = None  # label and indent of the value being continued
     for line in text.splitlines():
         opener = _FENCE.match(line)
         if fence:
             fence = "" if line.strip() == fence else fence
             continue
         if opener:
-            fence = opener.group(1)
+            fence, open_label = opener.group(1), None
             continue
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if open_label and current is not None and stripped and indent > open_label[1]:
+            name = open_label[0]
+            if stripped.startswith("- ") or not current[name]:
+                current[name] = (current[name] + "\n" if current[name] else "") + stripped.removeprefix("- ")
+            else:
+                current[name] += " " + stripped
+            continue
+        if stripped:
+            open_label = None
         if _TRACK.match(line) or (current is not None and line.startswith("## ")):
             current = {} if _TRACK.match(line) else None
             if current is not None:
                 sections.append(current)
             continue
-        label = _LABEL.match(line.strip()) if current is not None else None
-        if label:
-            current.setdefault(label.group(1), label.group(2).strip())  # simplified: a value is its first line
+        label = _LABEL.match(stripped) if current is not None else None
+        if label and label.group(1) not in current:
+            current[label.group(1)] = label.group(2).strip()
+            open_label = (label.group(1), indent) if label.group(1) in _MULTILINE else None
     return sections
 
 
-def _workers_mode(text: str) -> str:
-    """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`."""
+def _workers_mode(text: str) -> tuple[str, str | None]:
+    """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`, and the
+    diagnostic when it is neither `sequential` nor `parallel`; `""` and no diagnostic when there is no such value."""
     block: list[str] | None = None
     fence = ""
     for line in text.splitlines():
@@ -105,17 +128,19 @@ def _workers_mode(text: str) -> str:
                 continue
             fence = ""
             if block is not None and any(item.strip() == "execution_strategy:" for item in block):
-                return _mode_in(block)
+                mode = _mode_in(block)
+                return (mode, None) if mode in _MODES else ("", None if not mode else f"Plan: cannot read workers.mode '{mode}'")
             block = None
             continue
         if opener:
             fence = opener.group(1)
             block = [] if line.strip()[len(fence):].strip() == "yaml" else None
-    return ""
+    return "", None
 
 
 def _mode_in(block: list[str]) -> str:
-    """The `mode:` value under the `workers:` key of a YAML block; keys are matched by indent, not parsed as YAML."""
+    """The `mode:` value under the `workers:` key of a YAML block, `""` when there is none; keys are matched by
+    indent, not parsed as YAML."""
     workers_indent: int | None = None
     for line in block:
         stripped = line.strip()
@@ -127,8 +152,7 @@ def _mode_in(block: list[str]) -> str:
         if stripped == "workers:":
             workers_indent = indent
         elif workers_indent is not None and stripped.startswith("mode:"):
-            mode = stripped.removeprefix("mode:").split("#")[0].strip().strip("'\"")
-            return mode if mode in _MODES else ""
+            return stripped.removeprefix("mode:").split("#")[0].strip().strip("'\"")
     return ""
 
 
@@ -169,14 +193,17 @@ def read_plan(path: Path, text: str | None = None) -> PlanDoc:
         if problem:
             diagnostics.append(problem)
         specs.append(TrackSpec(
-            base.number, base.title, dependencies, _unquoted(values.get("Provider role", "")),
-            _unquoted(values.get("Model", "")), _unquoted(values["Effort"]) if "Effort" in values else None,
+            base.number, base.title, dependencies, _plain(values.get("Provider role", "")),
+            _plain(values.get("Model", "")), _plain(values["Effort"]) if "Effort" in values else None,
             values.get("Why", ""), values.get("Human gate", ""), values.get("Acceptance criteria", ""),
-            tuple(dict.fromkeys(_REQUIREMENT.findall(values.get("Requirements", "")))), base))
+            tuple(dict.fromkeys(found.group(0) for found in REQ_ID.finditer(values.get("Requirements", "")))), base))
     numbers = {spec.number for spec in specs}
+    diagnostics += [f"Track {number}: declared twice"
+                    for number in sorted(numbers) if [spec.number for spec in specs].count(number) > 1]
     for spec in specs:
         diagnostics += [f"Track {spec.number}: depends on Track {dependency}, which the plan does not have"
                         for dependency in spec.dependencies if dependency not in numbers]
     diagnostics += [f"Track {cycle[0]}: dependency cycle " + " -> ".join(f"Track {number}" for number in cycle)
                     for cycle in _cycles({spec.number: spec.dependencies for spec in specs})]
-    return PlanDoc(tuple(specs), tuple(plan_lanes(path, body)), _workers_mode(body), tuple(diagnostics))
+    workers_mode, problem = _workers_mode(body)
+    return PlanDoc(tuple(specs), tuple(plan_lanes(path, body)), workers_mode, tuple(diagnostics + ([problem] if problem else [])))

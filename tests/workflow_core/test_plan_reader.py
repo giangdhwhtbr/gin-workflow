@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -34,6 +35,24 @@ def dependencies_of(line: str):
     return {spec.number: spec.dependencies for spec in doc.tracks}[2], doc.diagnostics
 
 
+def acceptance_lines(text: str) -> set[int]:
+    """The numbers of the tracks that have an Acceptance criteria line outside fenced code."""
+    found: set[int] = set()
+    number, fence = 0, ""
+    for line in text.splitlines():
+        if fence:
+            fence = "" if line.strip() == fence else fence
+        elif opener := re.match(r"^\s*(`{3,}|~{3,})", line):
+            fence = opener.group(1)
+        elif heading := re.match(r"^### Track (\d+):", line):
+            number = int(heading.group(1))
+        elif line.startswith("## "):
+            number = 0
+        elif number and re.match(r"^\s*- (?:\*\*)?Acceptance criteria", line):
+            found.add(number)
+    return found
+
+
 class DependenciesTests(unittest.TestCase):
     def test_every_spelling_resolves(self):
         cases = {
@@ -60,6 +79,10 @@ class DependenciesTests(unittest.TestCase):
         line = "- **Dependencies**: none. **Provider role**: `backend`. **Reasoning**: `low`. **Complexity**: low."
         found, diagnostics = dependencies_of(line)
         self.assertEqual(((), ("Track 2: Dependencies and other fields on one line",)), (found, diagnostics))
+
+    def test_bold_text_in_a_note_is_not_another_field(self):
+        found, diagnostics = dependencies_of("- **Dependencies**: Track 1 (**see** the spec)")
+        self.assertEqual(((1,), ()), (found, diagnostics))
 
     def test_a_value_that_is_not_a_track_list_is_a_diagnostic(self):
         for value in ("[`gin-workflow-rl3`]", "Track 1, for sequential delivery and one final comparison.",
@@ -128,6 +151,39 @@ class FieldTests(unittest.TestCase):
                 (spec,) = read(plan(track(1, "- Dependencies: none", line))).tracks
                 self.assertEqual("sonnet", spec.model)
 
+    def test_a_nested_list_is_one_item_per_line(self):
+        (spec,) = read(plan(track(
+            1, "- Dependencies: none", "- **Acceptance criteria**:", "  - first item", "  - second `item`",
+            "- **Why:**", "  - a reason", "- **Human gate**:", "  - a person approves", "- Area: api"))).tracks
+        self.assertEqual(("first item\nsecond `item`", "a reason", "a person approves"),
+                         (spec.acceptance, spec.why, spec.human_gate))
+
+    def test_a_line_after_the_value_continues_it(self):
+        (spec,) = read(plan(track(
+            1, "- Dependencies: none", "- **Acceptance criteria**: the new test and the full suite pass; the effective",
+            "  config has `verify.checks.test`; US-3 criteria hold.", "", "- **Why:** after a blank line"))).tracks
+        self.assertEqual(("the new test and the full suite pass; the effective config has `verify.checks.test`; "
+                          "US-3 criteria hold.", "after a blank line"), (spec.acceptance, spec.why))
+
+    def test_a_label_inside_a_nested_item_is_not_read(self):
+        (spec,) = read(plan(track(1, "- Dependencies: none", "- **Why:**", "  - Model: nested"))).tracks
+        self.assertEqual(("Model: nested", ""), (spec.why, spec.model))
+
+    def test_a_fence_inside_a_nested_list_ends_the_value(self):
+        (spec,) = read(plan(track(1, "- Dependencies: none", "- **Acceptance criteria**:", "  - one", "  ```", "  code",
+                                  "  ```", "  - two"))).tracks
+        self.assertEqual("one", spec.acceptance)
+
+    def test_a_trailing_period_or_note_is_dropped_from_routing_values(self):
+        lines = ("- **Provider role**: `backend`.", "- **Model**: `sonnet` (the cheap one)", "- **Effort**: `high`.")
+        (spec,) = read(plan(track(1, "- Dependencies: none", *lines))).tracks
+        self.assertEqual(("backend", "sonnet", "high"), (spec.provider_role, spec.model, spec.effort))
+
+    def test_a_track_declared_twice_is_a_diagnostic(self):
+        doc = read(plan(track(1, "- Dependencies: none"), track(2, "- Dependencies: none"),
+                        track(1, "- Dependencies: none")))
+        self.assertEqual(("Track 1: declared twice",), doc.diagnostics)
+
     def test_missing_lines_are_empty(self):
         (spec,) = read(plan(track(1, "- Dependencies: none"))).tracks
         self.assertEqual(("", "", None, "", "", "", ()),
@@ -167,6 +223,13 @@ class WorkersModeTests(unittest.TestCase):
 
     def test_a_missing_block_is_empty(self):
         self.assertEqual("", read(plan(track(1, "- Dependencies: none"))).workers_mode)
+
+    def test_a_mode_that_is_neither_is_a_diagnostic(self):
+        doc = read(plan(track(1, "- Dependencies: none"), strategy=self.strategy("Parallel")))
+        self.assertEqual(("", ("Plan: cannot read workers.mode 'Parallel'",)), (doc.workers_mode, doc.diagnostics))
+
+    def test_a_missing_block_is_not_a_diagnostic(self):
+        self.assertEqual((), read(plan(track(1, "- Dependencies: none"))).diagnostics)
 
     def test_a_block_without_workers_is_empty(self):
         text = "```yaml\nexecution_strategy:\n  mode: direct\n```\n"
@@ -211,6 +274,14 @@ class RepositoryPlansTests(unittest.TestCase):
             if found:
                 unreadable[path.name] = found
         self.assertEqual(UNREADABLE, unreadable)
+
+    def test_every_acceptance_criteria_line_in_the_repository_reads_a_value(self):
+        for path in sorted((REPOSITORY / ".planning" / "plans").iterdir()):
+            text = path.read_text(encoding="utf-8")
+            labelled = acceptance_lines(text)
+            for spec in read_plan(path, text).tracks:
+                if spec.number in labelled:
+                    self.assertTrue(spec.acceptance, f"{path.name}: Track {spec.number}")
 
 
 if __name__ == "__main__":
