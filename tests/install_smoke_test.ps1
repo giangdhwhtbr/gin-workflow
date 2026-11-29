@@ -70,6 +70,11 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $TestHome '.local/bin/gin.cmd'))) 'Dry-run wrote the launcher shim'
     Assert-True (-not $dryRunOutput.Contains('gin-qa', [StringComparison]::Ordinal)) 'Default install processed gin-qa'
 
+    # A Claude-only install runs gin from the plugin's bin/ and writes no launcher.
+    $claudeDryRun = Invoke-Installer @{ Platform = 'claude'; DryRun = $true }
+    Assert-Contains $claudeDryRun 'Skipping the gin launcher: the Claude Code plugin runs gin from its bin/'
+    Assert-True (-not $claudeDryRun.Contains('would install gin launcher', [StringComparison]::Ordinal)) 'A Claude-only install planned a launcher'
+
     $qaDryRun = Invoke-Installer @{ Platform = 'codex'; Plugin = 'gin-qa'; DryRun = $true }
     Assert-Contains $qaDryRun "would install gin-qa launcher version $ReleaseVersion"
     Assert-True (-not $qaDryRun.Contains('Processing plugin: gin-workflow', [StringComparison]::Ordinal)) 'gin-qa install processed gin-workflow'
@@ -161,16 +166,16 @@ try {
     Assert-Contains ([IO.File]::ReadAllText((Join-Path $project '.codex/skills/report/SKILL.md'))) 'offline HTML report'
     Assert-Exists (Join-Path $project '.codex/.codex-plugin/plugin.json')
     Assert-Exists (Join-Path $project '.claude/scripts/safety_check.py')
-    $claudeHook = (Get-Content -Raw -LiteralPath (Join-Path $project '.claude/hooks/hooks.json') | ConvertFrom-Json).hooks.PreToolUse[0].hooks[0].command
-    Assert-True ($claudeHook -ceq 'python "${CLAUDE_PROJECT_DIR}/.claude/scripts/safety_check.py"') "Unexpected Claude hook command: $claudeHook"
+    # The project hooks are src/hooks/hooks.json with the project root in place of the plugin root.
+    $claudeHooksSource = [IO.File]::ReadAllText((Join-Path $Root 'plugins/gin-workflow/src/hooks/hooks.json'))
+    $claudeHooksExpected = $claudeHooksSource.Replace('${CLAUDE_PLUGIN_ROOT:-$PLUGIN_ROOT}', '${CLAUDE_PROJECT_DIR}/.claude').Replace('${CLAUDE_PLUGIN_ROOT}', '${CLAUDE_PROJECT_DIR}/.claude')
     $claudeHooksText = [IO.File]::ReadAllText((Join-Path $project '.claude/hooks/hooks.json'))
-    Assert-Contains $claudeHooksText '"SessionStart"'
-    Assert-Contains $claudeHooksText 'gin.cmd version --hook'
-    Assert-Contains $claudeHooksText 'gin.cmd prime --hook'
-    Assert-Contains $claudeHooksText 'gin.cmd prime --pre-compact'
-    Assert-Contains $claudeHooksText '"PreCompact"'
-    Assert-Contains $claudeHooksText 'startup|resume|clear|compact'
+    Assert-True ($claudeHooksText -ceq $claudeHooksExpected) 'The project Claude hooks differ from src/hooks/hooks.json'
+    Assert-True (-not $claudeHooksText.Contains('CLAUDE_PLUGIN_ROOT', [StringComparison]::Ordinal)) 'The project Claude hooks name the plugin root'
+    Assert-Contains $claudeHooksText '${CLAUDE_PROJECT_DIR}/.claude/bin/gin'
+    Assert-Exists (Join-Path $project '.claude/bin/gin')
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/workflow_core/cli.py")
+    Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/_vendor/yaml/__init__.py")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/.gin-workflow-src.json")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/rules/core.md")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/templates/spec-delta.md")
@@ -516,7 +521,7 @@ try {
     # Claude Code counts as installed when a `claude` command exists.
     $env:PATH = "$(New-MockCommand -Name 'claude' -ExitCode 0)$([IO.Path]::PathSeparator)$OriginalPath"
 
-    $legacyDryRun = Invoke-Installer @{ Platform = 'claude'; DryRun = $true }
+    $legacyDryRun = Invoke-Installer @{ Platform = 'both'; DryRun = $true }
     Assert-Contains $legacyDryRun 'would remove the gin-workflow launcher at'
     Assert-Contains $legacyDryRun '(dry-run) would remove the old gin-workflow plugin installs'
     foreach ($path in @($legacyShim, $legacyLauncher, $legacyClaude)) {
@@ -529,13 +534,17 @@ try {
     $upgradeOutput = Invoke-Installer @{ Platform = 'claude' }
     Assert-Contains $upgradeOutput 'Refreshing the installed gin-ba add-on.'
     Assert-Exists (Join-Path $legacyHome '.claude/skills/gin-ba/skills/mockup/SKILL.md')
-    foreach ($path in @($legacyShim, (Join-Path $legacyHome '.local/lib/gin-workflow'), $legacyClaude)) {
-        Assert-True (-not (Test-Path -LiteralPath $path)) "Upgrade kept the old $path"
-    }
+    Assert-True (-not (Test-Path -LiteralPath $legacyClaude)) "Upgrade kept the old $legacyClaude"
     $enabledPlugins = (Get-Content -Raw -LiteralPath $legacySettings | ConvertFrom-Json -AsHashtable).enabledPlugins
     Assert-True (-not $enabledPlugins.Contains('gin-workflow@skills-dir')) 'Upgrade kept the gin-workflow@skills-dir key'
     Assert-True ($enabledPlugins['gin@skills-dir'] -eq $true) 'Upgrade did not enable gin@skills-dir'
     Assert-Exists (Join-Path $legacyHome '.claude/skills/gin/skills/learn/SKILL.md')
+    # A Claude-only install leaves the launcher alone; a run for another harness removes the old one.
+    Assert-Exists $legacyShim
+    Invoke-Installer @{ Platform = 'codex' } | Out-Null
+    foreach ($path in @($legacyShim, (Join-Path $legacyHome '.local/lib/gin-workflow'))) {
+        Assert-True (-not (Test-Path -LiteralPath $path)) "Upgrade kept the old $path"
+    }
     Assert-Exists (Join-Path $legacyHome '.local/bin/gin.cmd')
     Assert-Exists $legacyOpenCode
     if ($IsWindows) {

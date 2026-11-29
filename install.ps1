@@ -105,7 +105,7 @@ function Copy-PluginSource {
         [Parameter(Mandatory)][string]$PluginSource,
         [Parameter(Mandatory)][string]$Destination
     )
-    foreach ($directory in @('commands', 'skills', 'agents', 'scripts', 'references', 'examples', 'rules', 'templates')) {
+    foreach ($directory in @('commands', 'skills', 'agents', 'scripts', 'bin', 'references', 'examples', 'rules', 'templates')) {
         Copy-DirectoryContent `
             -Source (Join-Path $PluginSource $directory) `
             -Destination (Join-Path $Destination $directory) `
@@ -137,8 +137,18 @@ function New-HooksFile {
     param(
         [Parameter(Mandatory)][ValidateSet('claude', 'antigravity', 'codex')][string]$Harness,
         [Parameter(Mandatory)][string]$OutputPath,
-        [Parameter(Mandatory)][string]$HooksRoot
+        [Parameter(Mandatory)][string]$HooksRoot,
+        [string]$SourcePath
     )
+    # The Claude Code hooks are src/hooks/hooks.json: copied for a plugin, with the project root for -Project.
+    if ($Harness -eq 'claude') {
+        $text = [IO.File]::ReadAllText($SourcePath)
+        if ($HooksRoot -ne '${CLAUDE_PLUGIN_ROOT}') {
+            $text = $text.Replace('${CLAUDE_PLUGIN_ROOT:-$PLUGIN_ROOT}', $HooksRoot).Replace('${CLAUDE_PLUGIN_ROOT}', $HooksRoot)
+        }
+        Write-Utf8File -Path $OutputPath -Content $text
+        return
+    }
     if ($Harness -eq 'antigravity') {
         $root = '${PLUGIN_ROOT:-' + $HooksRoot + '}'
         $hooks = [ordered]@{
@@ -151,11 +161,10 @@ function New-HooksFile {
         }
     }
     else {
-        $preMatcher = if ($Harness -eq 'claude') { 'Bash' } else { 'Bash|run_command' }
         $hooks = [ordered]@{
             hooks = [ordered]@{
                 PreToolUse = @([ordered]@{
-                    matcher = $preMatcher
+                    matcher = 'Bash|run_command'
                     hooks = @([ordered]@{
                         type = 'command'
                         command = "python `"$HooksRoot/scripts/safety_check.py`""
@@ -163,37 +172,6 @@ function New-HooksFile {
                     })
                 })
             }
-        }
-        if ($Harness -eq 'claude') {
-            # PowerShell syntax, so the hook sets its shell: the default is Git Bash when it is installed.
-            # gin.cmd, not gin: PowerShell resolves gin to its built-in Get-ComputerInfo alias.
-            $hooks.hooks['SessionStart'] = @(
-                [ordered]@{
-                    hooks = @([ordered]@{
-                        type = 'command'
-                        shell = 'powershell'
-                        command = 'if (Get-Command gin.cmd -ErrorAction SilentlyContinue) { gin.cmd version --hook }; exit 0'
-                        timeout = 10
-                    })
-                },
-                [ordered]@{
-                    matcher = 'startup|resume|clear|compact'
-                    hooks = @([ordered]@{
-                        type = 'command'
-                        shell = 'powershell'
-                        command = 'if (Get-Command gin.cmd -ErrorAction SilentlyContinue) { gin.cmd prime --hook }; exit 0'
-                        timeout = 15
-                    })
-                }
-            )
-            $hooks.hooks['PreCompact'] = @([ordered]@{
-                hooks = @([ordered]@{
-                    type = 'command'
-                    shell = 'powershell'
-                    command = 'if (Get-Command gin.cmd -ErrorAction SilentlyContinue) { gin.cmd prime --pre-compact }; exit 0'
-                    timeout = 15
-                })
-            })
         }
         if ($Harness -eq 'codex') {
             $hooks = [ordered]@{
@@ -439,7 +417,7 @@ function Install-PlatformLayout {
     }
     Copy-PluginSource -PluginSource (Join-Path $PluginDirectory 'src') -Destination $Destination
     if (Test-Path -LiteralPath (Join-Path $PluginDirectory 'src/hooks') -PathType Container) {
-        New-HooksFile -Harness $Harness -OutputPath (Join-Path $Destination 'hooks/hooks.json') -HooksRoot $HooksRoot
+        New-HooksFile -Harness $Harness -OutputPath (Join-Path $Destination 'hooks/hooks.json') -HooksRoot $HooksRoot -SourcePath (Join-Path $PluginDirectory 'src/hooks/hooks.json')
     }
     if ($Harness -eq 'antigravity') {
         Convert-AntigravityAgents -AgentsDirectory (Join-Path $Destination 'agents')
@@ -707,6 +685,15 @@ function Write-GinMissingWarning {
     }
 }
 
+# Claude Code runs gin from the plugin's bin/; a project install and the other harnesses need the launcher.
+function Test-NeedsLauncher {
+    if (-not [string]::IsNullOrWhiteSpace($Project)) { return $true }
+    foreach ($name in @('antigravity', 'codex', 'opencode', 'copilot')) {
+        if (Test-Platform $name) { return $true }
+    }
+    return $false
+}
+
 function Install-Launcher {
     param(
         [Parameter(Mandatory)][string]$Name,
@@ -720,7 +707,7 @@ function Install-Launcher {
     $launcherTarget = Join-Path $installDirectory $launcherName
     $launcherShim = Join-Path $UserHome ".local/bin/$launcherName.cmd"
     $packages = switch ($Name) {
-        'gin-workflow' { @('workflow_core', 'review_ledger') }
+        'gin-workflow' { @('workflow_core', 'review_ledger', '_vendor') }
         'gin-qa' { @('gin_qa') }
     }
 
@@ -1179,7 +1166,11 @@ foreach ($name in $Plugins) {
             'gin-workflow' { $LauncherVersion }
             'gin-qa' { $QaLauncherVersion }
         }
-        Install-Launcher -Name $name -Version $version
+        if (Test-NeedsLauncher) {
+            Install-Launcher -Name $name -Version $version
+        } else {
+            Write-Output "Skipping the $(Get-PluginId $name) launcher: the Claude Code plugin runs $(Get-PluginId $name) from its bin/"
+        }
     }
     if (($refreshedAddons -contains $name) -and -not [string]::IsNullOrWhiteSpace($Project)) {
         continue
