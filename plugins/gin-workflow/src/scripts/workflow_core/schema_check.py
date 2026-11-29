@@ -91,7 +91,8 @@ def iter_errors(instance: Any, schema: Mapping[str, Any] | bool, path: tuple = (
         others = [key for key in instance if key not in properties]
         extra = schema.get("additionalProperties", True)
         if extra is False and others:
-            yield path, f"Additional properties are not allowed ({', '.join(repr(key) for key in others)} unexpected)"
+            names = ", ".join(repr(key) for key in others)
+            yield path, f"Additional properties are not allowed ({names} {'was' if len(others) == 1 else 'were'} unexpected)"
         elif isinstance(extra, Mapping):
             for key in others:
                 yield from iter_errors(instance[key], extra, (*path, key))

@@ -432,7 +432,7 @@ def validate_instance(instance: Mapping[str, Any], schema: Mapping[str, Any], *,
         found = [(list(error.absolute_path), error.message)
                  for error in jsonschema.Draft202012Validator(schema).iter_errors(instance)]
     if found:
-        path, message = sorted(found, key=lambda item: item[0])[0]
+        path, message = sorted(found, key=lambda item: [str(part) for part in item[0]])[0]
         location = ".".join(str(part) for part in path) or "<root>"
         raise ValueError(f"{label} validation failed at {location}: {message}")
 

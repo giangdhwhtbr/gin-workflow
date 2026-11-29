@@ -6,6 +6,7 @@ import copy
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from workflow_core import schema_check, schemas
@@ -96,14 +97,25 @@ class SchemaCheckTest(unittest.TestCase):
                 self.assertEqual(bool(theirs), bool(ours))
                 self.assertEqual(_first(theirs), _first(ours))
 
-    def test_gin_state_runs_without_jsonschema(self):
-        # `gin state` exits 0 when it routes and 1 when it does not (this checkout has no open work); 2 and above
-        # are errors, such as a missing dependency.
-        code = ("import runpy, sys\nsys.modules['jsonschema'] = None\n"
+    def test_validate_config_schema_runs_without_jsonschema(self):
+        # A fresh interpreter in an empty directory, so no repository state is involved.
+        code = ("import sys\nsys.modules['jsonschema'] = None\n"
                 f"sys.path.insert(0, {str(ROOT / 'plugins/gin-workflow/src/scripts')!r})\n"
-                "sys.argv = ['gin', 'state']\n"
-                f"runpy.run_path({str(ROOT / 'plugins/gin-workflow/src/scripts/gin')!r}, run_name='__main__')\n")
-        done = subprocess.run([sys.executable, "-I", "-c", code], cwd=ROOT, capture_output=True, text=True)
-        self.assertIn(done.returncode, (0, 1), done.stderr)
-        self.assertIn("Lifecycle Stage", done.stdout)
-        self.assertNotIn("jsonschema", done.stderr)
+                "from workflow_core import schemas\n"
+                "schemas.validate_config_schema({'schema_version': '2.11', 'project': {'rigor': 'standard'}})\n"
+                "try:\n"
+                "    schemas.validate_config_schema({'schema_version': '2.11', 'project': {'rigor': 'loose'}})\n"
+                "except ValueError as error:\n"
+                "    print(error)\n")
+        with tempfile.TemporaryDirectory() as directory:
+            done = subprocess.run([sys.executable, "-I", "-c", code], cwd=directory, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual("configuration validation failed at project.rigor: 'loose' is not one of "
+                         "['easy', 'standard', 'strict']", done.stdout.strip())
+
+    def test_unexpected_property_message_matches_jsonschema(self):
+        schema = {"type": "object", "additionalProperties": False}
+        for instance, text in (({"a": 1}, "('a' was unexpected)"), ({"a": 1, "b": 2}, "('a', 'b' were unexpected)")):
+            with self.subTest(instance=instance):
+                [(path, message)] = schema_check.iter_errors(instance, schema)
+                self.assertEqual("Additional properties are not allowed " + text, message)
