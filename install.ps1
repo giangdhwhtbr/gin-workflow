@@ -139,13 +139,15 @@ function New-HooksFile {
         [Parameter(Mandatory)][string]$OutputPath,
         [Parameter(Mandatory)][string]$HooksRoot
     )
+    # A missing script warns and exits 0: exit 2 from a PreToolUse hook would block every Bash call.
+    $skipMissing = '; if [ -f "$s" ]; then exec python "$s"; fi; echo "gin: $s not found, hook skipped" >&2'
     if ($Harness -eq 'antigravity') {
         $root = '${PLUGIN_ROOT:-' + $HooksRoot + '}'
         $hooks = [ordered]@{
             PreToolUse = [ordered]@{
                 matcher = 'Bash|run_command'
                 type = 'command'
-                command = "python `"$root/scripts/safety_check.py`""
+                command = 's="' + $root + '/scripts/safety_check.py"' + $skipMissing
                 timeout = 30
             }
         }
@@ -158,7 +160,7 @@ function New-HooksFile {
                     matcher = $preMatcher
                     hooks = @([ordered]@{
                         type = 'command'
-                        command = "python `"$HooksRoot/scripts/safety_check.py`""
+                        command = 's="' + $HooksRoot + '/scripts/safety_check.py"' + $skipMissing
                         timeout = 30
                     })
                 })
