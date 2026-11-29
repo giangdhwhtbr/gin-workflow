@@ -633,9 +633,17 @@ def doctor(repository: Path, *, current: Path | None = None, **_: Any) -> dict[s
         actions.append("version: no .ginrc; run gin setup update --approve")
     elif found.status == "newer_major":
         actions.append(f"version: .ginrc {found.required} is an older major version; run gin setup update --approve")
+    from . import stable_shim
+
+    plugin = stable_shim.plugin_root() is not None
     for name, version in ((version_pin.QA, version_pin.qa_version()),):
         if version and version != installed:
-            actions.append(f"version: {name} {version} differs from gin {installed}; run ./install.sh --plugin {name}")
+            fix = f"update the {name} plugin" if plugin else f"run ./install.sh --plugin {name}"
+            actions.append(f"version: {name} {version} differs from gin {installed}; {fix}")
+    launcher = stable_shim.stale_launcher(installed)
+    if launcher is not None:
+        actions.append(f"install: {launcher[0]} is gin {launcher[1]}, the plugin is gin {installed}; "
+                       "remove it, or re-run the installer of the other harness that uses it")
 
     stale = snapshot.check(Path(__file__).absolute().parents[1])
     checks_details["snapshot"] = {"warning": stale}

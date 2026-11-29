@@ -24,6 +24,23 @@ def plugin_root() -> Path | None:
     return root if (root / "bin/gin").is_file() else None
 
 
+def stale_launcher(installed: str) -> tuple[Path, str] | None:
+    """An installer's launcher (~/.local/bin/gin or gin.cmd) on PATH with a version other than this plugin's."""
+    if plugin_root() is None:
+        return None
+    bin_dir = Path.home() / ".local/bin"
+    entries = [Path(entry).expanduser() for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
+    if bin_dir not in entries:
+        return None
+    for name in ("gin", "gin.cmd"):
+        candidate = bin_dir / name
+        if candidate.exists():
+            version = version_pin.version_of(str(candidate), "gin", timeout=5)
+            if version and version != installed:
+                return candidate, version
+    return None
+
+
 def _quote(text: str) -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 

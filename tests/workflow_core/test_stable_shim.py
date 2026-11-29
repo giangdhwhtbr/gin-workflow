@@ -27,6 +27,21 @@ class StableShimTest(unittest.TestCase):
         (self.root / "bin").mkdir(parents=True)
         (self.root / "bin/gin").write_text('#!/bin/sh\necho "plugin gin $*"\n', encoding="utf-8")
 
+    def test_stale_launcher_on_path_is_reported(self):
+        home = self.tmp / "home"
+        (home / ".local/bin").mkdir(parents=True)
+        (home / ".local/bin/gin").write_text("", encoding="utf-8")
+        env = {"HOME": str(home), "USERPROFILE": str(home), "PATH": str(home / ".local/bin")}
+        with mock.patch.dict(os.environ, env), \
+             mock.patch("workflow_core.stable_shim.plugin_root", return_value=self.root), \
+             mock.patch("workflow_core.version_pin.version_of", return_value="3.0.0"):
+            self.assertEqual((home / ".local/bin/gin", "3.0.0"), stable_shim.stale_launcher("3.5.4"))
+        with mock.patch.dict(os.environ, {**env, "PATH": "/usr/bin"}), \
+             mock.patch("workflow_core.stable_shim.plugin_root", return_value=self.root):
+            self.assertIsNone(stable_shim.stale_launcher("3.5.4"))
+        with mock.patch.dict(os.environ, env), mock.patch("workflow_core.stable_shim.plugin_root", return_value=None):
+            self.assertIsNone(stable_shim.stale_launcher("3.5.4"))
+
     def test_write_is_atomic_executable_and_idempotent(self):
         self.assertEqual("written", stable_shim.write(self.root))
         self.assertEqual(stable_shim.content(self.root), self.target.read_text(encoding="utf-8"))
