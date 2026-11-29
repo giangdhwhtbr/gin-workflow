@@ -9,7 +9,11 @@ shipped workflow.
 In team mode the track beads carry `track:<N>` and their owner, a dependency on another lane goes through an
 `external:` bead, a declared lane without tracks gets a lane bead, and no worktree is made. Without
 `team.beads_sync` a run creates only the beads of the member who runs it. A lane plan run plans one lane, closes
-its lane bead, and records no gate."""
+its lane bead, and records no gate.
+
+In a workspace a track's `Repo:` names its child repository. Outside team mode each child track gets a worktree
+from the child's `feat/<topic>`; in team mode the parent's `feat/<topic>` is pushed. With the SDD layout the plan is
+the change's `04-plan.md`, the epic is reused, and the track beads get `--spec-id` and `req:` labels."""
 
 from __future__ import annotations
 
@@ -39,9 +43,12 @@ from .prep import tracks_of
 from .project import project_settings
 from .project_detect import detect_project
 from .routes import resolve
-from .specs import SpecsError, design_doc, line_value, render, sdd_config, shown, template_text
+from .specs import (CHANGE_FILES, SpecsError, design_doc, find_change, line_value, render, sdd_config, shown,
+                    template_text)
 from .team import (_FENCE, _LANE_HEADING, _LANES_HEADING, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
-                   current_member, git_email, lead_plan, plan_lane, plan_lanes, require_member, team_for_repo)
+                   check_plan_repos, current_member, git_email, lead_plan, plan_lane, plan_lanes, require_member,
+                   team_for_repo)
+from .team_beads import default_branch
 from .team_pending import lane_bead, topic_of, track_lane
 
 DEFAULT_WORKFLOW = "default-workflow"
@@ -106,11 +113,13 @@ class _Checked:
     topic: str
     config: EffectiveConfig
     harness: str
-    worktrees_due: bool
+    worktrees: Mapping[int, str]             # each track that gets a worktree, with its workspace child ("" parent)
     team: TeamConfig | None
     member: str                              # the member's email in team mode, else ""
     lane: Lane | None                        # a lane plan's lane, as the lead plan declares it
     unplanned: tuple[tuple[Lane, str], ...]  # team mode: each declared lane without tracks, with its Scope
+    space: workspace.Workspace | None
+    spec_id: str                             # the SDD change folder name, else ""
 
 
 def _events(root: Path) -> list[WorkflowEvent]:
@@ -170,8 +179,20 @@ def _worktree_branch(path: Path) -> str | None:
     return _git(path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
 
-def _route(track: TrackSpec, task_id: str) -> dict[str, Any]:
-    return {"task_id": task_id, "provider_role": track.provider_role, "model": track.model, "effort": track.effort}
+def _route(track: TrackSpec, task_id: str, repo: str = "") -> dict[str, Any]:
+    return {"task_id": task_id, "provider_role": track.provider_role, "model": track.model, "effort": track.effort,
+            **({"repo": repo} if repo else {})}
+
+
+def _child(space: workspace.Workspace | None, track: TrackSpec) -> str:
+    """The workspace child the track's `Repo:` names; "" for a parent track (`Repo: .` or none) or outside a
+    workspace."""
+    return track.base.repo if space is not None else ""
+
+
+def _checkout(root: Path, space: workspace.Workspace | None, child: str) -> Path:
+    """The repository of a track: the clone of its workspace child, else `root`."""
+    return space.checkout(space.repo(child)) if child else root
 
 
 def _route_findings(tracks: Sequence[TrackSpec], config: EffectiveConfig, harness: str) -> list[str]:
@@ -202,14 +223,17 @@ def _plan_findings(path: Path, plan_path: str, lanes: bool) -> tuple[PlanDoc, li
     return doc, ([f"Plan: {plan_path} has no ### Track <N>: section"] if empty else []) + list(doc.diagnostics)
 
 
-def _spec_findings(root: Path, config: EffectiveConfig, workflow_id: str,
+def _spec_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str,
                    topic_from_name: bool) -> tuple[Path | None, str, str, list[str]]:
-    """The workflow's spec, its text, the `<topic>` of its file name, and the findings of a missing spec or, when
-    the topic comes from its name, a misnamed one."""
+    """The workflow's spec (the change's design file with the SDD layout), its text, the `<topic>` of its file
+    name, and the findings of a missing spec or, when the topic comes from its name, a misnamed one."""
     try:
-        spec = design_doc(root, sdd_config(config.to_dict()), workflow_id)
+        spec = design_doc(root, cfg, workflow_id)
     except SpecsError as error:
         return None, "", "", [f"Spec: {error}"]
+    if spec is None and cfg["layout"] == "sdd":
+        return None, "", "", [f"Spec: no change folder of {workflow_id} under {cfg['changes']} holds "
+                              f"{CHANGE_FILES['design']}"]
     if spec is None:
         return None, "", "", [f"Spec: no spec in .planning/specs names Epic: {workflow_id} or Workflow: {workflow_id}"]
     name = _SPEC_NAME.fullmatch(spec.name)
@@ -267,11 +291,14 @@ def _unplanned(path: Path, doc: PlanDoc) -> tuple[tuple[Lane, str], ...]:
     return tuple((lane, scopes.get(lane.name, "")) for lane in doc.lanes if lane.name not in planned)
 
 
-def _epic_findings(root: Path, spec: Path, spec_text: str, events: Sequence[WorkflowEvent],
-                   workflow_id: str) -> tuple[str, list[str]]:
+def _epic_findings(root: Path, spec: Path, spec_text: str, events: Sequence[WorkflowEvent], workflow_id: str,
+                   reuse: bool) -> tuple[str, list[str]]:
     """The epic that exists for the workflow ("" when phase 2 creates it), and the findings that stop either: an
-    `Epic:` bead that cannot be read, or a spec that cannot name and label a new epic."""
+    `Epic:` bead that cannot be read, a spec that cannot name and label a new epic, or, with `reuse` (the SDD
+    layout), a spec without an `Epic:` line."""
     named = line_value(spec_text, "Epic")
+    if not named and reuse:
+        return "", [f"Spec: {shown(root, spec)} has no Epic: line; the SDD layout reuses the epic"]
     if named:
         try:
             _tracker(root, ["show", named])
@@ -299,20 +326,25 @@ def _wrong_worktree(root: Path, number: int, target: Path, branch: str) -> str |
         f"Track {number}: {shown(root, target)} is {f'on {found}' if found else 'not a worktree'}, not {branch}")
 
 
-def _worktree_findings(root: Path, topic: str, tracks: Sequence[TrackSpec],
-                       matched: Mapping[int, Mapping[str, Any]]) -> list[str]:
-    """A missing base branch `feat/<topic>`; for each track, a worktree path that holds another branch, or a track
-    branch that exists where `worktrees.create` would make it."""
+def _worktree_findings(root: Path, space: workspace.Workspace | None, topic: str, tracks: Sequence[TrackSpec],
+                       matched: Mapping[int, Mapping[str, Any]], due: Mapping[int, str]) -> list[str]:
+    """For the tracks `due` a worktree: a missing base branch `feat/<topic>` of the parent, which phase 2 does not
+    create; for each track, a worktree path that holds another branch, or a track branch that exists in its
+    repository where `worktrees.create` would make it. A child that is not cloned is a finding of its own."""
     base = f"feat/{topic}"
     findings = []
-    if not _branch_exists(root, base):
+    if "" in due.values() and not _branch_exists(root, base):
         findings.append(f"Worktrees: base branch {base} does not exist; create it with git branch {base}")
-    for track in tracks:
-        branch = f"{base}-t{track.number}"
+    for track in (track for track in tracks if track.number in due):
+        child = due[track.number]
+        repo = _checkout(root, space, child)
+        if child and not space.present(space.repo(child)):
+            continue
+        branch, where = f"{base}-t{track.number}", f" in {child}" if child else ""
         if track.number not in matched:
-            if _branch_exists(root, branch):
-                findings.append(f"Track {track.number}: branch {branch} exists, but the track has no bead yet; "
-                                "rename or delete the branch")
+            if _branch_exists(repo, branch):
+                findings.append(f"Track {track.number}: branch {branch} exists{where}, but the track has no bead "
+                                "yet; rename or delete the branch")
             continue
         bead = str(matched[track.number]["id"])
         try:
@@ -321,10 +353,38 @@ def _worktree_findings(root: Path, topic: str, tracks: Sequence[TrackSpec],
             raise OrchestrateError(f"Track {track.number}: no worktree path for {bead}: {error}", 2) from error
         if target.exists():
             findings += [problem] if (problem := _wrong_worktree(root, track.number, target, branch)) else []
-        elif _branch_exists(root, branch):
+        elif _branch_exists(repo, branch):
+            option = f"--repository {child} " if child else ""
             findings.append(f"Track {track.number}: branch {branch} exists without its worktree; check it out with "
-                            f"gin worktree checkout {bead} {branch}")
+                            f"gin worktree checkout {option}{bead} {branch}")
     return findings
+
+
+def _workspace_findings(space: workspace.Workspace, path: Path, tracks: Sequence[TrackSpec],
+                        team: bool) -> list[str]:
+    """`check_plan_repos` for the plan, and each track whose `Repo:`, or outside team mode whose `Reads:`
+    repository, is not cloned."""
+    findings = check_plan_repos(space, path)
+    for track in tracks:
+        for item in (track.base.repo, *(() if team else track.base.reads)):
+            entry = space.repo(item) if item else None
+            if entry is not None and entry.shape != "beads" and not space.present(entry):
+                findings.append(f"Track {track.number}: {item} is not cloned; run gin workspace clone {item}")
+    return findings
+
+
+def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Path,
+                  plan_path: str) -> tuple[str, list[str]]:
+    """The change folder name, which is each track bead's `--spec-id`, and the finding of a plan that is not the
+    change's `04-plan.md`. A change that cannot be found is a finding of the spec."""
+    try:
+        change = find_change(root, cfg, workflow_id)
+    except SpecsError:
+        return "", []
+    expected = change / CHANGE_FILES["plan"]
+    if path.resolve() != expected.resolve():
+        return change.name, [f"Plan: the SDD layout reads {shown(root, expected)}, not {plan_path}"]
+    return change.name, []
 
 
 def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: TeamConfig | None,
@@ -350,6 +410,13 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
         findings.append(f"Plan: plan_approved is {gate}; record it with gin record plan-approved {record}")
     doc, found = _plan_findings(path, plan_path, lanes=team is not None)
     findings += found + _route_findings(doc.tracks, config, harness)
+    space = workspace.locate(root).workspace
+    if space is not None and doc.tracks:
+        findings += _workspace_findings(space, path, doc.tracks, team is not None)
+    cfg = sdd_config(config.to_dict())
+    sdd = cfg["layout"] == "sdd"
+    spec_id, found = _sdd_findings(root, cfg, workflow_id, path, plan_path) if sdd else ("", [])
+    findings += found
     lane, unplanned = None, ()
     if team is not None and (doc.tracks or doc.lanes):
         if plan_lane(path):
@@ -366,11 +433,11 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
             unplanned = _unplanned(path, doc)
             findings += [f"lane {item.name}: no Scope: line to title its lane bead" for item, scope in unplanned
                          if not scope]
-    spec, spec_text, topic, found = _spec_findings(root, config, workflow_id, topic_from_name=team is None)
+    spec, spec_text, topic, found = _spec_findings(root, cfg, workflow_id, topic_from_name=team is None and not sdd)
     findings += found
-    if team is not None:
+    if team is not None or sdd:
         topic = topic_of(plan_path)
-    epic, found = _epic_findings(root, spec, spec_text, events, workflow_id) if spec is not None else ("", [])
+    epic, found = _epic_findings(root, spec, spec_text, events, workflow_id, sdd) if spec is not None else ("", [])
     findings += found
     if team is not None and plan_lane(path) and spec is not None and not epic:
         findings.append(f"Plan: no epic for {workflow_id} yet; run gin orchestrate --plan {lead_plan(plan_path)} "
@@ -382,15 +449,19 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
     if due and no_worktrees:
         warnings.append(NO_WORKTREES)
     due = due and not no_worktrees
-    if due and topic:
-        findings += _worktree_findings(root, topic, doc.tracks, matched)
-    return (_Checked(doc, plan_path, spec_text, topic, config, harness, due, team, member, lane, unplanned),
-            findings, warnings)
+    # outside team mode a child track gets a worktree whatever project.worktree says
+    places = {track.number: _child(space, track) for track in doc.tracks
+              if team is None and (_child(space, track) or due)}
+    if places and topic:
+        findings += _worktree_findings(root, space, topic, doc.tracks, matched, places)
+    return (_Checked(doc, plan_path, spec_text, topic, config, harness, places, team, member, lane, unplanned,
+                     space, spec_id), findings, warnings)
 
 
-def _description(root: Path, plan_path: str, track: TrackSpec) -> str:
+def _description(root: Path, plan_path: str, track: TrackSpec, space: workspace.Workspace | None) -> str:
     """The `task.md` template rendered for the track, with the `Plan:` line whatever the template holds, so a
-    re-run finds the bead, and the `Lane:` line for a track with a lane."""
+    re-run finds the bead, the `Lane:` line for a track with a lane, and in a workspace the `Repo:` line of a child
+    track and the `Reads:` line of a track that reads other repositories."""
     template = _LEADING_COMMENT.sub("", template_text(root, "task.md"), count=1)
     text = render(template, {
         "summary": f"{track.title}. {track.why}" if track.why else track.title,
@@ -403,13 +474,18 @@ def _description(root: Path, plan_path: str, track: TrackSpec) -> str:
         text += f"\n\n{key}"
     if track.base.lane:
         text += f"\nLane: {track.base.lane}"
+    if child := _child(space, track):
+        text += f"\nRepo: {child}"
+    if space is not None and track.base.reads:
+        text += f"\nReads: {', '.join(track.base.reads)}"
     return text
 
 
-def _labels(track: TrackSpec, team: bool) -> list[str]:
+def _labels(track: TrackSpec, team: bool, sdd: bool) -> list[str]:
     return [*([f"track:{track.number}"] if team else []), *(["human-gate"] if track.human_gate else []),
             *([f"area:{track.base.area}"] if track.base.area else []),
-            *([f"lane:{track.base.lane}"] if track.base.lane else [])]
+            *([f"lane:{track.base.lane}"] if track.base.lane else []),
+            *(f"req:{requirement}" for requirement in (track.requirements if sdd else ()))]
 
 
 def _mine(checked: _Checked, owner: str) -> bool:
@@ -514,9 +590,12 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
             ids[track.number], state = str(matched[track.number]["id"]), "existing"
         elif _mine(checked, track.base.owner):
             argv = ["create", "--title", track.title, "--parent", epic, "--no-inherit-labels",
-                    "--description", _description(root, checked.plan_path, track), "--acceptance", track.acceptance]
-            if labels := _labels(track, team):
+                    "--description", _description(root, checked.plan_path, track, checked.space),
+                    "--acceptance", track.acceptance]
+            if labels := _labels(track, team, bool(checked.spec_id)):
                 argv += ["--labels", ",".join(labels)]
+            if checked.spec_id:
+                argv += ["--spec-id", checked.spec_id]
             if team and track.base.owner:
                 argv += ["--assignee", track.base.owner]
             ids[track.number], state = str(_tracker(root, argv)["id"]), "created"
@@ -548,7 +627,8 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
             result["dependencies_added"].append({"bead": bead, "depends_on": blocker})
             emit(f"dependency: {bead} on {blocker} (added)")
 
-    tracks = [_route(track, ids[track.number]) for track in checked.plan.tracks if track.number in ids]
+    tracks = [_route(track, ids[track.number], _child(checked.space, track)) for track in checked.plan.tracks
+              if track.number in ids]
     routes = resolve(root, workflow_id, tracks, checked.config, checked.harness) if tracks else None
     if routes is not None and routes["diagnostics"]:
         raise OrchestrateError("routes not resolved: " + "; ".join(routes["diagnostics"]))
@@ -563,16 +643,23 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
 
     paths: list[str] = []
     base = f"feat/{checked.topic}"
-    for track in checked.plan.tracks if checked.worktrees_due else ():
-        bead, branch = ids[track.number], f"{base}-t{track.number}"
+    if checked.team is not None and checked.space is not None:
+        _push_parent_branch(root, base, emit)
+    branched: set[str] = set()
+    for track in (track for track in checked.plan.tracks if track.number in checked.worktrees):
+        bead, branch, child = ids[track.number], f"{base}-t{track.number}", checked.worktrees[track.number]
+        repo = _checkout(root, checked.space, child)
         try:
+            if child and child not in branched:
+                branched.add(child)
+                _child_branch(repo, child, base, checked.space.repo(child).default_branch, emit)
             target = worktrees._target(root, bead)
             if target.exists():
                 if problem := _wrong_worktree(root, track.number, target, branch):
                     raise OrchestrateError(problem)
                 state = "existing"
-            else:
-                worktrees.create(root, bead, branch, base)
+            else:  # a child's worktree goes under .planning/worktrees of this checkout too: target.parents[2]
+                worktrees.create(repo, bead, branch, base, root=target.parents[2] if child else None)
                 state = "created"
         except (ValueError, RuntimeError, OSError) as error:
             raise OrchestrateError(f"Track {track.number}: worktree not created: {error}") from error
@@ -580,6 +667,34 @@ def _create(root: Path, checked: _Checked, workflow_id: str, result: dict[str, A
         result["worktrees"].append({"track": track.number, "path": paths[-1], "branch": branch, "state": state})
         emit(f"worktree: Track {track.number} {paths[-1]} on {branch} ({state})")
     return epic, [ids[track.number] for track in checked.plan.tracks if track.number in ids], paths
+
+
+def _child_branch(repo: Path, child: str, base: str, default: str, emit: Callable[[str], None]) -> None:
+    """The child's `feat/<topic>`, created from its `origin/<default branch>` after a fetch; one that exists is
+    kept. Raises RuntimeError when git fails."""
+    state = "existing"
+    if not _branch_exists(repo, base):
+        worktrees._git(repo, "fetch", "origin")
+        worktrees._git(repo, "branch", base, f"origin/{default}")
+        state = "created"
+    emit(f"branch: {child} {base} ({state})")
+
+
+def _push_parent_branch(root: Path, base: str, emit: Callable[[str], None]) -> None:
+    """Team mode in a workspace: the parent's `feat/<topic>` on origin, which holds the knowledge records and the
+    review ledgers. A branch that origin has after a fetch counts as done; else the local branch, created from
+    `origin/<default branch>` when missing, is pushed. Raises OrchestrateError when git fails."""
+    try:
+        worktrees._git(root, "fetch", "origin")
+        state = "existing"
+        if _git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{base}").returncode:
+            if not _branch_exists(root, base):
+                worktrees._git(root, "branch", base, f"origin/{default_branch(root, None)}")
+            worktrees._git(root, "push", "-u", "origin", base)
+            state = "pushed"
+    except RuntimeError as error:
+        raise OrchestrateError(f"branch {base} not pushed: {error}") from error
+    emit(f"branch: {base} ({state})")
 
 
 def _ready(root: Path, epic: str) -> list[str]:
@@ -626,8 +741,9 @@ def _empty(workflow_id: str) -> dict[str, Any]:
 
 
 def run(root: Path, plan: Path, workflow_id: str, *, actor: str | None, check: bool, no_worktrees: bool,
-        emit: Callable[[str], None]) -> tuple[dict[str, Any], int]:
-    """One orchestrate run: the JSON result and the exit code. `emit` gets each step line as the step ends."""
+        start: Path, emit: Callable[[str], None]) -> tuple[dict[str, Any], int]:
+    """One orchestrate run: the JSON result and the exit code. `start` is the folder the gate binds the session
+    to, as `gin record` binds it. `emit` gets each step line as the step ends."""
     result = _empty(workflow_id)
     try:
         if not _SAFE_WORKFLOW_ID.fullmatch(workflow_id):
@@ -656,7 +772,7 @@ def run(root: Path, plan: Path, workflow_id: str, *, actor: str | None, check: b
                 evidence = f"{', '.join(beads) or 'none'}; {', '.join(paths) or 'none'}; {result['branch']}"
                 recorded, code = ({}, 0) if checked.lane is not None else record_gate(  # a lane plan records no gate
                     root, "orchestration-ready", evidence, workflow_id=workflow_id, actor=actor or "", epic=epic,
-                    start=root)
+                    start=start)
         except TimeoutError as error:
             raise OrchestrateError(f"another gin orchestrate run holds the lock: {error}") from error
         except OSError as error:  # the lock file, or a write of phase 2 that raised it
@@ -702,6 +818,7 @@ def main(argv: Sequence[str]) -> int:
     else:
         payload, code = run(root, args.plan, args.workflow_id, actor=args.actor,
                             check=args.check, no_worktrees=args.no_worktrees,
+                            start=args.repository if args.repository is not None else Path.cwd(),
                             emit=(lambda line: print(line, flush=True)) if text else (lambda line: None))
     if not text:
         print(json.dumps(payload, indent=2, sort_keys=True))

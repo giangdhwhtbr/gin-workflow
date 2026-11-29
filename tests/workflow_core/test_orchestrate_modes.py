@@ -1,0 +1,556 @@
+"""`gin orchestrate` in a workspace and with the SDD layout. In a workspace each track's `Repo:` and `Reads:` go into
+its bead description and its `Repo:` into its route; outside team mode a child track gets the child's `feat/<topic>`
+and a worktree under the parent, and in team mode the parent's `feat/<topic>` is pushed. With the SDD layout the plan
+is the change's `04-plan.md`, the epic is reused, and each track bead gets `--spec-id` and `req:` labels. Each test
+runs in a temporary git repository; every `origin` is a local bare repository."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src/scripts"
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from team_fixtures import TEAM, init_beads  # noqa: E402
+from workflow_core import orchestrate, tasks  # noqa: E402
+from workflow_core.cli import main as cli_main  # noqa: E402
+from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
+from workflow_core.lifecycle_cli import _get_event_store  # noqa: E402
+
+CLI = SCRIPTS / "gin"
+ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+       "GIT_COMMITTER_EMAIL": "t@t"}
+PLAN_PATH = ".planning/plans/2026-11-29-demo.md"
+SPEC_PATH = ".planning/specs/2026-11-29-demo-design.md"
+PR_URL = "https://github.com/org/app/pull/7"
+ROLES = """routing:
+  roles:
+    backend:
+      preferred: [main_harness]
+"""
+SPEC = """# Demo feature
+
+Workflow: demo
+Kind: technical
+
+## Goal and scope
+
+An API and its docs.
+"""
+WORKSPACE = """workspace:
+  repos:
+    - path: services/api
+      url: git@example.com:org/api.git
+      default_branch: main
+      shape: backend
+    - path: libs/shared
+      url: git@example.com:org/shared.git
+      default_branch: main
+      shape: library
+"""
+CHILDREN = {"services/api": "api", "libs/shared": "shared"}
+
+
+def track(number: int, title: str, path: str, *, dependencies: str = "none", meta: str = "") -> str:
+    return f"""### Track {number}: {title}
+
+- **Dependencies**: {dependencies}
+{meta}- **Files**:
+  - Create `{path}`
+- **Provider role**: `backend`
+- **Model:** `sonnet`
+- **Effort:** `medium`
+- **Acceptance criteria**: {title.lower()} tests pass.
+"""
+
+
+DOCS = track(1, "Docs", "docs/api.md")
+API = track(2, "API", "services/api/src/app.py", dependencies="Track 1",
+            meta="- Repo: services/api\n- Reads: libs/shared\n")
+TEAM_DOCS = track(1, "Docs", "services/docs.md", meta="- Area: backend\n- Owner: em@corp.com\n- Lane: docs\n")
+TEAM_API = track(2, "API", "services/api/src/app.py",
+                 meta="- Area: backend\n- Owner: em@corp.com\n- Lane: api\n- Repo: services/api\n"
+                      "- Reads: libs/shared\n")
+
+
+def plan_text(*tracks: str) -> str:
+    strategy = "```yaml\nexecution_strategy:\n  mode: direct\n  workers:\n    mode: sequential\n```\n"
+    return f"# Plan: Demo\n\n{strategy}\n## Tasks\n\n" + "\n".join(tracks) + "\n## Integration\n"
+
+
+def git(root: Path, *argv: str) -> str:
+    return subprocess.run(["git", *argv], cwd=root, env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def gin(root: Path, *argv: str) -> None:
+    done = subprocess.run([sys.executable, str(CLI), *argv], cwd=root, env=ENV, text=True, capture_output=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def make_repo(root: Path, config: str, *sets: str) -> None:
+    """A git repository with gin set up, `config` appended to its configuration, and the spec committed."""
+    (root / ".claude").mkdir(parents=True)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@t")
+    git(root, "config", "user.name", "t")
+    git(root, "commit", "-q", "--allow-empty", "-m", "init")
+    gin(root, "setup", "init", "--harness", "claude", "--non-interactive", "--approve",
+        *(arg for value in sets for arg in ("--set", value)))
+    with (root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as file:
+        file.write(config)
+    gin(root, "setup", "refresh")
+
+
+def make_workspace(directory: Path, team: bool, *sets: str) -> None:
+    """`directory/ws`, a workspace whose children are cloned, and `directory/remotes`, the bare repository each
+    of them has as `origin`. Outside team mode the parent has the spec's `feat/demo`."""
+    remotes = directory / "remotes"
+    remotes.mkdir(parents=True)
+    for name in ("parent", *CHILDREN.values()):
+        git(directory, "init", "-q", "--bare", "-b", "main", str(remotes / f"{name}.git"))
+    root = directory / "ws"
+    make_repo(root, ROLES + "project:\n  worktree: never\n" + WORKSPACE, *sets)
+    if team:  # after setup refresh, as the team tests do, so the markdown backend stays the effective one
+        with (root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as file:
+            file.write(TEAM.format(host="github"))
+    (root / SPEC_PATH).parent.mkdir(parents=True)
+    (root / SPEC_PATH).write_text(SPEC, encoding="utf-8")
+    (root / ".gitignore").write_text("".join(f"{path}/\n" for path in CHILDREN), encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "spec")
+    git(root, "remote", "add", "origin", str(remotes / "parent.git"))
+    git(root, "push", "-q", "origin", "main")
+    if not team:
+        git(root, "branch", "feat/demo")
+    for path, name in CHILDREN.items():
+        child = root / path
+        git(directory, "clone", "-q", str(remotes / f"{name}.git"), str(child))
+        git(child, "config", "user.email", "t@t")
+        git(child, "config", "user.name", "t")
+        git(child, "commit", "-q", "--allow-empty", "-m", f"{name} base")
+        git(child, "push", "-q", "origin", "main")
+
+
+def tree(root: Path) -> dict[str, tuple[int, int]]:
+    """Every file under `root` with its size and modification time, except lock files: a read of the event log or
+    of the markdown store creates its lock file."""
+    return {path.relative_to(root).as_posix(): (path.stat().st_size, path.stat().st_mtime_ns)
+            for path in sorted(root.rglob("*")) if path.is_file() and path.suffix != ".lock"}
+
+
+class Base(unittest.TestCase):
+    """The helpers every class shares; `self.root` is the repository the command runs in."""
+
+    def orchestrate(self, *argv: str, plan: str = PLAN_PATH, workflow: str = "demo") -> tuple[int, dict]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli_main(["orchestrate", "--plan", plan, "--workflow-id", workflow, *argv, "--format", "json",
+                             "--repository", str(self.root)])
+        try:
+            return code, json.loads(out.getvalue())
+        except json.JSONDecodeError:
+            raise AssertionError(f"no JSON (exit {code}): {out.getvalue()}{err.getvalue()}") from None
+
+    def write(self, relative: str, text: str) -> None:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def beads(self) -> list[dict]:
+        found = tasks.query(self.root, ["list", "--all", "--limit", "0"])
+        self.assertIsInstance(found, list)
+        return found
+
+    def bead(self, bead_id: str) -> dict:
+        return next(bead for bead in self.beads() if bead["id"] == bead_id)
+
+    def manifest(self, payload: dict) -> dict[str, dict]:
+        """The routes of the assignment manifest by task id."""
+        import yaml
+
+        data = yaml.safe_load((self.root / payload["manifest"]).read_text(encoding="utf-8"))
+        return {entry["task_id"]: entry for entry in data["assignments"]}
+
+    def events(self, event_type: str) -> list:
+        path = self.root / ".agent-workflow/runtime/events.jsonl"
+        return [event for event in (WorkflowEventStore(path).read_all() if path.is_file() else [])
+                if event.event_type == event_type]
+
+
+class WorkspaceBase(Base):
+    """One workspace per test, copied with its bare remotes from a template built once per class."""
+
+    team, email, backend = False, "t@t", "markdown"
+
+    @classmethod
+    def setUpClass(cls):
+        cls._templates = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._templates.cleanup)
+        cls.template = Path(cls._templates.name) / "case"
+        make_workspace(cls.template, cls.team, *(("providers.task_tracking=beads",) if cls.backend == "beads" else ()))
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        case = Path(self._directory.name) / "case"
+        shutil.copytree(self.template, case, symlinks=True)
+        self.root, self.remotes = case / "ws", case / "remotes"
+        git(self.root, "remote", "set-url", "origin", str(self.remotes / "parent.git"))
+        for path, name in CHILDREN.items():
+            git(self.root / path, "remote", "set-url", "origin", str(self.remotes / f"{name}.git"))
+        git(self.root, "config", "user.email", self.email)
+        if self.backend == "beads":
+            init_beads(self.root)
+        self.beads()  # the markdown store writes its .gitignore and lock file on its first read
+
+    def child(self, path: str = "services/api") -> Path:
+        return self.root / path
+
+    def remote_head(self, name: str, branch: str) -> str:
+        return git(self.remotes / f"{name}.git", "rev-parse", f"refs/heads/{branch}")
+
+    def advance(self, name: str) -> str:
+        """A commit pushed to the bare repository `name` from another clone, so the workspace's clone has not seen
+        it; its id."""
+        other = self.root.parent / f"other-{name}"
+        git(self.root.parent, "clone", "-q", str(self.remotes / f"{name}.git"), str(other))
+        git(other, "commit", "-q", "--allow-empty", "-m", "later")
+        git(other, "push", "-q", "origin", "main")
+        return git(other, "rev-parse", "HEAD")
+
+
+class SoloWorkspaceTests(WorkspaceBase):
+
+    def ready(self, *tracks: str, worktree: str = "never") -> None:
+        config = self.root / ".agent-workflow/config.yaml"
+        config.write_text(config.read_text(encoding="utf-8").replace("worktree: never", f"worktree: {worktree}"),
+                          encoding="utf-8")
+        self.write(PLAN_PATH, plan_text(*(tracks or (DOCS, API))))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = cli_main(["record", "plan-approved", "--evidence", PLAN_PATH, "--workflow-id", "demo",
+                             "--actor", "t@t", "--repository", str(self.root)])
+        self.assertEqual(0, code)
+
+    def orchestrate(self, *argv: str, **options: str) -> tuple[int, dict]:
+        return super().orchestrate(*argv, "--actor", "t@t", **options)
+
+    def test_child_branch_and_worktree(self):
+        self.ready(worktree="always")
+        later = self.advance("api")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        docs, api = (item["id"] for item in payload["tracks"])
+        child = self.child()
+        self.assertEqual(later, git(child, "rev-parse", "feat/demo"))  # fetched, then from origin/main
+        worktree = self.root / ".planning/worktrees" / api
+        self.assertEqual("feat/demo-t2", git(worktree, "rev-parse", "--abbrev-ref", "HEAD"))
+        self.assertEqual(later, git(worktree, "rev-parse", "HEAD"))
+        self.assertEqual(str((child / ".git").resolve()),
+                         str(Path(git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"))))
+        self.assertEqual(git(self.root, "rev-parse", "feat/demo"),
+                         git(self.root / ".planning/worktrees" / docs, "rev-parse", "HEAD"))
+        self.assertEqual([(1, "feat/demo-t1", "created"), (2, "feat/demo-t2", "created")],
+                         [(item["track"], item["branch"], item["state"]) for item in payload["worktrees"]])
+        lines = self.bead(api)["description"].splitlines()
+        self.assertTrue({"Repo: services/api", "Reads: libs/shared"} <= set(lines), lines)
+        self.assertEqual("services/api", self.manifest(payload)[api]["repo"])
+        (ready,) = self.events("orchestration.ready")
+        self.assertEqual(f"{docs}, {api}; .planning/worktrees/{docs}, .planning/worktrees/{api}; feat/demo",
+                         ready.payload["evidence"])
+
+        branches = git(child, "branch", "--list")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(["existing", "existing"], [item["state"] for item in payload["worktrees"]])
+        self.assertEqual(branches, git(child, "branch", "--list"))
+        self.assertEqual("already_recorded", payload["gate"])
+
+    def test_child_branch_that_exists_is_kept(self):
+        self.ready()
+        git(self.child(), "branch", "feat/demo")
+        mine = git(self.child(), "rev-parse", "feat/demo")
+        self.advance("api")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(mine, git(self.child(), "rev-parse", "feat/demo"))
+        self.assertEqual(mine, git(self.root / ".planning/worktrees" / payload["tracks"][1]["id"], "rev-parse", "HEAD"))
+
+    def test_missing_clone_is_a_diagnostic(self):
+        self.ready()
+        shutil.rmtree(self.child())
+        before = tree(self.root)
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 2: services/api is not cloned; run gin workspace clone services/api"],
+                         payload["diagnostics"])
+        self.assertEqual(before, tree(self.root))
+        self.assertEqual([], self.beads())
+
+    def test_reads_must_be_present_outside_team_mode(self):
+        self.ready()
+        shutil.rmtree(self.child("libs/shared"))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 2: libs/shared is not cloned; run gin workspace clone libs/shared"],
+                         payload["diagnostics"])
+
+    def test_plan_repos_findings(self):
+        self.ready()  # gin record plan-approved runs the same check, so the plan changes after it
+        self.write(PLAN_PATH, plan_text(DOCS.replace("docs/api.md", "services/api/README.md"),
+                                        API.replace("Reads: libs/shared", "Reads: libs/other")))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 1: `services/api/README.md` is in repo services/api; set Repo: services/api",
+                          "Track 2: Reads: libs/other is not in workspace.repos"], payload["diagnostics"])
+
+    def test_parent_track_has_no_repo(self):
+        for meta in ("", "- Repo: .\n"):
+            with self.subTest(meta=meta):
+                self.setUp()
+                self.ready(track(1, "Docs", "docs/api.md", meta=meta + "- Reads: libs/shared\n"), API)
+                code, payload = self.orchestrate()
+                self.assertEqual(0, code, payload)
+                docs, api = (item["id"] for item in payload["tracks"])
+                lines = self.bead(docs)["description"].splitlines()
+                self.assertIn("Reads: libs/shared", lines)
+                self.assertFalse([line for line in lines if line.startswith("Repo:")], lines)
+                routes = self.manifest(payload)
+                self.assertNotIn("repo", routes[docs])
+                self.assertEqual("services/api", routes[api]["repo"])
+
+    def test_worktree_despite_setting_never(self):
+        self.ready()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        docs, api = (item["id"] for item in payload["tracks"])
+        self.assertEqual([(2, f".planning/worktrees/{api}", "feat/demo-t2", "created")],
+                         [(item["track"], item["path"], item["branch"], item["state"])
+                          for item in payload["worktrees"]])
+        self.assertFalse((self.root / ".planning/worktrees" / docs).exists())
+
+    def test_worktree_despite_no_worktrees(self):
+        self.ready(worktree="always")
+        code, payload = self.orchestrate("--no-worktrees")
+        self.assertEqual(0, code, payload)
+        self.assertEqual([2], [item["track"] for item in payload["worktrees"]])
+        self.assertEqual([orchestrate.NO_WORKTREES], payload["warnings"])
+
+    def test_child_branch_without_its_worktree_is_a_diagnostic(self):
+        self.ready()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        api = payload["tracks"][1]["id"]
+        git(self.child(), "worktree", "remove", str(self.root / ".planning/worktrees" / api))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual([f"Track 2: branch feat/demo-t2 exists without its worktree; check it out with "
+                          f"gin worktree checkout --repository services/api {api} feat/demo-t2"],
+                         payload["diagnostics"])
+
+    def test_check_writes_nothing(self):
+        self.ready()
+        self.advance("api")
+        before = {path: tree(self.root / path) for path in ("", *CHILDREN)}
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(before, {path: tree(self.root / path) for path in ("", *CHILDREN)})
+
+    def test_gate_binds_the_session_to_the_folder_it_runs_in(self):
+        self.ready()
+        child = self.child()
+        out = io.StringIO()
+        with mock.patch.object(Path, "cwd", return_value=child), \
+                mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "modes-session"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = orchestrate.main(["--plan", PLAN_PATH, "--workflow-id", "demo", "--actor", "t@t"])
+        self.assertEqual(0, code, out.getvalue())
+        bound = [event.payload["cwd"] for event in self.events("session.bound")
+                 if event.payload.get("session_id") == "modes-session"]
+        self.assertEqual([str(child.resolve())], bound)
+
+
+class TeamWorkspaceShared:
+    """Team mode in a workspace; mixed into a markdown and a Beads test class."""
+
+    def ready(self, *tracks: str) -> None:
+        self.write(PLAN_PATH, plan_text(*(tracks or (TEAM_DOCS, TEAM_API))))
+        with _get_event_store(self.root).transaction() as tx:
+            tx.append(WorkflowEvent.create(
+                event_type="approval.recorded", workflow_id="demo", actor="binh@corp.com",
+                payload={"action": "plan_approved", "decision": {"status": "approved"}, "evidence": PR_URL,
+                         "pr_url": PR_URL, "merge_commit": "m" * 40, "approvers": []},
+                idempotency_key=f"demo:plan-approved:{PR_URL}"))
+
+    def test_team_workspace_pushes_the_parent_branch(self):
+        self.ready()
+        later = self.advance("parent")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("feat/demo", payload["branch"])
+        self.assertEqual(later, self.remote_head("parent", "feat/demo"))
+        self.assertEqual(later, git(self.root, "rev-parse", "feat/demo"))
+        self.assertEqual("origin/feat/demo", git(self.root, "rev-parse", "--abbrev-ref", "feat/demo@{upstream}"))
+        self.assertEqual("recorded", payload["gate"])
+        _, api = (item["id"] for item in payload["tracks"])
+        lines = self.bead(api)["description"].splitlines()
+        self.assertTrue({"Repo: services/api", "Reads: libs/shared"} <= set(lines), lines)
+        self.assertEqual("services/api", self.manifest(payload)[api]["repo"])
+
+    def test_team_workspace_branch_on_origin_counts_as_done(self):
+        self.ready()
+        git(self.root, "push", "-q", "origin", "main:refs/heads/feat/demo")
+        self.advance("parent")
+        before = self.remote_head("parent", "feat/demo")
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(before, self.remote_head("parent", "feat/demo"))
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/demo"))
+
+    def test_team_workspace_creates_no_child_branch(self):
+        self.ready()
+        branches = {path: git(self.child(path), "branch", "--list") for path in CHILDREN}
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["worktrees"])
+        self.assertFalse((self.root / ".planning/worktrees").exists())
+        self.assertEqual(branches, {path: git(self.child(path), "branch", "--list") for path in CHILDREN})
+
+    def test_reads_need_not_be_present_in_team_mode(self):
+        self.ready()
+        shutil.rmtree(self.child("libs/shared"))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+
+    def test_team_plan_repos_findings(self):
+        self.ready(TEAM_DOCS, TEAM_API.replace("Repo: services/api", "Repo: services/other"))
+        shutil.rmtree(self.child())
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 2: Repo: services/other is not in workspace.repos"], payload["diagnostics"])
+
+    def test_team_missing_clone_is_a_diagnostic(self):
+        self.ready()
+        shutil.rmtree(self.child())
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual(["Track 2: services/api is not cloned; run gin workspace clone services/api"],
+                         payload["diagnostics"])
+
+
+class TeamWorkspaceTests(TeamWorkspaceShared, WorkspaceBase):
+    team, email = True, "em@corp.com"
+
+
+@unittest.skipUnless(shutil.which("bd"), "bd is not installed")
+class TeamWorkspaceBeadsTests(TeamWorkspaceShared, WorkspaceBase):
+    team, email, backend = True, "em@corp.com", "beads"
+
+
+SDD_TRACK_1 = track(1, "Reader", "src/reader.py", meta="- **Requirements**: REQ-DEMO-001, REQ-DEMO-002\n")
+SDD_TRACK_2 = track(2, "Writer", "src/writer.py", dependencies="Track 1", meta="- Requirements: REQ-DEMO-003\n")
+
+
+class SddBase(Base):
+    """One SDD repository per test, copied from a template built once per class; `backend` picks the tracker. The
+    epic and its change folder `docs/changes/<epic>-demo/` are made in each test."""
+
+    backend = "markdown"
+
+    @classmethod
+    def setUpClass(cls):
+        cls._templates = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._templates.cleanup)
+        cls.template = Path(cls._templates.name) / "repo"
+        make_repo(cls.template, ROLES + "project:\n  worktree: never\nartifacts:\n  layout: sdd\n",
+                  *(("providers.task_tracking=beads",) if cls.backend == "beads" else ()))
+        git(cls.template, "add", "-A")
+        git(cls.template, "commit", "-q", "-m", "setup")
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        self.root = Path(self._directory.name) / "repo"
+        shutil.copytree(self.template, self.root, symlinks=True)
+        if self.backend == "beads":
+            init_beads(self.root)
+        self.beads()
+        done = subprocess.run([sys.executable, str(CLI), "task", "create", "--title", "Demo", "--type", "epic",
+                               "--labels", "kind:technical", "--json"], cwd=self.root, env=ENV, text=True,
+                              capture_output=True)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        found = json.JSONDecoder().raw_decode(done.stdout.lstrip())[0]
+        self.epic = (found[0] if isinstance(found, list) else found)["id"]
+        gin(self.root, "specs", "new", "demo", "--epic", self.epic, "--kind", "technical")
+        self.change = f"docs/changes/{self.epic}-demo"
+        self.plan = f"{self.change}/04-plan.md"
+
+    def ready(self, plan: str | None = None) -> None:
+        self.write(plan or self.plan, plan_text(SDD_TRACK_1, SDD_TRACK_2))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = cli_main(["record", "plan-approved", "--evidence", plan or self.plan, "--workflow-id", self.epic,
+                             "--actor", "t@t", "--repository", str(self.root)])
+        self.assertEqual(0, code)
+
+    def orchestrate(self, *argv: str, plan: str | None = None) -> tuple[int, dict]:
+        return super().orchestrate(*argv, "--actor", "t@t", plan=plan or self.plan, workflow=self.epic)
+
+
+class SddShared:
+    """Behaviour both backends share; mixed into a markdown and a Beads test class."""
+
+    def test_sdd_spec_id_and_req_labels(self):
+        self.ready()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        first, second = (self.bead(item["id"]) for item in payload["tracks"])
+        self.assertEqual({"req:REQ-DEMO-001", "req:REQ-DEMO-002"}, set(first["labels"]))
+        self.assertEqual({"req:REQ-DEMO-003"}, set(second["labels"]))
+        self.assertEqual([f"{self.epic}-demo"] * 2, [first.get("spec_id"), second.get("spec_id")])
+
+    def test_sdd_reuses_the_epic(self):
+        self.ready()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual(self.epic, payload["epic"])
+        self.assertEqual([self.epic], [bead["id"] for bead in self.beads() if bead.get("issue_type") == "epic"])
+        self.assertEqual(f"feat/{self.epic}-demo", payload["branch"])
+
+
+class SddMarkdownTests(SddShared, SddBase):
+
+    def test_sdd_plan_path(self):
+        self.ready(PLAN_PATH)
+        code, payload = self.orchestrate("--check", plan=PLAN_PATH)
+        self.assertEqual(1, code, payload)
+        self.assertEqual([f"Plan: the SDD layout reads {self.plan}, not {PLAN_PATH}"], payload["diagnostics"])
+
+    def test_sdd_design_without_epic_line_is_a_diagnostic(self):
+        design = self.root / self.change / "03-design.md"
+        design.write_text(design.read_text(encoding="utf-8").replace(f"Epic: {self.epic}\n", ""), encoding="utf-8")
+        self.ready()
+        before = self.beads()
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual([f"Spec: {self.change}/03-design.md has no Epic: line; the SDD layout reuses the epic"],
+                         payload["diagnostics"])
+        self.assertEqual(before, self.beads())
+
+
+@unittest.skipUnless(shutil.which("bd"), "bd is not installed")
+class SddBeadsTests(SddShared, SddBase):
+    backend = "beads"
+
+
+if __name__ == "__main__":
+    unittest.main()
