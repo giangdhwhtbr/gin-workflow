@@ -146,7 +146,7 @@ A step that fails stops the run with exit 1, or exit 2 when the tracker is unava
 
 Last, it records `orchestration-ready` through the code of `gin record`, with `--epic <epic>` and the evidence `<bead ids>; <worktree paths or none>; feat/<topic>`. On an unchanged plan the evidence is the same, so a second run reports `already_recorded`.
 
-A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues.
+A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues. With `--check`, a track on the weakest model of the catalog without a `Steps` block also gives a `warning:` line.
 
 In team mode the command acts as the member behind `git config user.email`. It exits 2 when that address is not in `team.members`, with a pointer to `/gin:team-setup`, and when `--actor` names someone else. The steps above change as follows:
 
