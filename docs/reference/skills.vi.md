@@ -9,8 +9,8 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | Skill | Mục đích | Kết thúc bằng |
 |---|---|---|
 | `discuss` | Làm rõ một yêu cầu thành design spec đã xác nhận trước mọi việc lập plan, task hay code | `requirement_confirmed` |
-| `plan` | Biến spec đã xác nhận thành plan triển khai với các track đã định tuyến | `plan_approved` |
-| `orchestrate` | Phản chiếu plan thành các track Beads, xác định các provider route, và chuẩn bị workspace cô lập (một worktree, trừ khi việc cô lập bị tắt có phê duyệt) | `orchestration_ready` |
+| `plan` | Biến spec đã xác nhận thành plan triển khai với các track đã định tuyến | `plan_approved`, rồi `orchestration_ready` ngoài team mode |
+| `orchestrate` | Chỉ ở team mode: chạy `gin orchestrate` để phản chiếu plan thành các track Beads, xác định các provider route, và chuẩn bị workspace cô lập. Ngoài team mode, `plan` chạy lệnh này | `orchestration_ready` |
 | `execute` | Triển khai và kiểm chứng một track sẵn sàng, trong một subagent native hoặc ngay trong session | track được đóng |
 | `review` | Yêu cầu hoặc thực hiện review cho một bead (độc lập hoặc tự kiểm tra), kèm review ledger tùy chọn | review được duyệt |
 | `ship` | Chạy `gin ship check`, đưa ra các lựa chọn merge, PR, giữ hoặc bỏ, và chạy lệnh `gin ship` được chọn; sau khi pull request được merge, `gin ship close` đóng việc ([các bước](cli.md#gin-ship)) | `shipped` |

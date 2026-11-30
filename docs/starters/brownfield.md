@@ -548,4 +548,4 @@ One person plays every role, so the flow shrinks:
 - The `milestone` commands work the same; without a `permissions` key nothing restricts them.
 - Roadmap: `/gin:roadmap` writes the file after you confirm it and creates the epics directly.
 - Execute: pick work with `gin task ready` instead of `gin team ready`, and skip claims.
-- Everything else is the same: `/gin:discuss <epic-id>`, `plan`, `orchestrate`, `execute`, `ship`.
+- Everything else is the same: `/gin:discuss <epic-id>`, `plan` (which runs `gin orchestrate`), `execute`, `ship`.

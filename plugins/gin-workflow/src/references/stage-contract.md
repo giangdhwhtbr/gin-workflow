@@ -1,6 +1,6 @@
 # Stage Contract
 
-Shared rules for every lifecycle stage skill. One stage invocation performs one action, then stops.
+Shared rules for every lifecycle stage skill. One stage invocation performs one action, then stops; outside team mode, plan then runs `gin orchestrate`.
 
 ## State and gates
 - Read: `gin state --format json [--workflow-id ID]`

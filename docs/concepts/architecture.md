@@ -61,8 +61,7 @@ stateDiagram-v2
     ba_inputs --> discuss: Confirmed date
     [*] --> discuss
     discuss --> plan: requirement_confirmed
-    plan --> orchestrate: plan_approved
-    orchestrate --> execute: orchestration_ready
+    plan --> execute: plan_approved, orchestration_ready
     execute --> execute: next ready track
     execute --> ship: implementation_complete
     ship --> [*]: shipped

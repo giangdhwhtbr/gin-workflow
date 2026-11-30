@@ -42,7 +42,6 @@ class AssignmentTests(unittest.TestCase):
         plugin = SCRIPTS.parent
         schema = (plugin / "skills/plan/plan-schema.md").read_text(encoding="utf-8")
         planning = (plugin / "skills/plan/SKILL.md").read_text(encoding="utf-8")
-        orchestrate = (plugin / "skills/orchestrate/SKILL.md").read_text(encoding="utf-8")
 
         self.assertIn("**Provider role**: `backend`", schema)
         self.assertIn("**Model:** `sonnet`", schema)
@@ -50,24 +49,11 @@ class AssignmentTests(unittest.TestCase):
         self.assertIn("Cross-module change, security, migration, concurrency", schema)
         self.assertIn("`Model:` and `Effort:`", planning)
         self.assertIn("provider role, `Model:`, and `Effort:`", planning)
-        # Track beads are created before routes resolve, so the routes file is keyed by their real ids
-        self.assertLess(
-            orchestrate.index("gin task create"),
-            orchestrate.index("routes resolve"),
-        )
 
     def test_parent_deliverable_vs_track_bead_and_handoff_contracts(self):
         plugin = SCRIPTS.parent
         orchestrate = (plugin / "skills/orchestrate/SKILL.md").read_text(encoding="utf-8")
-        planning = (plugin / "skills/plan/SKILL.md").read_text(encoding="utf-8")
         execute = (plugin / "skills/execute/SKILL.md").read_text(encoding="utf-8")
-
-        # Parent Bead vs Track Bead separation
-        self.assertIn("Parent Bead (Deliverable", orchestrate)
-        self.assertIn("Track Beads (Work Units", orchestrate)
-        self.assertIn("remain open until human-confirmed merge", orchestrate)
-        self.assertIn("Distinguish Parent Bead (Deliverable) vs Track Beads (Work Units)", orchestrate)
-        self.assertIn("Distinguish the Parent Bead", planning)
 
         # Handoff contracts and PR merge claim prohibition live in the execute skill
         self.assertIn("waiting for PR merge", execute)
@@ -77,7 +63,7 @@ class AssignmentTests(unittest.TestCase):
 
         # A harness without a native subagent runs the track in the session; orchestrate hands off a /goal
         self.assertIn("note `in_session` on the bead", execute)
-        self.assertIn("/goal", orchestrate)
+        self.assertIn("gin goal", orchestrate)
 
     def test_plan_validation_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -18,7 +18,7 @@ Each kind of workflow state has exactly one owner. When two sources disagree, th
 
 `bd` also creates `.beads.gate.lock` in the repository root (and `embeddeddolt.gate.lock` in the Beads directory) as a lock around its writes; `.gitignore` excludes it.
 
-`orchestrate` creates two kinds of beads:
+`gin orchestrate` creates two kinds of beads:
 
 - The parent bead (epic) is the deliverable. It stays open until a human-confirmed merge; closing it is what marks the workflow `shipped`. Merge holds belong only here.
 - A track bead exists for each plan track (`gin task create --parent <epic> --no-inherit-labels`), with technical acceptance criteria only: code in scope, tests passing, review approved. A track closes as soon as those hold, which unblocks its dependents. It never waits for the parent's merge.

@@ -7,8 +7,7 @@ Every change moves through recorded quality gates:
 ```mermaid
 flowchart LR
   D["discuss"] -->|"requirement_confirmed"| P["plan"]
-  P -->|"plan_approved"| O["orchestrate"]
-  O -->|"orchestration_ready"| E["execute"]
+  P -->|"plan_approved, orchestration_ready"| E["execute"]
   E --> S["ship"]
 ```
 
@@ -62,13 +61,7 @@ Claude reads the existing code, asks clarifying questions one at a time, propose
 ```text
 /gin:plan export-csv-button
 ```
-Claude breaks the confirmed spec into tracks in `.planning/plans/`, each with files, interfaces, and test-first steps. Approve the plan to pass the `plan_approved` gate.
-
-### Orchestrate
-```text
-/gin:orchestrate export-csv-button
-```
-Claude creates an epic and task items in your task tracker (Markdown or Beads) and an isolated Git worktree. This passes the `orchestration_ready` gate.
+Claude breaks the confirmed spec into tracks in `.planning/plans/`, each with files, interfaces, and test-first steps. Approve the plan to pass the `plan_approved` gate. The plan stage then runs [`gin orchestrate`](reference/cli.md#gin-orchestrate), which creates an epic and the track tasks, creates the track worktrees when `project.worktree` asks for them, and passes the `orchestration_ready` gate.
 
 ### Execute
 ```text

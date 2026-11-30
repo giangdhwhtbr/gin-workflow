@@ -94,8 +94,7 @@ Inside your AI harness (Claude Code, Antigravity, and others), use the slash com
 
 - `/gin:setup`: initialize `.agent-workflow/config.yaml`.
 - `/gin:discuss`: discover requirements and write the spec.
-- `/gin:plan`: turn specs into implementation plans.
-- `/gin:orchestrate`: create worktrees and initialize tasks.
+- `/gin:plan`: turn specs into implementation plans, then create worktrees and initialize tasks.
 - `/gin:execute`: implement changes and verify them with tests.
 - `/gin:review`: run independent review cycles.
 - `/gin:ship`: close out tasks and merge.

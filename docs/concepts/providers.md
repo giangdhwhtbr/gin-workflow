@@ -27,7 +27,7 @@ The model catalog lists, per harness, its models from weakest to strongest and i
 
 A plan never names a concrete model outside the main harness's catalog, and never a provider. Every role resolves to the main harness at the track's model and effort. `gin routes resolve` writes the assignment manifest `.agent-workflow/runtime/assignments/<workflow>.yaml`, which is runtime metadata, not plan or task data.
 
-`gin routes resolve` resolves the whole batch of tracks at once. A model or effort outside the main harness's catalog is a diagnostic that names the track, the value, and the allowed values. So is a track that still carries a reasoning tier in place of a model. If any track cannot be resolved, it reports every diagnostic, exits 2, and writes no manifest; the track beads `orchestrate` already created stay. `main_harness` means the configured `harness`, or the session override (`gin setup harness-override --harness <name>`, or `GIN_WORKFLOW_HARNESS_OVERRIDE`).
+`gin routes resolve` resolves the whole batch of tracks at once. A model or effort outside the main harness's catalog is a diagnostic that names the track, the value, and the allowed values. So is a track that still carries a reasoning tier in place of a model. If any track cannot be resolved, it reports every diagnostic, exits 2, and writes no manifest. In `gin orchestrate` a route failure is a finding, and nothing is created. `main_harness` means the configured `harness`, or the session override (`gin setup harness-override --harness <name>`, or `GIN_WORKFLOW_HARNESS_OVERRIDE`).
 
 ## Independent review
 

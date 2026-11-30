@@ -7,8 +7,7 @@ Mỗi thay đổi đi qua các cổng chất lượng được ghi nhận:
 ```mermaid
 flowchart LR
   D["discuss"] -->|"requirement_confirmed"| P["plan"]
-  P -->|"plan_approved"| O["orchestrate"]
-  O -->|"orchestration_ready"| E["execute"]
+  P -->|"plan_approved, orchestration_ready"| E["execute"]
   E --> S["ship"]
 ```
 
@@ -62,13 +61,7 @@ Claude đọc code hiện có, hỏi từng câu làm rõ, đề xuất các hư
 ```text
 /gin:plan export-csv-button
 ```
-Claude chia spec đã xác nhận thành các track trong `.planning/plans/`, mỗi track có file, interface và các bước test-first. Duyệt plan để qua cổng `plan_approved`.
-
-### Orchestrate { #orchestrate }
-```text
-/gin:orchestrate export-csv-button
-```
-Claude tạo một epic và các task trong công cụ theo dõi task của bạn (Markdown hoặc Beads) cùng một Git worktree cô lập. Bước này qua cổng `orchestration_ready`.
+Claude chia spec đã xác nhận thành các track trong `.planning/plans/`, mỗi track có file, interface và các bước test-first. Duyệt plan để qua cổng `plan_approved`. Sau đó stage plan chạy [`gin orchestrate`](reference/cli.md#gin-orchestrate): lệnh tạo epic và các task track, tạo các worktree của track khi `project.worktree` yêu cầu, rồi qua cổng `orchestration_ready`.
 
 ### Execute { #execute }
 ```text

@@ -69,7 +69,7 @@ execution_strategy:
 - **Effort:** `medium`
 - **Why:** bounded change to one module with a clear spec; edge cases listed in the spec.
 - **Human gate**: omit, or what a person must do (credentials, production access, a manual or third-party approval); `/goal` runs stop before this track and its dependents
-- **Acceptance criteria**: ...
+- **Acceptance criteria**: strictly technical (in-scope code, tests, review approval)
 - **Estimated complexity**: low | medium | high
 
 ### Track 2: {name}
