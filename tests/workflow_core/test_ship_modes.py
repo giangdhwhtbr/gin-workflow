@@ -819,6 +819,19 @@ class TestTeamWorkspace(TeamWorkspaceCase):
         self.assertEqual("open", self.bead(EPIC)["status"])
         self.assertEqual("feat/login", git(self.root, "branch", "--show-current"))
 
+    def test_team_workspace_close_names_the_lane_branch_cleanup_left(self):
+        self.task("close", f"{EPIC}.3", "--reason", "done")
+        tip = git(self.api, "rev-parse", "feat/login-api")
+        git(self.api, "merge", "--squash", "-q", "feat/login-api")
+        git(self.api, "commit", "-q", "-m", "feat: api (#2)")
+        found = pull_request("merged", git(self.api, "rev-parse", "HEAD"), tip)
+        code, payload = self.team("close", "--lane", "api", found=found)
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "lane close")
+        self.assertEqual("warn", step["status"])
+        self.assertIn("left feat/login-api", step["detail"])
+        self.assertEqual("git branch -D feat/login-api", step["next"])
+
     def test_team_workspace_refuses_merge_and_discard(self):
         for argv, needle in ((("merge", "--lane", "api"), "next: gin ship pr --lane <name>"),
                              (("discard", "--confirm", "discard", "--lane", "api"), "gin worktree cleanup --repository")):

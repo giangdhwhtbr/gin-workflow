@@ -874,7 +874,8 @@ def _workflow_start(context: Context) -> float | None:
 
 def _merged_by_reflog(context: Context, feature: str) -> str:
     """The newest reflog entry of the base that records the merge of the deleted feature branch, made after the
-    workflow started, so an older merge of a branch with the same name never counts."""
+    workflow started, so an older merge of a branch with the same name never counts. "" when its commit lacks a
+    `<feature>-t<N>` branch that still exists: a fast-forward of the plan merged no track."""
     entries = (f"merge {feature}:", f"commit (merge): Merge branch '{feature}'")
     start = _workflow_start(context)
     log = _git(context.main_root, "log", "-g", "--date=unix", "--format=%H %gd %gs", f"refs/heads/{context.base}")
@@ -883,7 +884,9 @@ def _merged_by_reflog(context: Context, feature: str) -> str:
         when = selector.rpartition("@{")[2].rstrip("}")
         # The reflog counts whole seconds: an entry in the second the workflow started counts.
         if subject.startswith(entries) and when.isdigit() and (start is None or int(when) >= int(start)):
-            return commit
+            tracks = _git(context.main_root, "for-each-ref", "--format=%(refname:short)", f"--no-merged={commit}",
+                          f"refs/heads/{feature}-t*").stdout.split()
+            return "" if any(re.fullmatch(rf"{re.escape(feature)}-t\d+", track) for track in tracks) else commit
     return ""
 
 
@@ -1619,14 +1622,14 @@ def _known_feature(context: Context) -> str:
 def close_branch(context: Context) -> StepResult:
     """`close`: HEAD is the feature branch, or the base when the feature branch is gone; never another branch."""
     feature = _known_feature(context)
+    head = f"HEAD is on {context.branch or 'a detached HEAD'}"
     if not feature or feature == context.base:
-        return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
-                          cause="the feature branch is unknown",
+        return StepResult("branch", "failed", f"HEAD is on the base {context.base}"
+                          if context.branch == context.base else head, cause="the feature branch is unknown",
                           next="run gin ship close from the feature branch checkout")
     if context.branch in (feature, context.base):
         return StepResult("branch", "ok", context.branch)
-    return StepResult("branch", "failed", f"HEAD is on {context.branch or 'a detached HEAD'}",
-                      cause=f"close runs on {feature} or on {context.base}",
+    return StepResult("branch", "failed", head, cause=f"close runs on {feature} or on {context.base}",
                       next=f"run gin ship close from the {feature} checkout")
 
 
@@ -1731,7 +1734,14 @@ def _unmerged_track(context: Context, feature: str, commit: str, hosted: team_ho
         if any(_git(root, "merge-base", "--is-ancestor", track, into).returncode == 0
                for into in (commit, *([tip] if squashed else []))):
             continue
-        return _unproven(f"{tree.branch} holds commits the merge does not contain",
+        detail = f"{tree.branch} holds commits the merge does not contain"
+        if not tip:
+            child = f"--repository {root} " if context.parent else ""
+            return _unproven(detail, f"{tree.branch} is at {track[:12]}, {feature} is gone, and {commit[:12]} does "
+                                     "not contain it",
+                             f"when {commit[:12]} holds the work of {tree.branch}, remove its stale worktree with "
+                             f"gin worktree cleanup {child}{tree.path.name}, then run gin ship close again")
+        return _unproven(detail,
                          f"{tree.branch} is at {track[:12]}, and neither {commit[:12]} nor {feature} contains it",
                          f"merge {tree.branch} into {feature} and update the pull request (gin ship pr does it), "
                          "then run gin ship close again")
@@ -1916,14 +1926,16 @@ def lane_worktree(context: Context) -> StepResult:
 
 
 def _run_in(context: Context, name: str, steps: Sequence[Step]) -> tuple[StepResult, Context | None]:
-    """Run `steps` in another repository's context: (a failure named `name`, None), or (ok, that context)."""
+    """Run `steps` in another repository's context: (a failure named `name`, None), or (ok, that context) with the
+    `next:` of each step."""
     results, code = run_steps(context, steps, lambda result: None)
     if code:
         last = results[-1]
         return StepResult(name, "failed", f"{context.main_root}: {last.name}: {last.detail}", cause=last.cause,
                           next=last.next, applied=tuple(applied(results[:-1]))), None
     return StepResult(name, "warn" if any(result.status == "warn" for result in results) else "ok", "\n".join(
-        f"{result.name}: {result.detail}" for result in results if result.status != "skipped")), context
+        f"{result.name}: {result.detail}" for result in results if result.status != "skipped"),
+        next="; ".join(result.next for result in results if result.next)), context
 
 
 def lane_pull_request(context: Context) -> StepResult:

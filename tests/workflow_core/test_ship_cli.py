@@ -929,6 +929,25 @@ class TestMerge(ShipMergeCase):
         self.assertIn("failed branch: HEAD is on main", out)
         self.assertEqual("open", self.bead("ep2")["status"])
 
+    def test_a_fast_forward_of_the_plan_ships_no_discarded_tracks(self):
+        for number in (1, 2):
+            self.track_worktree(number)
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "-q", "--ff-only", "feat/login")  # the reflog of main records a merge of feat/login
+        git(self.root, "checkout", "-q", "feat/login")
+        code, out, _ = self.ship("discard", "--confirm", "discard")
+        self.assertEqual(0, code, out)
+        code, out, _ = self.merge()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on main", out)
+        self.assertIn("cause: feat/login does not exist", out)
+        self.assertFalse(self.has("main", "src/t1.py"))
+        self.assertEqual("open", self.bead(EPIC)["status"])
+        code, out, _ = self.ship("close", "--evidence", git(self.root, "rev-parse", "main"))
+        self.assertEqual(1, code, out)
+        self.assertIn("failed merged", out)
+        self.assertEqual("open", self.bead(EPIC)["status"])
+
 
 class TestCloseOut(ShipMergeCase):
     def standalone(self) -> None:
@@ -1781,7 +1800,7 @@ class TestClose(ShipCloseCase):
         before = self.snapshot()
         code, out, _ = self.close("--evidence", git(self.root, "rev-parse", "main"), workflow="wf3")
         self.assertEqual(1, code, out)
-        self.assertIn("failed branch", out)
+        self.assertIn("failed branch: HEAD is on the base main", out)
         self.assertIn("cause: the feature branch is unknown", out)
         self.assertEqual(before, self.snapshot())
 
@@ -1878,6 +1897,20 @@ class TestClose(ShipCloseCase):
         self.assertFalse(track.exists())
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
+    def test_close_after_squash_with_the_branch_gone_names_the_stale_worktree(self):
+        track = self.track_worktree(1)
+        git(self.root, "merge", "-q", "--no-edit", "feat/login-t1")
+        squashed = self.merged_on_the_host(squash=True)
+        tip = git(self.root, "rev-parse", "feat/login")
+        self.delete_the_feature_branch()
+        code, out, _ = self.close("--evidence", URL, found=pull_request("merged", squashed, tip))
+        self.assertEqual(1, code, out)
+        self.assertIn("failed merged: feat/login-t1 holds commits the merge does not contain", out)
+        self.assertIn("feat/login is gone", self.line(out, "cause:"))
+        self.assertIn(f"gin worktree cleanup {EPIC}.1", self.line(out, "next:"))
+        self.assertNotIn("into feat/login", self.line(out, "next:"))
+        self.assertTrue(track.is_dir())
+
     def test_close_ignores_a_recorded_branch_that_is_not_a_plain_name(self):
         merged = self.merged_on_the_host()
         git(self.root, "checkout", "-q", "main")
@@ -1936,6 +1969,7 @@ class TestClose(ShipCloseCase):
         before = self.snapshot()
         code, out, _ = self.close("--evidence", merged, "--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on fix/typo", out)
         self.assertIn("cause: the feature branch is unknown", out)
         self.assertEqual(before, self.snapshot())
         self.assertNotEqual("", git(self.root, "branch", "--list", "fix/typo"))
