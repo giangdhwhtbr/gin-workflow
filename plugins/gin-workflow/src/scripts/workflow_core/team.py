@@ -285,12 +285,34 @@ def _listed_paths(text: str) -> list[str]:
     return paths
 
 
+def _fence_line(fences: list[str], line: str) -> str:
+    """Advance `fences`, the stack of open fence runs, past `line`: `open` when it opens a fence, `close` when it
+    closes the innermost one, `content` inside a fence, `""` outside. Inside, a run of the innermost fence's
+    character at least as long closes it when nothing follows, or, for backticks, when what follows holds a
+    backtick (prose after the closer; an info string cannot hold one); with an info string it opens a nested fence."""
+    opener = _FENCE.match(line)
+    if not fences:
+        if opener:
+            fences.append(opener.group(1))
+            return "open"
+        return ""
+    run = opener.group(1) if opener else ""
+    if not run or run[0] != fences[-1][0] or len(run) < len(fences[-1]):
+        return "content"
+    rest = line.strip()[len(run):].strip()
+    if not rest or (run[0] == "`" and "`" in rest):
+        fences.pop()
+        return "close"
+    fences.append(run)
+    return "open"
+
+
 def plan_tracks(path: Path, text: str | None = None) -> list[Track]:
     """`### Track N:` sections with their Area, Owner, and the paths listed in their Files block; fenced code is
     skipped. `text` is the plan's content when it is not read from `path`."""
     tracks: list[Track] = []
     current: dict[str, Any] | None = None
-    fence = ""
+    fences: list[str] = []
     files_indent: int | None = None  # indent of the open Files label; -1 when the label is not a list item
 
     def close() -> None:
@@ -300,12 +322,8 @@ def plan_tracks(path: Path, text: str | None = None) -> list[Track]:
                                 tuple(dict.fromkeys(current["reads"])), current["lane"]))
 
     for line in (Path(path).read_text(encoding="utf-8") if text is None else text).splitlines():
-        opener = _FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-            continue
-        if opener:
-            fence, files_indent = opener.group(1), None
+        if _fence_line(fences, line):
+            files_indent = None
             continue
         heading = _TRACK.match(line)
         if heading or (current is not None and line.startswith("## ")):
@@ -351,7 +369,7 @@ def plan_lanes(path: Path, text: str | None = None) -> list[Lane]:
     lanes: list[Lane] = []
     current: dict[str, Any] | None = None
     inside = False
-    fence = ""
+    fences: list[str] = []
 
     def close() -> None:
         if current is not None:
@@ -359,12 +377,7 @@ def plan_lanes(path: Path, text: str | None = None) -> list[Lane]:
                               current["repo"], tuple(current["depends"])))
 
     for line in (Path(path).read_text(encoding="utf-8") if text is None else text).splitlines():
-        opener = _FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-            continue
-        if opener:
-            fence = opener.group(1)
+        if _fence_line(fences, line):
             continue
         if line.startswith("## "):
             close()

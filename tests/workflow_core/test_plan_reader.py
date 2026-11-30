@@ -205,6 +205,26 @@ class FieldTests(unittest.TestCase):
         self.assertEqual((1, ""), (len(doc.tracks), doc.tracks[0].why))
         self.assertEqual((), doc.diagnostics)
 
+    def test_a_nested_fence_does_not_hide_the_fields_after_it(self):
+        for outer, inner in (("```", "```bash"), ("```markdown", "```mermaid"), ("````", "```")):
+            with self.subTest(outer=outer, inner=inner):
+                text = plan(track(1, "- **Steps**:", "  1. Write:", f"     {outer}", "     ### Track 9: sample",
+                                  f"     {inner}", "     gin team handoff", "     ```", f"     {outer.rstrip('abcdefghijklmnopqrstuvwxyz')}",
+                                  "- **Acceptance criteria**: the docs match."))
+                doc = read(text)
+                self.assertEqual([1], [spec.number for spec in doc.tracks])
+                self.assertEqual("the docs match.", doc.tracks[0].acceptance)
+
+    def test_a_closing_fence_followed_by_prose_closes_the_block(self):
+        text = plan(track(1, "- **Steps**:", "  1. Add a test:", "     ```python", "     def test(): pass",
+                          "     ``` Run `python3 -m pytest`: fails.", "- **Acceptance criteria**: the tests pass."))
+        self.assertEqual("the tests pass.", read(text).tracks[0].acceptance)
+
+    def test_a_nested_yaml_block_is_not_the_execution_strategy(self):
+        nested = ("```markdown\n```yaml\nexecution_strategy:\n  workers:\n    mode: parallel\n```\n```\n\n"
+                  + WorkersModeTests().strategy("sequential"))
+        self.assertEqual("sequential", read(plan(track(1, "- Dependencies: none"), strategy=nested)).workers_mode)
+
     def test_lanes_are_the_ones_plan_lanes_returns(self):
         text = plan("## Lanes\n\n### Lane api\n\n- Owner: backend\n- Area: api\n\n", track(1, "- Dependencies: none"))
         self.assertEqual(plan_lanes(PATH, text), list(read(text).lanes))
