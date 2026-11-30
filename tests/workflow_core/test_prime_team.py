@@ -75,7 +75,7 @@ class PrimeTeamTests(unittest.TestCase):
         with mock.patch("workflow_core.team_beads.shared_gates", return_value=shared), \
                 mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"), \
                 mock.patch("workflow_core.lifecycle_cli._delivery_state",
-                           return_value=({"implementation_complete": False, "shipped": False}, False, None)):
+                           return_value=({"implementation_complete": False, "shipped": False}, False, None, None)):
             card = self.prime("--workflow-id", "wf-1")[1]
             gates = lifecycle_cli.state_payload(self.root, "wf-1", bind=False)[0]["gates"]
         line = "Gates: " + ", ".join(f"{gate}={status}" for gate, status in gates.items())
