@@ -39,7 +39,7 @@ def _env_region() -> str:
     return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or ""
 
 
-def _console(region: str, repo: str, number: str) -> str:
+def console_url(region: str, repo: str, number: str) -> str:
     return f"https://{region}.console.aws.amazon.com/codesuite/codecommit/repositories/{repo}/pull-requests/{number}" \
            f"?region={region}"
 
@@ -110,7 +110,7 @@ class CodeCommit:
 
     def _listing(self, cwd: Path, status: str | None) -> tuple[str, str, list[str]]:
         """Region, repository, and pull request ids (newest first, at most 100) of the origin remote."""
-        region, repo = self._origin(cwd)
+        region, repo = self.origin(cwd)
         ids = self._paged(region, ["list-pull-requests", "--repository-name", repo,
                                    *(["--pull-request-status", status] if status else [])], "pullRequestIds", cwd)
         return region, repo, sorted(ids, key=int, reverse=True)[:_MAX_SEARCH]
@@ -120,7 +120,7 @@ class CodeCommit:
         found = []
         for number in ids:
             pr, target = self._pull_request(region, number, cwd)
-            info = self._info(_console(region, repo, number), pr, target)
+            info = self._info(console_url(region, repo, number), pr, target)
             if info.merged and text in info.body:
                 found.append(info)
         return found
@@ -130,7 +130,7 @@ class CodeCommit:
         for number in ids:
             pr, target = self._pull_request(region, number, cwd)
             if target.get("sourceReference") == f"refs/heads/{branch}":
-                return self._info(_console(region, repo, number), pr, target)
+                return self._info(console_url(region, repo, number), pr, target)
         return None
 
     def _parse_pr(self, url: str) -> tuple[str, str, str]:
@@ -139,7 +139,7 @@ class CodeCommit:
             raise team_host.HostUnavailable(f"not a CodeCommit pull request URL; expected {_PR_FORM}")
         return match.groups()
 
-    def _origin(self, cwd: Path) -> tuple[str, str]:
+    def origin(self, cwd: Path) -> tuple[str, str]:
         from ..team import TeamError, origin_url
 
         try:

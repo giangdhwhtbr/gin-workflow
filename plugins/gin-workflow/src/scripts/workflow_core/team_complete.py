@@ -61,14 +61,14 @@ def complete(root: Path, team: TeamConfig, member: Member, epic: str) -> dict[st
             plan, number = found[0], found[1]
             topics.add(team_pending.topic_of(plan))
             try:
-                repo_dir, _entry = team_beads._track_repo(root, team_beads.track_of(child)[2])
+                repo_dir, _entry = team_beads.track_repo(root, team_beads.track_of(child)[2])
             except team_beads.SyncConflict as conflict:
                 missing.append(f"{child['id']}: {conflict}")
                 continue
             key = (plan, str(repo_dir))
             if key not in merged:
                 merged[key] = team_host.merged_with_text(team.host, plan, repo_dir)
-            pr = next((pr for pr in merged[key] if team_beads._delivers(pr.body, plan, number)), None)
+            pr = next((pr for pr in merged[key] if team_beads.delivers(pr.body, plan, number)), None)
             if pr is None:
                 missing.append(f"{child['id']} ({plan}#{number}): no merged pull request lists it")
             elif pr.url not in pull_requests:

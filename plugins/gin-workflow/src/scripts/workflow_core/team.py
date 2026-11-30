@@ -244,7 +244,7 @@ _READS = re.compile(r"^-\s*(?:\*\*)?Reads(?:\*\*)?:\s*(.*)$")
 _FILES_LABEL = re.compile(r"^(-\s*)?(?:\*\*)?Files(?:\*\*)?:(?:\*\*)?\s*(.*)$")
 _VERB = re.compile(r"^(?:Create|Modify|Test|Delete)\b:?\s*")
 _PATH = re.compile(r"`([^`\s]+)`")
-_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _LANE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _IMPLICIT_LANE = re.compile(r"t\d+")
 _LANES_HEADING = "## Lanes"
@@ -300,7 +300,7 @@ def plan_tracks(path: Path, text: str | None = None) -> list[Track]:
                                 tuple(dict.fromkeys(current["reads"])), current["lane"]))
 
     for line in (Path(path).read_text(encoding="utf-8") if text is None else text).splitlines():
-        opener = _FENCE.match(line)
+        opener = FENCE.match(line)
         if fence:
             fence = "" if line.strip() == fence else fence
             continue
@@ -359,7 +359,7 @@ def plan_lanes(path: Path, text: str | None = None) -> list[Lane]:
                               current["repo"], tuple(current["depends"])))
 
     for line in (Path(path).read_text(encoding="utf-8") if text is None else text).splitlines():
-        opener = _FENCE.match(line)
+        opener = FENCE.match(line)
         if fence:
             fence = "" if line.strip() == fence else fence
             continue

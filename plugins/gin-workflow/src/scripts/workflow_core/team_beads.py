@@ -273,7 +273,7 @@ def _lane_targets(root: Path, issue: Mapping[str, Any],
     return [dict(issue), *sorted(others, key=lambda row: (_lane(row) or ("", 0))[1])]
 
 
-def _lane_key(issue: Mapping[str, Any], bead: str) -> str:
+def lane_key(issue: Mapping[str, Any], bead: str) -> str:
     """The worktree id of the bead's lane: `<epic>-<lane>` for a named lane, else the bead id."""
     found, epic = _lane(issue), issue.get("parent")
     return f"{epic}-{found[2]}" if found and found[3] and epic else bead
@@ -290,7 +290,7 @@ def default_branch(repo: Path, entry: workspace.Repo | None) -> str:
     return head.removeprefix("origin/") or "main"
 
 
-def _track_repo(root: Path, repo: str | None) -> tuple[Path, workspace.Repo | None]:
+def track_repo(root: Path, repo: str | None) -> tuple[Path, workspace.Repo | None]:
     """The track's repository: the cloned, workable workspace child its `Repo:` names, else `root`."""
     if repo in (None, "."):
         return root, None
@@ -312,7 +312,7 @@ def _track_place(root: Path, track: tuple[str, int, str | None],
     """(repository, workspace entry or None, branch `feat/<topic>-<lane>`); refuses a `Repo:` or a branch name git
     would not accept, so claim can check both before the lease."""
     topic, _number, repo = track
-    repo_dir, entry = _track_repo(root, repo)
+    repo_dir, entry = track_repo(root, repo)
     branch = f"feat/{topic}-{lane}"
     try:
         worktrees._git(repo_dir, "check-ref-format", "--branch", branch)
@@ -382,7 +382,7 @@ def track_worktree(root: Path, team: TeamConfig, issue: Mapping[str, Any], bead:
     if track is None or lane is None:
         return None
     repo_dir, entry, branch = _track_place(root, track, lane)
-    key = _lane_key(issue, bead)
+    key = lane_key(issue, bead)
     try:
         target = worktrees._target(repo_dir, key, root)
         if target.exists():
@@ -642,7 +642,7 @@ def handoff(root: Path, team: TeamConfig, member: Member, bead: str, *, email: s
     if team.beads_remote:
         sync(root)
     issue = _show(root, bead)
-    path = _track_worktree(root, _lane_key(issue, bead), bead, worktree)
+    path = _track_worktree(root, lane_key(issue, bead), bead, worktree)
     try:
         dirty = worktrees._git(path, "status", "--porcelain")
     except RuntimeError as error:
@@ -704,7 +704,7 @@ def takeover(root: Path, team: TeamConfig, member: Member, bead: str, *, branch:
         sync(root)
     issue = _show(root, bead)
     track = track_of(issue)
-    repo_dir, entry = _track_repo(root, track[2] if track else None)
+    repo_dir, entry = track_repo(root, track[2] if track else None)
     if entry is None and git_dir != common:
         raise SyncConflict("run gin team takeover from the main checkout, not a linked worktree")
     branch = branch or str(handoff_of(issue).get("branch") or "")
@@ -718,7 +718,7 @@ def takeover(root: Path, team: TeamConfig, member: Member, bead: str, *, branch:
         raise SyncConflict(f"invalid branch name {branch!r} in the handoff metadata: {error}") from error
     if entry is not None:  # a workspace child's ledger lives on the parent's branch: read its latest state
         _pull_ledger_branch(root)
-    key = _lane_key(issue, bead)
+    key = lane_key(issue, bead)
     try:
         worktrees._git(repo_dir, "fetch", "origin", branch)
         path = worktrees.checkout(repo_dir, key, branch, root)
@@ -748,7 +748,7 @@ def _tracks_in(body: str) -> tuple[str, set[int]]:
     return (plan.group(1) if plan else ""), numbers
 
 
-def _delivers(body: str, plan: str, number: int) -> bool:
+def delivers(body: str, plan: str, number: int) -> bool:
     named, numbers = _tracks_in(body)
     return named == plan and number in numbers
 
@@ -769,7 +769,7 @@ def _blocking_repo(root: Path, plan: str, number: int) -> tuple[Path, str | None
     track = next((track for track in tracks if track.number == number), None)
     if track is None:
         raise SyncConflict(f"track {number} is not in {plan}")
-    return (_track_repo(root, track.repo)[0], track.repo) if track.repo else (root, ".")
+    return (track_repo(root, track.repo)[0], track.repo) if track.repo else (root, ".")
 
 
 def deps(root: Path, team: TeamConfig) -> dict[str, Any]:
@@ -792,7 +792,7 @@ def deps(root: Path, team: TeamConfig) -> dict[str, Any]:
             else:
                 repo_dir, repo = _blocking_repo(root, plan, int(target))
                 found = next((pr for pr in merged_with_text(team.host, plan, repo_dir)
-                              if _delivers(pr.body, plan, int(target))), None)
+                              if delivers(pr.body, plan, int(target))), None)
                 prs = [found] if found else []
         except SyncConflict as error:
             waiting.append(issue["id"])
@@ -836,14 +836,14 @@ def _lane_delivered(root: Path, team: TeamConfig, plan: str, lane: str,
     if not tracks:
         raise SyncConflict(f"lane {lane} has no track bead yet")
     repo = (track_of(tracks[0])[2] or ".") if workspace.locate(root).workspace is not None else None
-    repo_dir = _track_repo(root, None if repo in (None, ".") else repo)[0]
+    repo_dir = track_repo(root, None if repo in (None, ".") else repo)[0]
     merged: dict[str, list[Any]] = {}
     prs: list[Any] = []
     for row in tracks:
         path, number = _lane(row)[0], _lane(row)[1]
         if path not in merged:
             merged[path] = merged_with_text(team.host, path, repo_dir)
-        found = next((pr for pr in merged[path] if _delivers(pr.body, path, number)), None)
+        found = next((pr for pr in merged[path] if delivers(pr.body, path, number)), None)
         if found is None:
             return [], repo
         if all(pr.url != found.url for pr in prs):
@@ -865,7 +865,7 @@ def _reach_reason(root: Path, here: str | None, repo: str | None, commit: str, c
         if top and _has_commit(Path(top), commit):
             return ""
         return f"fetch/rebase onto the plan's integration branch to include {commit}"
-    repo_dir, entry = _track_repo(root, None if repo == "." else repo)
+    repo_dir, entry = track_repo(root, None if repo == "." else repo)
     branch = default_branch(repo_dir, entry)
     ref = f"refs/remotes/origin/{branch}"
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=repo_dir, capture_output=True,

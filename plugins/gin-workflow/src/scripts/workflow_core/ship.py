@@ -28,7 +28,7 @@ from .hooks import status_report
 from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
-from .team import (_FENCE, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane, plan_tracks,
+from .team import (FENCE, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane, plan_tracks,
                    team_for_repo, valid_lane)
 from .workspace import Workspace
 from .worktrees import cleanup as remove_track_worktree
@@ -131,7 +131,7 @@ def _integration(plan: Path | None) -> dict[str, str]:
     inside = False
     fence = ""
     for line in (plan.read_text(encoding="utf-8").splitlines() if plan is not None else ()):
-        opener = _FENCE.match(line)
+        opener = FENCE.match(line)
         if fence:
             fence = "" if line.strip() == fence else fence
         elif opener:
@@ -275,7 +275,7 @@ def _plan_repositories(space: Workspace, main_root: Path, workflow_id: str, plan
                                 if track.repo))
     for path in found:
         try:
-            team_beads._track_repo(space.root, path)
+            team_beads.track_repo(space.root, path)
         except team_beads.SyncConflict as error:
             raise ShipError(str(error), f"gin workspace clone {path}, then run gin ship again") from error
     return found
@@ -311,7 +311,7 @@ def _deliverable(context: Context) -> list[tuple[int, str, str, str]]:
                             "sign in to the host CLI, then run the same gin ship command again") from error
         context.found["deliverable"] = sorted(
             (track[1], str(bead.get("id")), track[0], str(bead.get("title") or "")) for track, bead in closed
-            if not any(team_beads._delivers(pr.body, track[0], track[1]) for pr in merged[track[0]]))
+            if not any(team_beads.delivers(pr.body, track[0], track[1]) for pr in merged[track[0]]))
     return context.found["deliverable"]
 
 
@@ -320,7 +320,7 @@ def _lane_checkout(context: Context) -> Path:
     if not context.lane_repository:
         return context.worktree
     try:
-        return team_beads._track_repo(context.space.root, context.lane_repository)[0]
+        return team_beads.track_repo(context.space.root, context.lane_repository)[0]
     except team_beads.SyncConflict as error:
         raise ShipError(str(error), f"gin workspace clone {context.lane_repository}, then run gin ship again") from error
 
@@ -592,7 +592,7 @@ def _lane_refs(context: Context) -> list[str]:
         if found is None or found[2] in (None, ".") or not lane_branch:
             continue
         try:
-            checkout, entry = team_beads._track_repo(context.space.root, found[2])
+            checkout, entry = team_beads.track_repo(context.space.root, found[2])
         except team_beads.SyncConflict:
             continue  # trace reports the child it cannot list
         default = team_beads.default_branch(checkout, entry)
@@ -799,7 +799,7 @@ def _uncommitted(roots: Sequence[Path]) -> StepResult:
 
 def clean_tree(context: Context) -> StepResult:
     """`merge`, `pr`, `close`: nothing uncommitted in the worktree, the main checkout, or a child repository."""
-    children = [team_beads._track_repo(context.space.root, path)[0] for path in context.repositories]
+    children = [team_beads.track_repo(context.space.root, path)[0] for path in context.repositories]
     if context.lane and context.space is not None:
         lane = _lane_context(context)
         children += [lane.worktree, lane.main_root]
@@ -1191,7 +1191,7 @@ def _remove_lane_worktree(context: Context) -> tuple[list[str], list[str], str, 
 def _lane_key(context: Context) -> str:
     """The worktree id of the lane: `<epic>-<lane>`, or the bead id for a lane without a `Lane:` line."""
     track = _lane_tracks(context)[0]
-    return team_beads._lane_key({**track, "parent": context.epic}, str(track.get("id")))
+    return team_beads.lane_key({**track, "parent": context.epic}, str(track.get("id")))
 
 
 def _open_lane_tracks(context: Context) -> list[str]:
@@ -1499,13 +1499,13 @@ def _team_create(context: Context, branch: str, title: str | None, body: str | N
     team/references/hosts.md and their CLI help; the tests run GitHub's and GitLab's through fake CLIs only."""
     host = context.team.host
     if host == "codecommit":
-        from .hosts.codecommit import _console
+        from .hosts.codecommit import console_url
 
-        region, repo = adapter(host)._origin(context.worktree)
+        region, repo = adapter(host).origin(context.worktree)
 
         def console(out: str) -> str:
             number = (json.loads(out or "{}").get("pullRequest") or {}).get("pullRequestId")
-            return _console(region, repo, str(number)) if number else ""
+            return console_url(region, repo, str(number)) if number else ""
 
         return (["codecommit", "create-pull-request", "--output", "json", "--region", region,
                  "--title", title or _team_title(context),
@@ -1792,7 +1792,7 @@ def _prove_merge(context: Context) -> tuple[StepResult, Path | None]:
 def _child(context: Context, path: str) -> Context:
     """The context of one child repository of a workspace: its checkout, its `feat/<topic>`, and its default branch;
     the events and the track worktrees stay with the parent."""
-    checkout, entry = team_beads._track_repo(context.space.root, path)
+    checkout, entry = team_beads.track_repo(context.space.root, path)
     checkout = checkout.resolve()
     return replace(context, main_root=checkout, worktree=checkout, branch=_feature(context),
                    base=team_beads.default_branch(checkout, entry), space=None, sdd=False, ledger=False,
