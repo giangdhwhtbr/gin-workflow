@@ -129,7 +129,7 @@ def _integration(plan: Path | None) -> dict[str, str]:
     """`Branch` and `Base` of the plan's `## Integration` section; fenced code is skipped."""
     found: dict[str, str] = {}
     inside = False
-    fences: list[str] = []
+    fences: list[tuple[str, str]] = []
     for line in (plan.read_text(encoding="utf-8").splitlines() if plan is not None else ()):
         if _fence_line(fences, line):
             continue

@@ -81,7 +81,7 @@ def _track_fields(text: str) -> list[dict[str, str]]:
     each item on its own line, a continuation joined to the line before it."""
     sections: list[dict[str, str]] = []
     current: dict[str, str] | None = None
-    fences: list[str] = []
+    fences: list[tuple[str, str]] = []
     open_label: tuple[str, int] | None = None  # label and indent of the value being continued
     for line in text.splitlines():
         if _fence_line(fences, line):
@@ -114,11 +114,11 @@ def _workers_mode(text: str) -> tuple[str, str | None]:
     """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`, and the
     diagnostic when it is neither `sequential` nor `parallel`; `""` and no diagnostic when there is no such value."""
     block: list[str] | None = None
-    fences: list[str] = []
+    fences: list[tuple[str, str]] = []
     for line in text.splitlines():
         step = _fence_line(fences, line)
         if step == "open" and len(fences) == 1:
-            block = [] if line.strip()[len(fences[0]):].strip() == "yaml" else None
+            block = [] if fences[0][1] == "yaml" else None
         elif step == "close" and not fences:
             if block is not None and any(item.strip() == "execution_strategy:" for item in block):
                 mode = _mode_in(block)

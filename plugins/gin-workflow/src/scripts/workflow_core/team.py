@@ -285,26 +285,34 @@ def _listed_paths(text: str) -> list[str]:
     return paths
 
 
-def _fence_line(fences: list[str], line: str) -> str:
-    """Advance `fences`, the stack of open fence runs, past `line`: `open` when it opens a fence, `close` when it
-    closes the innermost one, `content` inside a fence, `""` outside. Inside, a run of the innermost fence's
-    character at least as long closes it when nothing follows, or, for backticks, when what follows holds a
-    backtick (prose after the closer; an info string cannot hold one); with an info string it opens a nested fence."""
+_NESTING_INFO = ("", "markdown", "md")
+
+
+def _fence_line(fences: list[tuple[str, str]], line: str) -> str:
+    """Advance `fences`, the stack of open fences as (run, info string), past `line`: `open` when it opens a fence,
+    `close` when it closes the innermost one, `content` inside a fence, `""` outside. Inside, a run of the innermost
+    fence's character at least as long closes it when nothing follows, or, for backticks, when what follows holds a
+    backtick (prose after the closer; an info string cannot hold one). A backtick run with an info string opens a
+    nested fence only inside a backtick fence whose info string is empty, `markdown`, or `md`; anywhere else it is
+    content, so a code sample quoting an unclosed fence does not swallow the rest of the plan."""
     opener = _FENCE.match(line)
+    run = opener.group(1) if opener else ""
+    rest = line.strip()[len(run):].strip()
     if not fences:
-        if opener:
-            fences.append(opener.group(1))
+        if run:
+            fences.append((run, rest))
             return "open"
         return ""
-    run = opener.group(1) if opener else ""
-    if not run or run[0] != fences[-1][0] or len(run) < len(fences[-1]):
+    top, info = fences[-1]
+    if not run or run[0] != top[0] or len(run) < len(top):
         return "content"
-    rest = line.strip()[len(run):].strip()
     if not rest or (run[0] == "`" and "`" in rest):
         fences.pop()
         return "close"
-    fences.append(run)
-    return "open"
+    if run[0] == "`" and info in _NESTING_INFO:
+        fences.append((run, rest))
+        return "open"
+    return "content"
 
 
 def plan_tracks(path: Path, text: str | None = None) -> list[Track]:
@@ -312,7 +320,7 @@ def plan_tracks(path: Path, text: str | None = None) -> list[Track]:
     skipped. `text` is the plan's content when it is not read from `path`."""
     tracks: list[Track] = []
     current: dict[str, Any] | None = None
-    fences: list[str] = []
+    fences: list[tuple[str, str]] = []
     files_indent: int | None = None  # indent of the open Files label; -1 when the label is not a list item
 
     def close() -> None:
@@ -369,7 +377,7 @@ def plan_lanes(path: Path, text: str | None = None) -> list[Lane]:
     lanes: list[Lane] = []
     current: dict[str, Any] | None = None
     inside = False
-    fences: list[str] = []
+    fences: list[tuple[str, str]] = []
 
     def close() -> None:
         if current is not None:

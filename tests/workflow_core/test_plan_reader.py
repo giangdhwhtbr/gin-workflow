@@ -223,6 +223,15 @@ class FieldTests(unittest.TestCase):
                   + WorkersModeTests().strategy("sequential"))
         self.assertEqual("sequential", read(plan(track(1, "- Dependencies: none"), strategy=nested)).workers_mode)
 
+    def test_only_a_markdown_or_bare_backtick_fence_nests(self):
+        cases = {"python": ["```python", 'PLAN = """', "```yaml", "x", '"""', "```"],
+                 "tilde": ["~~~", "~~~ foo", "~~~"]}
+        for name, block in cases.items():
+            with self.subTest(fence=name):
+                doc = read(plan(track(1, "- **Steps**:", *block, "- **Acceptance criteria**: one."),
+                                track(2, "- **Acceptance criteria**: two.")))
+                self.assertEqual([(1, "one."), (2, "two.")], [(spec.number, spec.acceptance) for spec in doc.tracks])
+
     def test_lanes_are_the_ones_plan_lanes_returns(self):
         text = plan("## Lanes\n\n### Lane api\n\n- Owner: backend\n- Area: api\n\n", track(1, "- Dependencies: none"))
         self.assertEqual(plan_lanes(PATH, text), list(read(text).lanes))
@@ -297,7 +306,9 @@ class RepositoryPlansTests(unittest.TestCase):
         for path in sorted((REPOSITORY / ".planning" / "plans").iterdir()):
             text = path.read_text(encoding="utf-8")
             labelled = acceptance_lines(text)
-            for spec in read_plan(path, text).tracks:
+            tracks = read_plan(path, text).tracks
+            self.assertLessEqual(labelled, {spec.number for spec in tracks}, path.name)
+            for spec in tracks:
                 if spec.number in labelled:
                     self.assertTrue(spec.acceptance, f"{path.name}: Track {spec.number}")
 
