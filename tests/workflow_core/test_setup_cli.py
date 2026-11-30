@@ -670,6 +670,38 @@ class SetupCliTests(unittest.TestCase):
             self.assertIn("closed-bead", payload["checks_details"]["review_ledgers"]["stale_beads"])
             self.assertTrue(any("review-ledger.py cleanup --all-closed" in action for action in payload["actions"]))
 
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_doctor_review_ledger_check_makes_a_bounded_number_of_bd_calls(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as bin_directory:
+            repository = Path(directory)
+            subprocess.run(["git", "init"], cwd=repository, check=True, capture_output=True)
+            ids = [f"bead-{n}" for n in range(5)]
+            for bead_id in ids:
+                review_dir = repository / ".planning" / "reviews" / bead_id
+                review_dir.mkdir(parents=True)
+                (review_dir / "review.json").write_text(json.dumps({"review_state": "draft", "repositories": []}))
+            log = Path(bin_directory) / "calls.log"
+            listing = json.dumps([{"id": i, "status": "closed"} for i in ids])
+            stub = Path(bin_directory) / "bd"
+            stub.write_text(
+                "#!/bin/sh\n"
+                f'echo "$1" >> "{log}"\n'
+                f"if [ \"$1\" = list ]; then echo '{listing}'; fi\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"}
+            # init records the bd it finds, so it runs with the stub on PATH too
+            self.run_cli(repository, "init", "--approve", "--non-interactive", env=env)
+            log.write_text("")
+            result = self.run_cli(repository, "doctor", env=env)
+            self.assertEqual(0, result.returncode, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(5, payload["checks_details"]["review_ledgers"]["stale_count"])
+            verbs = log.read_text().split()
+            self.assertEqual(1, verbs.count("list"))
+            self.assertNotIn("show", verbs)
+
 
     def test_init_writes_agents_block_and_claude_import(self):
         with tempfile.TemporaryDirectory() as directory:

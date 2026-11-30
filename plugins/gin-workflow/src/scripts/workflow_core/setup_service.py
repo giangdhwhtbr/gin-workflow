@@ -559,7 +559,7 @@ def doctor(repository: Path, *, current: Path | None = None, **_: Any) -> dict[s
     if planning_dir.is_dir():
         try:
             from review_ledger.cleanup import cleanup_review_ledgers
-            preview = cleanup_review_ledgers(root, all_closed=True, dry_run=True)
+            preview = cleanup_review_ledgers(root, all_closed=True, dry_run=True, remote=False)
             stale_cleaned = preview.get("cleaned", [])
             stale_count = len(stale_cleaned)
             if stale_count > 0:
