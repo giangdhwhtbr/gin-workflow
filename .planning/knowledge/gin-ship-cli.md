@@ -16,6 +16,7 @@ Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-s
 - `check` is read-only with one exception: `review-ledger.py validate --in-history` can fetch `refs/gin/review/<bead>` from origin (`review_ledger/git_adapter.py`). A first read on a fresh markdown task store also creates `.planning/tasks/.gitignore`.
 - With parallel worktrees a track's ledger lives only on its track branch until the track merges into `feat/<topic>`, so the ledger is validated in the track worktree. Outside Beads, `review-ledger.py cleanup --bead-id` deletes nothing: it learns the bead status only from `bd show` or `.beads/issues.jsonl`.
 - A standalone bead records no branch in `orchestration.ready`. After cleanup deletes a branch not named `feat/<bead>`, `close` cannot tie a commit to it and names `gin record shipped`.
+- In team mode `gin ship` closes no bead and writes no `[gin ship]` comment (`_team_close_out` in `ship.py`): the epic stays open for `gin team complete`, and only `close` runs the team sync (`TEAM_CLOSE_STEPS`).
 - `team_host.pr_for_branch` never fills `head_sha`; only `fetch_pr` returns the head commit.
 - `gin team complete` and `gin team deps` count any merged pull request in the track's repository that carries `Plan:` and `Tracks:` as delivery, so the parent's `feat/<topic>` pull request in team mode must not carry a `Tracks:` line. `gin specs trace --ref` accepts only child repository paths, so lane refs apply only to team mode in a workspace.
 - `WorkflowEvent.create` derives the event id from type, workflow, task, and payload: an identical later event is deduplicated and its timestamp lost.
@@ -26,6 +27,7 @@ Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-s
   - `git branch -d` accepts a branch merged into its upstream even when HEAD does not contain it, so lane cleanup tests push the lane branch with `-u`.
   - To review a ledger again after approval, release the reviewer's lease first (`release-lease --lease-id <last lease_id in review.json>`); `checkpoint` then moves it to review-requested (`review_again` helper).
   - `test_skill_routing.py` and `test_token_budget.py` pin shapes of the ship skill: a line with `may touch only` naming `.planning/knowledge/` after ``reconcile knowledge per `learn` `` and before a line starting `4. Present`; exactly one `project.team` line; at most two lowercase `sdd` lines; `--confirm discard` once after `typed`.
+  - No test pins the text of the `## ship` sections of `skills/sdd/SKILL.md` and `skills/team/SKILL.md`: the tests pin section titles, the 6,000-character limit of `sdd/SKILL.md`, and phrases of `## review`, `## discuss`, and `## plan` (`test_token_budget.py`, `test_skill_routing.py`). A change to those sections needs a reviewer to compare them with `_parser()` and the steps in `ship.py` (`gin-workflow-0v44`; references of the team skill: `gin-workflow-1ls4`).
 - Tooling: `gin task update --notes` replaces the notes, `--append-notes` keeps them. `gin docs check` takes explicit paths; in zsh split an unquoted `$(git diff --name-only)` with `${=files}`.
 
 **References**
