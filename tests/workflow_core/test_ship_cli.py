@@ -940,7 +940,8 @@ class TestMerge(ShipMergeCase):
         code, out, _ = self.merge()
         self.assertEqual(1, code, out)
         self.assertIn("failed branch: HEAD is on main", out)
-        self.assertIn("cause: feat/login does not exist", out)
+        self.assertIn("cause: feat/login-t1 holds commits", out)
+        self.assertNotIn("gin ship close", self.line(out, "next:"))
         self.assertFalse(self.has("main", "src/t1.py"))
         self.assertEqual("open", self.bead(EPIC)["status"])
         code, out, _ = self.ship("close", "--evidence", git(self.root, "rev-parse", "main"))
@@ -1773,6 +1774,7 @@ class TestClose(ShipCloseCase):
         self.assertEqual(before, self.snapshot())
 
     def test_close_gone_branch_with_the_local_merge_resumes(self):
+        self.track_worktree(1)  # merged by the run, and its branch stays
         self.write("src/late.py", "# written after the workflow started\n")
         self.commit("feat: late")
         steps = ship.MERGE_STEPS[:-1]  # a run of merge that stopped after cleanup deleted the branch
@@ -1786,6 +1788,28 @@ class TestClose(ShipCloseCase):
         self.assertEqual(0, code, out)
         self.assertEqual(("closed", f"shipped: {merged}"),
                          tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
+
+    def test_gone_branch_names_an_abandoned_track_branch(self):
+        self.write("src/late.py", "# written after the workflow started\n")
+        self.commit("feat: late")
+        git(self.root, "worktree", "remove", "--force", str(self.track_worktree(2)))  # an abandoned attempt
+        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": ship.MERGE_STEPS[:-1]}), \
+                mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
+            code, out, _ = self.merge()
+        self.assertEqual(0, code, out)
+        merged = git(self.root, "rev-parse", "main")
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/login"))
+        cause = f"cause: feat/login-t2 holds commits {merged[:12]} does not contain"
+        for run, argv in ((self.merge, ()), (self.close, ("--evidence", merged))):
+            code, out, _ = run(*argv)
+            self.assertEqual(1, code, out)
+            self.assertIn(cause, out)
+            self.assertIn("git branch -D feat/login-t2", self.line(out, "next:"))
+            self.assertEqual("open", self.bead(EPIC)["status"])
+        git(self.root, "branch", "-D", "feat/login-t2")
+        code, out, _ = self.close("--evidence", merged)
+        self.assertEqual(0, code, out)
+        self.assertEqual(f"shipped: {merged}", self.bead(EPIC)["close_reason"])
 
     def test_close_gone_branch_with_its_merged_pull_request(self):
         merged = self.merged_on_the_host()

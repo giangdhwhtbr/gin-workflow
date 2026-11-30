@@ -584,6 +584,19 @@ class TestWorkspaceClose(WorkspaceCase):
         self.assertEqual(f"shipped: apps/web:{commits['apps/web']}, services/api:{commits['services/api']}, "
                          f"parent:{self.merges[self.root][0]}", self.bead(EPIC)["close_reason"])
 
+    def test_workspace_close_names_the_branch_a_repository_cleanup_left(self):
+        api = self.children["services/api"]
+        _, head, url, _ = self.merges[api]
+        git(api, "reset", "-q", "--hard", "HEAD^")
+        git(api, "merge", "--squash", "-q", "feat/login")
+        git(api, "commit", "-q", "-m", "feat: login (#1)")
+        self.merges[api] = (git(api, "rev-parse", "HEAD"), head, url, "merged")
+        code, payload = self.close()
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "repositories cleanup")
+        self.assertEqual("warn", step["status"])
+        self.assertEqual("services/api: git branch -D feat/login", step["next"])
+
     def test_workspace_close_changes_nothing_until_every_repository_is_proved(self):
         api = self.children["services/api"]
         commit, head, url, _ = self.merges[api]

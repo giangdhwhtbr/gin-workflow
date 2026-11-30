@@ -872,10 +872,11 @@ def _workflow_start(context: Context) -> float | None:
     return max(times) if times else None
 
 
-def _merged_by_reflog(context: Context, feature: str) -> str:
-    """The newest reflog entry of the base that records the merge of the deleted feature branch, made after the
-    workflow started, so an older merge of a branch with the same name never counts. "" when its commit lacks a
-    `<feature>-t<N>` branch that still exists: a fast-forward of the plan merged no track."""
+def _reflog_merge(context: Context, feature: str) -> tuple[str, str]:
+    """(the commit, the track branch it lacks) of the newest reflog entry of the base that records the merge of the
+    deleted feature branch, made after the workflow started, so an older merge of a branch with the same name never
+    counts; ("", "") without one. The track branch is the first `<feature>-t<N>` branch that still exists and is not
+    in the commit, "" when there is none: a fast-forward of the plan merged no track."""
     entries = (f"merge {feature}:", f"commit (merge): Merge branch '{feature}'")
     start = _workflow_start(context)
     log = _git(context.main_root, "log", "-g", "--date=unix", "--format=%H %gd %gs", f"refs/heads/{context.base}")
@@ -885,9 +886,30 @@ def _merged_by_reflog(context: Context, feature: str) -> str:
         # The reflog counts whole seconds: an entry in the second the workflow started counts.
         if subject.startswith(entries) and when.isdigit() and (start is None or int(when) >= int(start)):
             tracks = _git(context.main_root, "for-each-ref", "--format=%(refname:short)", f"--no-merged={commit}",
-                          f"refs/heads/{feature}-t*").stdout.split()
-            return "" if any(re.fullmatch(rf"{re.escape(feature)}-t\d+", track) for track in tracks) else commit
-    return ""
+                          f"refs/heads/{feature}-t*")
+            if tracks.returncode:
+                raise ShipError(f"git for-each-ref failed in {context.main_root}: {tracks.stderr.strip()}")
+            pattern = re.compile(rf"{re.escape(feature)}-t\d+")
+            return commit, next((track for track in tracks.stdout.split() if pattern.fullmatch(track)), "")
+    return "", ""
+
+
+def _merged_by_reflog(context: Context, feature: str) -> str:
+    """The commit of `_reflog_merge`; "" while it lacks a track branch."""
+    commit, lacks = _reflog_merge(context, feature)
+    return "" if lacks else commit
+
+
+def _lacks_track(context: Context, name: str, detail: str, feature: str, evidence: str = "") -> StepResult | None:
+    """The failure of step `name` when the reflog records the merge of the deleted feature branch, as the commit
+    `evidence` when given, and that commit lacks a track branch that still exists; None otherwise."""
+    commit, lacks = _reflog_merge(context, feature)
+    if not lacks or evidence not in ("", commit):
+        return None
+    return StepResult(name, "failed", detail, cause=f"{lacks} holds commits {commit[:12]} does not contain",
+                      next=f"git branch -D {lacks} when it is abandoned, then run gin ship {context.subcommand} "
+                           f"again; when its work is needed, merge {lacks} into {context.base}, then "
+                           f"{_by_hand(context)}")
 
 
 def merge_commit(context: Context) -> str:
@@ -926,8 +948,9 @@ def _on_feature(context: Context, subcommand: str) -> StepResult:
         return StepResult("branch", "ok", feature)
     if subcommand == "merge" and feature != context.base and not _exists(context.main_root, feature):
         # The feature branch is gone: a run of merge removed it, or it never existed. Only close can finish the work.
-        return StepResult("branch", "failed", f"HEAD is on {context.branch}", cause=f"{feature} does not exist",
-                          next="gin ship close --evidence <merge commit>")
+        return _lacks_track(context, "branch", f"HEAD is on {context.branch}", feature) or StepResult(
+            "branch", "failed", f"HEAD is on {context.branch}", cause=f"{feature} does not exist",
+            next="gin ship close --evidence <merge commit>")
     if feature == context.base:
         return StepResult("branch", "failed", f"HEAD is on the base {context.base}",
                           cause="the feature branch is unknown",
@@ -1705,9 +1728,10 @@ def _outside_the_merge(context: Context, feature: str, commit: str, hosted: team
                          "wait until the host reports it, then run gin ship close again")
     if not tip:
         if hosted is None and not _gone_branch_merge(context, feature, commit):
-            return _unproven(f"{commit[:12]} is not shown to merge {feature}",
-                             f"{feature} is gone, and neither the reflog of {context.base} nor its merged pull "
-                             "request names that commit", _by_hand(context))
+            detail = f"{commit[:12]} is not shown to merge {feature}"
+            return _lacks_track(context, "merged", detail, feature, commit) or _unproven(
+                detail, f"{feature} is gone, and neither the reflog of {context.base} nor its merged pull request "
+                        "names that commit", _by_hand(context))
         return None
     if _git(root, "merge-base", "--is-ancestor", tip, commit).returncode and not (hosted and hosted.head_sha == tip):
         return _unproven(f"{feature} holds commits the merge does not contain",
@@ -1838,6 +1862,7 @@ def _each_repository(context: Context, name: str, steps: Sequence[Step], outcome
     steps `after`, which finish what a stopped run left."""
     finished: list[str] = []
     lines: list[str] = []
+    remedies: list[str] = []
     warned = False
     for path in context.repositories:
         child = _child(context, path)
@@ -1857,7 +1882,9 @@ def _each_repository(context: Context, name: str, steps: Sequence[Step], outcome
         lines += [f"{path}: already done: {_feature(child)} is merged into {child.base} at {commit}"] if commit else []
         lines += [f"{path}: {result.name}: {result.detail}" for result in results
                   if result.name in ("merge", "open", "cleanup") or result.status == "warn"]
-    return StepResult(name, "warn" if warned else "ok", "\n".join(lines) or "no child repository has tracks")
+        remedies += [f"{path}: {result.next}" for result in results if result.next]
+    return StepResult(name, "warn" if warned else "ok", "\n".join(lines) or "no child repository has tracks",
+                      next="; ".join(remedies))
 
 
 def repositories(context: Context) -> StepResult:

@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from .specs import REQ_ID
-from .team import Lane, Track, _FENCE, _TRACK, plan_lanes, plan_tracks
+from .team import Lane, Track, FENCE, _TRACK, plan_lanes, plan_tracks
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,7 @@ def _track_fields(text: str) -> list[dict[str, str]]:
     fence = ""
     open_label: tuple[str, int] | None = None  # label and indent of the value being continued
     for line in text.splitlines():
-        opener = _FENCE.match(line)
+        opener = FENCE.match(line)
         if fence:
             fence = "" if line.strip() == fence else fence
             continue
@@ -120,7 +120,7 @@ def _workers_mode(text: str) -> tuple[str, str | None]:
     block: list[str] | None = None
     fence = ""
     for line in text.splitlines():
-        opener = _FENCE.match(line)
+        opener = FENCE.match(line)
         if fence:
             if line.strip() != fence:
                 if block is not None:

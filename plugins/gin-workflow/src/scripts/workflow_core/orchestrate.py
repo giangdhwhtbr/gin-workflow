@@ -45,7 +45,7 @@ from .project_detect import detect_project
 from .routes import resolve
 from .specs import (CHANGE_FILES, SpecsError, design_doc, find_change, line_value, render, sdd_config, shown,
                     template_text)
-from .team import (_FENCE, _LANE_HEADING, _LANES_HEADING, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
+from .team import (FENCE, _LANE_HEADING, _LANES_HEADING, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
                    check_plan_repos, current_member, git_email, lead_plan, plan_lane, plan_lanes, require_member,
                    team_for_repo)
 from .team_pending import lane_bead, topic_of, track_lane
@@ -268,7 +268,7 @@ def _lane_scopes(text: str) -> dict[str, str]:
     scopes: dict[str, str] = {}
     name, inside, fence = None, False, ""
     for line in text.splitlines():
-        opener = _FENCE.match(line)
+        opener = FENCE.match(line)
         if fence:
             fence = "" if line.strip() == fence else fence
         elif opener:
