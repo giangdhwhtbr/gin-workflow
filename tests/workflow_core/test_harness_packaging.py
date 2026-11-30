@@ -405,11 +405,13 @@ class HarnessPackagingTests(unittest.TestCase):
         self.assertLess(resume.index("finish the review first"), resume.index("/gin:workflow"))
         self.assertLess(resume.index("/gin:workflow"), resume.index("selects `ship`"))
 
-    def test_t8_bounded_defect_orchestrates_before_execute(self):
+    def test_t8_bounded_defect_plan_orchestrates_before_execute(self):
         guide = (ROOT / "docs/guides/use-cases.md").read_text(encoding="utf-8")
         defect = guide[guide.index("## Bounded defect"):guide.index("## Large multi-track change")]
-        self.assertIn("/gin:orchestrate", defect)
-        self.assertLess(defect.index("/gin:orchestrate"), defect.index("/gin:execute"))
+        self.assertNotIn("/gin:orchestrate", defect)
+        self.assertLess(defect.index("/gin:plan"), defect.index("/gin:execute"))
+        multi = guide[guide.index("## Large multi-track change"):]
+        self.assertIn("`gin orchestrate`, run by `/gin:plan`", multi)
         self.assertLess(defect.index("debugging"), defect.index("/gin:plan"))
 
     def test_t8_provider_routing_documents_portable_and_local_boundaries(self):

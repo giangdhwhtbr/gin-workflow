@@ -8,13 +8,13 @@ Epic `gin-workflow-roadmap-pipeline` (2026-11-08). `/gin:roadmap` waited for the
 - Integration point: working day floor(0.75 * N), N = working days from `start` to `end` inclusive, `start` is day 1, 0 falls back to `start`. It lives only in the roadmap file (`Spec ready by:`, `Integration point:` with Integrates, Flags on, E2E scope, Exit criteria); milestone metadata and an `after_integration` warning were deferred.
 - Load bound: in team mode the member count of the scarcest role group the adopted epics need (role group = first token of the role name before `_`), times the working days; otherwise the lane count times the working days. The skill never asks the team composition.
 - `gin milestone show/list` read `requirement.confirmed` events from `.agent-workflow/runtime/events.jsonl` of the main checkout (`milestone_cli._confirmed`) and pass the ids to the pure scheduler: rows carry `spec_confirmed`, and `spec_not_ready` fires for an open epic in a `scheduled` or `active` milestone without a confirmed spec. An unreadable log prints one stderr warning, sets `spec_confirmed` to null, and exits 0.
-- `templates/task.md` (label lines `Plan:`, `Files:`, `Route:`, `Acceptance:`, `Notes:`, no headings because gin-console renders descriptions as plain text) is what `/gin:orchestrate` uses for track beads. `epic.md` and the roadmap epic block carry `Complexity:` (`low`, `medium`, `high` plus the main driver).
+- `templates/task.md` (label lines `Plan:`, `Files:`, `Route:`, `Acceptance:`, `Notes:`, no headings because gin-console renders descriptions as plain text) is what `/gin:orchestrate` uses for track beads; since `gin-workflow-cli-orchestrate`, `gin orchestrate` renders it (`orchestrate._description`) and appends the `Plan:` key line when an override drops it. `epic.md` and the roadmap epic block carry `Complexity:` (`low`, `medium`, `high` plus the main driver).
 
 **Consequences**
 - The core plugin may not name the add-on plugins `gin-qa` or `gin-ba` anywhere under `plugins/gin-workflow/src` (`tests/gin_qa/test_packaging.py`, `tests/gin_ba/test_ba_packaging.py`); the reference says "the gin skills the team installed".
 - Roadmap `SKILL.md` is at 11,963 of 12,000 characters (`test_roadmap_skill_within_12000` now enforces it); the next addition must move text into `references/`.
 - `gin evidence run` must gate the `review-requested` transition (`&&`, not `;`), or a failed run still requests review.
-- The `Notes:` placeholder of `task.md` has no stated source in the orchestrate skill; agents fill it from leftover track text or leave it empty.
+- The `Notes:` placeholder of `task.md` is always `none` since `gin orchestrate` renders it (`orchestrate._description`); before, agents filled it from leftover track text or left it empty. See [gin-orchestrate-cli](gin-orchestrate-cli.md).
 - gin-console follow-up: `gin-console-mbi` under `gin-harness-bkd` (`external:gin-workflow:milestone-spec-readiness`).
 
 **References**

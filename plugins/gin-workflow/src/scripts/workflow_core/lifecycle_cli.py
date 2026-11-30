@@ -481,6 +481,16 @@ def _record_command(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     return result, 0
 
 
+def record_gate(repository: Path, gate: str, evidence: str, *, workflow_id: str, actor: str = "", epic: str = "",
+                start: Path | None = None) -> tuple[dict[str, Any], int]:
+    """Record one gate from code exactly as `gin record <gate>` does: the same checks, idempotency key, session
+    binding, team sharing, and epic start. `repository` is the resolved repository root; the result and exit code
+    are those of `gin record`."""
+    return _record_command(argparse.Namespace(gate=gate, evidence=[evidence], workflow_id=workflow_id, actor=actor,
+                                              epic=epic, plan=None, spec=None, scope_hash=None,
+                                              repository=Path(repository), start=start))
+
+
 def _learn_comment_warning(repo_path: Path, knowledge: Path, epic: str | None) -> str | None:
     if not epic:
         return None

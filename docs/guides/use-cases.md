@@ -21,7 +21,7 @@ A reproducible bug whose fix should stay narrow.
 1. `/gin:discuss`: confirm the symptom, the expected behavior, and what is out of scope.
 2. Diagnose with the `debugging` skill: reproduce, find the root cause, and stop if it is not isolated. Do not guess a plan.
 3. `/gin:plan`: one track with a regression test that fails before the fix.
-4. `/gin:orchestrate`, then `/gin:execute`: the regression goes red, the fix turns it green, review approves, the track closes.
+4. `/gin:execute`: the regression goes red, the fix turns it green, review approves, the track closes.
 5. `/gin:ship`.
 
 If the diagnosis widens the scope, return to `discuss`; never broaden the patch silently. A small enough fix can use the quick path instead.
@@ -32,7 +32,7 @@ A feature or migration that splits into dependent tracks, for example CSV export
 
 1. `/gin:discuss` produces the confirmed spec.
 2. `/gin:plan` gives each track its files, interfaces, test-first steps, a provider role (`backend` for A and B, `frontend` for C), and a model and effort from the model catalog with the reason for the choice.
-3. `/gin:orchestrate` creates the epic and three track tasks, then resolves every route and writes the assignment manifest only when all tracks resolve. It then adds the dependencies and creates the worktree.
+3. `gin orchestrate`, run by `/gin:plan` after approval, first checks the plan and resolves every route. Only when all checks pass does it create the epic and three track tasks, add the dependencies, write the assignment manifest, and create the track worktrees when `project.worktree` asks for them.
 4. `/gin:execute` per ready track, each at the track's model and effort, in a `gin:developer` subagent on Claude Code and Antigravity and in the session on Codex, OpenCode, and Copilot: A first; closing A makes B ready, and so on. Each track is reviewed independently before it closes.
 5. With the review ledger on, `/gin:ship` checks every ledger and any changes after review (the quality gates already ran in the git hooks), then merges or opens the pull request with your approval.
 

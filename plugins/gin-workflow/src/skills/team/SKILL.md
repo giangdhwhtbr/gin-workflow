@@ -8,7 +8,7 @@ description: Use in a lifecycle stage when `project.team.enabled` is true — me
 Applies only when `gin state --format json` reports `project.team.enabled: true`. `project.team.me` is the member behind `git config user.email`; when it is null this clone cannot record gates or claim tracks: stop and point to `/gin:team-setup`. Commands are `gin team <command>`; exit 1 means findings or a rejection to report, exit 2 means an identity, usage, or host problem to fix first. Tracks are delivered in lanes: read [references/lanes.md](references/lanes.md). In a workspace, also follow [references/workspace.md](references/workspace.md).
 
 ## Gates
-- `record` and `unblock` take the actor from the git email; omit `--actor`.
+- `record`, `unblock`, and `orchestrate` take the actor from the git email; omit `--actor`.
 - A gate with a policy in `team.approvals` (roles, `{all, any}`, `area_lead`, or `host`) is recorded with `--evidence <PR/MR URL>`; `record` checks that the PR is merged (open is fine for `ship`) and approved by a member holding a listed role, never by its author. Exit 1 lists missing approvals: report them; never switch evidence or waive a gate. `{all, any}` needs each `all` role.
 - With `host`, ask no approver: `record` and `team check` check only that the PR merged in a known repository; the host's branch protection enforces approvals.
 - `team check --gate <gate> <url>` re-verifies a teammate's gate without recording it.
@@ -23,7 +23,7 @@ When `project.team.me.technical` is false, ask only business questions (purpose,
 Each track's Metadata adds `Area: <area>`, `Lane: <lane>`, and `Owner: <member email>` (required unless `team.beads_sync` is set; reassigning a track means a new plan PR). A track's files stay inside its area; split a track that crosses areas. No file may be listed by two tracks. `team check-plan <plan>` must exit 0 before asking for approval. A plan may declare lanes their owners plan; leave `(lane <name>)` questions to them (references/lanes.md). With a `plan_approved` policy, commit only the plan on `plan/<topic>`, push, and open a PR; after it merges, record `plan-approved --evidence <pr-url>` (`--plan <path>` if it changes several). The plan PR also carries the design doc's new `Decision:` lines and, with the SDD layout, the filled `03-design.md` sections.
 
 ## orchestrate
-Track beads get `--labels track:<N>,area:<area>,lane:<lane>` and `--assignee <owner>` if the track has one. A dependency on a track of another lane is a bead titled `external: <plan path>#<N>` that blocks the dependent bead.
+`/orchestrate` runs `gin orchestrate`, which labels each track bead `track:<N>`, `area:<area>`, `lane:<lane>`, assigns its owner, and makes a cross-lane dependency wait on a bead titled `external: <plan path>#<N>`.
 - `team.beads_sync` set: the lead orchestrates once for everyone; run `team sync` before and after.
 - Not set: each member creates beads only for the tracks they own.
 
