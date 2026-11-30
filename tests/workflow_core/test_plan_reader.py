@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import team_fixtures  # noqa: E402,F401  (puts the workflow_core scripts on sys.path)
 from workflow_core.plan_reader import read_plan  # noqa: E402
-from workflow_core.team import plan_lanes, plan_tracks  # noqa: E402
+from workflow_core.team import _fence_line, plan_lanes, plan_tracks  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 PATH = Path("plan.md")
@@ -38,13 +38,11 @@ def dependencies_of(line: str):
 def acceptance_lines(text: str) -> set[int]:
     """The numbers of the tracks that have an Acceptance criteria line outside fenced code."""
     found: set[int] = set()
-    number, fence = 0, ""
+    number, fences = 0, []
     for line in text.splitlines():
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener := re.match(r"^\s*(`{3,}|~{3,})", line):
-            fence = opener.group(1)
-        elif heading := re.match(r"^### Track (\d+):", line):
+        if _fence_line(fences, line):
+            continue
+        if heading := re.match(r"^### Track (\d+):", line):
             number = int(heading.group(1))
         elif line.startswith("## "):
             number = 0
@@ -205,6 +203,35 @@ class FieldTests(unittest.TestCase):
         self.assertEqual((1, ""), (len(doc.tracks), doc.tracks[0].why))
         self.assertEqual((), doc.diagnostics)
 
+    def test_a_nested_fence_does_not_hide_the_fields_after_it(self):
+        for outer, inner in (("```", "```bash"), ("```markdown", "```mermaid"), ("````", "```")):
+            with self.subTest(outer=outer, inner=inner):
+                text = plan(track(1, "- **Steps**:", "  1. Write:", f"     {outer}", "     ### Track 9: sample",
+                                  f"     {inner}", "     gin team handoff", "     ```", f"     {outer.rstrip('abcdefghijklmnopqrstuvwxyz')}",
+                                  "- **Acceptance criteria**: the docs match."))
+                doc = read(text)
+                self.assertEqual([1], [spec.number for spec in doc.tracks])
+                self.assertEqual("the docs match.", doc.tracks[0].acceptance)
+
+    def test_a_closing_fence_followed_by_prose_closes_the_block(self):
+        text = plan(track(1, "- **Steps**:", "  1. Add a test:", "     ```python", "     def test(): pass",
+                          "     ``` Run `python3 -m pytest`: fails.", "- **Acceptance criteria**: the tests pass."))
+        self.assertEqual("the tests pass.", read(text).tracks[0].acceptance)
+
+    def test_a_nested_yaml_block_is_not_the_execution_strategy(self):
+        nested = ("```markdown\n```yaml\nexecution_strategy:\n  workers:\n    mode: parallel\n```\n```\n\n"
+                  + WorkersModeTests().strategy("sequential"))
+        self.assertEqual("sequential", read(plan(track(1, "- Dependencies: none"), strategy=nested)).workers_mode)
+
+    def test_only_a_markdown_or_bare_backtick_fence_nests(self):
+        cases = {"python": ["```python", 'PLAN = """', "```yaml", "x", '"""', "```"],
+                 "tilde": ["~~~", "~~~ foo", "~~~"]}
+        for name, block in cases.items():
+            with self.subTest(fence=name):
+                doc = read(plan(track(1, "- **Steps**:", *block, "- **Acceptance criteria**: one."),
+                                track(2, "- **Acceptance criteria**: two.")))
+                self.assertEqual([(1, "one."), (2, "two.")], [(spec.number, spec.acceptance) for spec in doc.tracks])
+
     def test_lanes_are_the_ones_plan_lanes_returns(self):
         text = plan("## Lanes\n\n### Lane api\n\n- Owner: backend\n- Area: api\n\n", track(1, "- Dependencies: none"))
         self.assertEqual(plan_lanes(PATH, text), list(read(text).lanes))
@@ -279,7 +306,9 @@ class RepositoryPlansTests(unittest.TestCase):
         for path in sorted((REPOSITORY / ".planning" / "plans").iterdir()):
             text = path.read_text(encoding="utf-8")
             labelled = acceptance_lines(text)
-            for spec in read_plan(path, text).tracks:
+            tracks = read_plan(path, text).tracks
+            self.assertLessEqual(labelled, {spec.number for spec in tracks}, path.name)
+            for spec in tracks:
                 if spec.number in labelled:
                     self.assertTrue(spec.acceptance, f"{path.name}: Track {spec.number}")
 

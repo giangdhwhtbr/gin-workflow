@@ -45,7 +45,7 @@ from .project_detect import detect_project
 from .routes import resolve
 from .specs import (CHANGE_FILES, SpecsError, design_doc, find_change, line_value, render, sdd_config, shown,
                     template_text)
-from .team import (_FENCE, _LANE_HEADING, _LANES_HEADING, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
+from .team import (_LANE_HEADING, _LANES_HEADING, _fence_line, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
                    check_plan_repos, current_member, git_email, lead_plan, plan_lane, plan_lanes, require_member,
                    team_for_repo)
 from .team_pending import lane_bead, topic_of, track_lane
@@ -266,14 +266,11 @@ def _lane_scopes(text: str) -> dict[str, str]:
     """The `Scope:` line of each `### Lane <name>` under `## Lanes`, which `plan_lanes` does not read; fenced code
     is skipped as `plan_lanes` skips it."""
     scopes: dict[str, str] = {}
-    name, inside, fence = None, False, ""
+    name, inside, fences = None, False, []
     for line in text.splitlines():
-        opener = _FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener:
-            fence = opener.group(1)
-        elif line.startswith("## "):
+        if _fence_line(fences, line):
+            continue
+        if line.startswith("## "):
             name, inside = None, line.strip() == _LANES_HEADING
         elif inside and line.startswith("### "):
             heading = _LANE_HEADING.match(line)

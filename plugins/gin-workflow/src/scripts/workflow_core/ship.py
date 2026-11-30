@@ -28,8 +28,8 @@ from .hooks import status_report
 from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
-from .team import (_FENCE, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane, plan_tracks,
-                   team_for_repo, valid_lane)
+from .team import (_fence_line, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane,
+                   plan_tracks, team_for_repo, valid_lane)
 from .workspace import Workspace
 from .worktrees import cleanup as remove_track_worktree
 
@@ -129,14 +129,11 @@ def _integration(plan: Path | None) -> dict[str, str]:
     """`Branch` and `Base` of the plan's `## Integration` section; fenced code is skipped."""
     found: dict[str, str] = {}
     inside = False
-    fence = ""
+    fences: list[tuple[str, str]] = []
     for line in (plan.read_text(encoding="utf-8").splitlines() if plan is not None else ()):
-        opener = _FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener:
-            fence = opener.group(1)
-        elif line.startswith("## "):
+        if _fence_line(fences, line):
+            continue
+        if line.startswith("## "):
             inside = line.strip() == "## Integration"
         elif inside and (match := _INTEGRATION.match(line)):
             found[match.group(1).lower()] = match.group(2)

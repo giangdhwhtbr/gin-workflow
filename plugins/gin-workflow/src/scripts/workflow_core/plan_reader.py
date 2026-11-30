@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from .specs import REQ_ID
-from .team import Lane, Track, _FENCE, _TRACK, plan_lanes, plan_tracks
+from .team import Lane, Track, _TRACK, _fence_line, plan_lanes, plan_tracks
 
 
 @dataclass(frozen=True)
@@ -81,15 +81,11 @@ def _track_fields(text: str) -> list[dict[str, str]]:
     each item on its own line, a continuation joined to the line before it."""
     sections: list[dict[str, str]] = []
     current: dict[str, str] | None = None
-    fence = ""
+    fences: list[tuple[str, str]] = []
     open_label: tuple[str, int] | None = None  # label and indent of the value being continued
     for line in text.splitlines():
-        opener = _FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-            continue
-        if opener:
-            fence, open_label = opener.group(1), None
+        if _fence_line(fences, line):
+            open_label = None
             continue
         stripped = line.strip()
         indent = len(line) - len(line.lstrip())
@@ -118,23 +114,18 @@ def _workers_mode(text: str) -> tuple[str, str | None]:
     """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`, and the
     diagnostic when it is neither `sequential` nor `parallel`; `""` and no diagnostic when there is no such value."""
     block: list[str] | None = None
-    fence = ""
+    fences: list[tuple[str, str]] = []
     for line in text.splitlines():
-        opener = _FENCE.match(line)
-        if fence:
-            if line.strip() != fence:
-                if block is not None:
-                    block.append(line)
-                continue
-            fence = ""
+        step = _fence_line(fences, line)
+        if step == "open" and len(fences) == 1:
+            block = [] if fences[0][1] == "yaml" else None
+        elif step == "close" and not fences:
             if block is not None and any(item.strip() == "execution_strategy:" for item in block):
                 mode = _mode_in(block)
                 return (mode, None) if mode in _MODES else ("", None if not mode else f"Plan: cannot read workers.mode '{mode}'")
             block = None
-            continue
-        if opener:
-            fence = opener.group(1)
-            block = [] if line.strip()[len(fence):].strip() == "yaml" else None
+        elif step and block is not None:
+            block.append(line)
     return "", None
 
 

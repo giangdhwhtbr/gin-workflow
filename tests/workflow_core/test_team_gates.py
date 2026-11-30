@@ -907,6 +907,15 @@ class TestPlanChecks(unittest.TestCase):
         self.assertEqual([1, 2], [track.number for track in plan_tracks(path)])
         self.assertEqual("frontend", plan_tracks(path)[1].area)
 
+    def test_files_after_a_nested_or_prose_closed_fence_are_read(self):
+        steps = ("**Steps:**\n1. Write:\n   ```\n   ### Track 9: Sample\n   ```bash\n   gin team handoff\n   ```\n   ```\n"
+                 "2. Test:\n   ```python\n   def test(): pass\n   ``` Run `pytest`: fails.\n\n")
+        path = write(self.root, PLAN_PATH, PLAN.replace("**Files:**\n- Modify: `web", steps + "**Files:**\n- Modify: `web"))
+        self.assertEqual([1, 2], [track.number for track in plan_tracks(path)])
+        self.assertEqual(("web/login.tsx",), plan_tracks(path)[1].files)
+        lanes = write(self.root, PLAN_PATH, "# Plan\n\n" + steps + LANES.split("\n", 1)[1])
+        self.assertEqual(["api", "web"], [lane.name for lane in plan_lanes(lanes)])
+
     def test_behavior_bullets_outside_files_are_not_files(self):
         plan = PLAN.replace("- Modify: `web/login.tsx:10-20`\n",
                             "- Modify: `web/login.tsx:10-20`\n\n**Steps:**\n"

@@ -299,6 +299,14 @@ class TestCheckSteps(ShipCheckCase):
         code, payload = self.check_json()
         self.assertEqual((0, "release"), (code, payload["context"]["base"]), payload)
 
+    def test_base_from_the_plan_after_a_nested_fence(self):
+        git(self.root, "branch", "release")
+        nested = "# Plan: Login\n\n```\n```bash\ngin ship\n```\n```\n\n"
+        self.write(PLAN, PLAN_TEXT.replace("# Plan: Login\n\n", nested) + "- **Base**: release\n")
+        self.commit("docs: plan quotes a nested example")
+        code, payload = self.check_json()
+        self.assertEqual((0, "release"), (code, payload["context"]["base"]), payload)
+
     def test_check_from_a_linked_worktree(self):
         code, main = self.check_json()
         self.assertEqual(0, code, main)
