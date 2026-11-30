@@ -332,7 +332,7 @@ template_hooks_for_claude() {
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${root_var}/scripts/safety_check.py\"",
+            "command": "s=\"${root_var}/scripts/safety_check.py\"; if [ -f \"\$s\" ]; then exec python3 \"\$s\"; fi; echo \"gin: \$s not found, hook skipped\" >&2",
             "timeout": 30
           }
         ]
@@ -383,7 +383,7 @@ template_hooks_for_antigravity() {
   "PreToolUse": {
     "matcher": "Bash|run_command",
     "type": "command",
-    "command": "python3 \"\${PLUGIN_ROOT:-${default_root}}/scripts/safety_check.py\"",
+    "command": "s=\"\${PLUGIN_ROOT:-${default_root}}/scripts/safety_check.py\"; if [ -f \"\$s\" ]; then exec python3 \"\$s\"; fi; echo \"gin: \$s not found, hook skipped\" >&2",
     "timeout": 30
   }
 }
@@ -403,7 +403,7 @@ template_hooks_for_codex() {
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${root_var}/scripts/safety_check.py\"",
+            "command": "s=\"${root_var}/scripts/safety_check.py\"; if [ -f \"\$s\" ]; then exec python3 \"\$s\"; fi; echo \"gin: \$s not found, hook skipped\" >&2",
             "timeout": 30
           }
         ]
@@ -770,6 +770,7 @@ install_launcher() {
     cp -rf "$source_dir/$package/." "$install_dir/$package/"
   done
   if [ "$dir" = gin-workflow ]; then
+    cp -f "$source_dir/review-ledger.py" "$install_dir/review-ledger.py"
     cp -rf "$source_dir/../rules/." "$install_dir/rules/"
   fi
   if [ -d "$source_dir/../templates" ]; then

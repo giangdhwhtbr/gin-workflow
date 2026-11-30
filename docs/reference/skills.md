@@ -13,7 +13,7 @@ Run these in order for a feature. `workflow` picks the next one for you.
 | `orchestrate` | Team mode only: run `gin orchestrate` to mirror the plan into Beads tracks, resolve provider routes, and prepare an isolated workspace. Outside team mode `plan` runs it | `orchestration_ready` |
 | `execute` | Implement and validate one ready track, in a native subagent or in the session | track closed |
 | `review` | Request or perform a bead review (independent or self check), with an optional review ledger | approved review |
-| `ship` | Offer merge, PR, keep, or discard; run the chosen one; close beads (and ledgers when on) | `shipped` |
+| `ship` | Run `gin ship check`, offer merge, PR, keep, or discard, and run the chosen `gin ship` command; after a pull request merges, `gin ship close` closes out ([steps](cli.md#gin-ship)) | `shipped` |
 
 ## gin: entry points and status
 

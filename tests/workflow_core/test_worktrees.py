@@ -39,6 +39,23 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertIsNone(worktrees.cleanup(self.root, "t1"))
 
+    def test_a_linked_worktree_places_worktrees_under_the_main_checkout(self):
+        # gh-40: run from inside a lane worktree, the lane target nested under that worktree.
+        lane = worktrees.create(self.root, "lane", "feat/lane")
+        for root in (lane, None):
+            with self.subTest(root=root):
+                self.assertEqual(lane, worktrees._target(lane, "lane", root))
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    worktrees.create(lane, "lane", "feat/other", root=root)
+        self.assertEqual(self.worktrees / "t9", worktrees.create(lane, "t9", "bead/t9", root=lane))
+        self.assertFalse((lane / ".planning").exists())
+
+    def test_a_plain_directory_inside_another_repository_keeps_its_own_path(self):
+        # A workspace root that is no repository, inside one (a dotfiles home): worktrees stay under it.
+        plain = self.root / "workspace"
+        plain.mkdir()
+        self.assertEqual(plain / ".planning/worktrees/k", worktrees._target(self.root, "k", plain))
+
     def test_create_from_explicit_base_ref(self):
         git(self.root, "branch", "other")
         path = worktrees.create(self.root, "t2", "bead/t2", "other")

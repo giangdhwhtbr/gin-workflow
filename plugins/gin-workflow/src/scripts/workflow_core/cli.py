@@ -11,7 +11,7 @@ from typing import Any, Sequence
 
 CLI_VERSION = "3.5.4"
 TOP_COMMANDS = ("setup", "state", "unblock", "record", "quick-check", "rules", "specs", "docs", "team",
-                "reviewer", "hooks", "evidence", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
+                "reviewer", "hooks", "evidence", "ship", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
                 "points", "attach", "version", "prime", "orchestrate")
 UNPINNED = ("paths", "version", "prime")  # commands that run whatever .ginrc says; prime checks it itself
 
@@ -206,6 +206,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if argv[0] == "reviewer":
             from .reviewer import main as reviewer_main
             return reviewer_main(argv[1:])
+        if argv[0] == "ship":
+            from .ship import main as ship_main
+            return ship_main(argv[1:])
         if argv[0] in ("state", "unblock", "record", "quick-check"):
             from .lifecycle_cli import main as lifecycle_main
             return lifecycle_main(argv)
