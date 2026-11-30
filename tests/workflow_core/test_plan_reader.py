@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import team_fixtures  # noqa: E402,F401  (puts the workflow_core scripts on sys.path)
 from workflow_core.plan_reader import read_plan  # noqa: E402
-from workflow_core.team import plan_lanes, plan_tracks  # noqa: E402
+from workflow_core.team import _fence_line, plan_lanes, plan_tracks  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 PATH = Path("plan.md")
@@ -38,13 +38,11 @@ def dependencies_of(line: str):
 def acceptance_lines(text: str) -> set[int]:
     """The numbers of the tracks that have an Acceptance criteria line outside fenced code."""
     found: set[int] = set()
-    number, fence = 0, ""
+    number, fences = 0, []
     for line in text.splitlines():
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener := re.match(r"^\s*(`{3,}|~{3,})", line):
-            fence = opener.group(1)
-        elif heading := re.match(r"^### Track (\d+):", line):
+        if _fence_line(fences, line):
+            continue
+        if heading := re.match(r"^### Track (\d+):", line):
             number = int(heading.group(1))
         elif line.startswith("## "):
             number = 0

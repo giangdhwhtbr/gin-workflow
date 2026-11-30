@@ -456,6 +456,14 @@ class MarkdownTests(Shared, Base):
         self.assertEqual(1, code, payload)
         self.assertEqual(["lane be: no Scope: line to title its lane bead"], payload["diagnostics"])
 
+    def test_lane_scope_after_a_nested_fence_is_read(self):
+        nested = "# Plan: Demo\n\n```markdown\n```mermaid\nflowchart TD\n```\n```\n\n"
+        self.ready_repo(plan_text(FORM.replace("Track 2: Form", "Track 1: Form").replace("Track 1\n", "none\n"),
+                                  lanes=LANE_WEB + "\n" + LANE_BE).replace("# Plan: Demo\n\n", nested))
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.lane_bead(payload["epic"])
+
     def test_lane_plan_needs_the_epic(self):
         self.ready_repo(plan_text(FORM.replace("Track 2: Form", "Track 1: Form").replace("Track 1\n", "none\n"),
                                   lanes=LANE_WEB + "\n" + LANE_BE))
