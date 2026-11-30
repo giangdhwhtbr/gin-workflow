@@ -1,7 +1,9 @@
 name: test
-# Manual only, to save Actions minutes: run it from the Actions tab or `gh workflow run test.yml`.
-# The release workflow runs the same tests on every release tag.
+# Runs on every push to master, because `verify.run_at: host` turns the local pre-push suite off.
+# Also manual: the Actions tab or `gh workflow run test.yml`.
 on:
+  push:
+    branches: [master]
   workflow_dispatch:
 permissions:
   contents: read

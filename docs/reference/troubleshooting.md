@@ -71,6 +71,8 @@ Cause: the Copilot bundle's `hooks/hooks.json` runs `scripts/safety_check.py` wi
 1. Install with `./install.sh --platform copilot`, which installs from a local path into the `_direct` directory, or set `PLUGIN_ROOT` to the directory that holds the plugin's `scripts/`.
 2. Run a shell command in Copilot; the warning no longer appears.
 
+The Claude Code, Codex, and Antigravity hooks print the same warning when their root (`CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`, the Antigravity install path, or `CLAUDE_PROJECT_DIR` for a Claude Code project install) does not lead to `scripts/safety_check.py`, for example after a partial install or with a stale plugin cache. The Bash call runs without the safety check. Rerun `./install.sh` (or `install.ps1`) for that harness, or update a marketplace install, then run a shell command; the warning no longer appears.
+
 ## `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`
 
 Cause: on Ubuntu 24.04 and later, AppArmor restricts unprivileged user namespaces by default (`kernel.apparmor_restrict_unprivileged_userns=1`). The Codex CLI sandbox (`bwrap`) and the Antigravity CLI sandbox (`agy --sandbox`) both need one, so every sandboxed shell action, `apply_patch` included, fails for any file in any project. The restriction belongs to the host, not to gin-workflow, Codex CLI, or Antigravity CLI. A Codex session and an Antigravity session both fail until the restriction is lifted.

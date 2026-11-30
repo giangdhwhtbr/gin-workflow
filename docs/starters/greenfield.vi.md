@@ -86,13 +86,9 @@ Các track điển hình:
 
 Duyệt plan để ghi nhận `plan-approved`.
 
-### Orchestrate và execute { #orchestrate-and-execute }
-Chạy `/gin:orchestrate` và `/gin:execute` để xây phần nền theo hướng test-first:
+### Execute { #execute }
+Duyệt plan sẽ chạy `gin orchestrate`, lệnh này tạo các track bead và, khi `project.worktree` yêu cầu, các worktree của chúng. Chạy `/gin:execute` để xây phần nền theo hướng test-first:
 
-```text
-/gin:orchestrate project-scaffolding
-Create the track beads and worktrees from the approved plan.
-```
 ```text
 /gin:execute
 Start with the directory structure track and run the project's checks before closing it.
@@ -127,17 +123,15 @@ Mỗi tính năng đi qua cùng một chu trình:
 ```mermaid
 flowchart TD
   D["Discuss<br/>writes the change spec"] -->|"requirement_confirmed"| P["Plan<br/>breaks it into tracks"]
-  P -->|"plan_approved"| O["Orchestrate<br/>creates tasks and a worktree"]
-  O -->|"orchestration_ready"| E["Execute<br/>test-first, with review"]
+  P -->|"plan_approved, then gin orchestrate"| E["Execute<br/>test-first, with review"]
   E -->|"repeat per track"| E
   E --> S["Ship<br/>merge or pull request, then archive"]
 ```
 
 1. `/gin:discuss <feature>` tạo change folder `docs/changes/<epic>-<slug>/` chứa `01-proposal.md`, `02-spec-delta.md` và `03-design.md`, với các requirement ID có thể truy vết (`REQ-<MODULE>-001`).
-2. `/gin:plan <feature>` ánh xạ requirement tới track và file.
-3. `/gin:orchestrate <feature>` thiết lập các task của track và một Git worktree cô lập.
-4. `/gin:execute` xây các track theo hướng test-first với các điểm review độc lập.
-5. `/gin:ship` lưu trữ spec delta của change vào living spec của dự án (`docs/specs/<capability>/spec.md`) trên feature branch, rồi merge hoặc mở pull request.
+2. `/gin:plan <feature>` ánh xạ requirement tới track và file, rồi chạy `gin orchestrate` để thiết lập các task của track và, khi `project.worktree` yêu cầu, các worktree của track ([chi tiết](../reference/cli.md#gin-orchestrate)).
+3. `/gin:execute` xây các track theo hướng test-first với các điểm review độc lập.
+4. `/gin:ship` lưu trữ spec delta của change vào living spec của dự án (`docs/specs/<capability>/spec.md`) trên feature branch, rồi merge hoặc mở pull request.
 
 ---
 

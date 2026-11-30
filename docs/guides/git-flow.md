@@ -147,7 +147,7 @@ A gate is recorded from an approved pull request. The stage skill runs the comma
 | `requirement_confirmed` | Merged | The `discuss` skill, with `gin record requirement-confirmed --evidence <PR url>` |
 | `plan_approved` | Merged | The `plan` skill, with `gin record plan-approved --evidence <PR url>` |
 | `ship`, before the merge | Open and approved on its latest commit | The `ship` skill checks it with `gin team check --gate ship <url>`; this records nothing |
-| `ship`, after the merge | Merged | The `ship` skill, with `gin record shipped --evidence <PR url>`, for a standalone bead only; a bead that spans repositories repeats `--evidence`, one pull request per repository |
+| `ship`, after the merge | Merged | The `ship` skill, with `gin ship close`, which records `shipped` for a standalone bead as `gin record shipped --evidence <PR url>` does; in a workspace, `gin ship close` takes `--evidence <repo>:<merge commit>` per repository and `--evidence parent:<merge commit>` ([steps](../reference/cli.md#repositories-of-a-workspace)) |
 
 An epic with child beads ships when the epic bead closes, so it needs no `gin record shipped`.
 

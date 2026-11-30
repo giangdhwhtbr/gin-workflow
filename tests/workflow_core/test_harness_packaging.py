@@ -246,6 +246,23 @@ class HarnessPackagingTests(unittest.TestCase):
         self.assertEqual(0, missing.returncode, missing.stderr)
         self.assertIn("hook skipped", missing.stderr)
 
+    def test_installed_hooks_run_the_script_and_skip_when_missing(self):
+        # install.sh writes its own hooks for Claude Code, Codex and Antigravity; like the marketplace
+        # hook, a path that misses the script must warn and exit 0 instead of blocking every Bash call.
+        variables = {"claude-code": "CLAUDE_PLUGIN_ROOT", "codex": "PLUGIN_ROOT", "antigravity": "PLUGIN_ROOT"}
+        base = {k: v for k, v in os.environ.items() if k not in ("PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT")}
+        danger = {"tool_name": "Bash", "tool_input": {"command": "rm -rf " + "/"}, "cwd": "/tmp"}
+        for harness, variable in variables.items():
+            hooks = json.loads((self.dist / harness / "hooks/hooks.json").read_text(encoding="utf-8"))
+            pre = hooks.get("hooks", hooks)["PreToolUse"]
+            pre = (pre[0]["hooks"][0] if isinstance(pre, list) else pre)["command"]
+            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as empty:
+                for root, code in ((str(self.dist / harness), 2), (empty, 0)):
+                    result = subprocess.run(["bash", "-c", pre], input=json.dumps(danger), capture_output=True,
+                                            text=True, env={**base, variable: root})
+                    self.assertEqual(code, result.returncode, result.stderr)
+                self.assertIn("hook skipped", result.stderr)
+
     def test_every_skill_frontmatter_is_strict_yaml(self):
         # Copilot CLI skips a skill whose frontmatter is not valid YAML.
         for path in sorted(ROOT.glob("plugins/*/src/skills/*/SKILL.md")):
@@ -378,11 +395,13 @@ class HarnessPackagingTests(unittest.TestCase):
         self.assertLess(resume.index("finish the review first"), resume.index("/gin:workflow"))
         self.assertLess(resume.index("/gin:workflow"), resume.index("selects `ship`"))
 
-    def test_t8_bounded_defect_orchestrates_before_execute(self):
+    def test_t8_bounded_defect_plan_orchestrates_before_execute(self):
         guide = (ROOT / "docs/guides/use-cases.md").read_text(encoding="utf-8")
         defect = guide[guide.index("## Bounded defect"):guide.index("## Large multi-track change")]
-        self.assertIn("/gin:orchestrate", defect)
-        self.assertLess(defect.index("/gin:orchestrate"), defect.index("/gin:execute"))
+        self.assertNotIn("/gin:orchestrate", defect)
+        self.assertLess(defect.index("/gin:plan"), defect.index("/gin:execute"))
+        multi = guide[guide.index("## Large multi-track change"):]
+        self.assertIn("`gin orchestrate`, run by `/gin:plan`", multi)
         self.assertLess(defect.index("debugging"), defect.index("/gin:plan"))
 
     def test_t8_provider_routing_documents_portable_and_local_boundaries(self):

@@ -34,7 +34,7 @@ Các template khả dụng:
 |---|---|---|
 | Roadmap | `/gin:roadmap` | `.agent-workflow/templates/roadmap.md` |
 | Mô tả epic | `/gin:roadmap` | `.agent-workflow/templates/epic.md` |
-| Mô tả bead track | `/gin:orchestrate` | `.agent-workflow/templates/task.md` |
+| Mô tả bead track | `gin orchestrate` | `.agent-workflow/templates/task.md` |
 | User story | `/gin:discuss` | `.agent-workflow/templates/user-story.md` |
 | Design spec (layout legacy) | `/gin:discuss` | `.agent-workflow/templates/design-spec.md` |
 | Proposal, spec delta, design, tests (layout SDD) | `specs new`, lệnh mà `/gin:discuss` chạy | `.agent-workflow/templates/proposal.md`, `spec-delta.md`, `design.md`, `tests.md` (không đánh số; `specs new` ghi chúng thành `01-proposal.md` và tiếp theo) |
@@ -128,7 +128,7 @@ Một `src` tương đối trong template được đọc từ gốc repository 
 
 `## Constraints` của template roadmap có hai dòng mà `gin milestone list` đọc: `- Deadline: YYYY-MM-DD`, hạn chót của dự án mà dự báo được so với, và `- AI capacity: <n> ...`, có số nguyên đứng đầu là số lane mặc định. Hãy giữ cả hai bullet khi ghi đè template; chữ tự do sau con số bị bỏ qua.
 
-Mục `## Way of working` của template (Foundation, Spec cadence, Build, Integration, Quality, Load) được điền bởi `/gin:roadmap` không kèm tham số, từ `references/way-of-working.md` của skill, và giữ nguyên khi chạy lại. Mỗi khối `## Milestone:` bắt đầu bằng `Spec ready by:` và một khối `Integration point:` (Integrates, Flags on, E2E scope, Exit criteria) do `/gin:roadmap --milestone` ghi. Roadmap không có các dòng này vẫn hợp lệ. Các track bead do `/gin:orchestrate` tạo lấy mô tả từ `task.md`, với các dòng nhãn `Plan:`, `Files:`, `Route:`, `Acceptance:` và `Notes:`. Epic roadmap mang dòng `Complexity:` (`low`, `medium` hoặc `high`) trong cả file roadmap lẫn mô tả bead `epic.md`.
+Mục `## Way of working` của template (Foundation, Spec cadence, Build, Integration, Quality, Load) được điền bởi `/gin:roadmap` không kèm tham số, từ `references/way-of-working.md` của skill, và giữ nguyên khi chạy lại. Mỗi khối `## Milestone:` bắt đầu bằng `Spec ready by:` và một khối `Integration point:` (Integrates, Flags on, E2E scope, Exit criteria) do `/gin:roadmap --milestone` ghi. Roadmap không có các dòng này vẫn hợp lệ. Các track bead do `gin orchestrate` tạo lấy mô tả từ `task.md`, với các dòng nhãn `Plan:`, `Files:`, `Route:`, `Acceptance:` và `Notes:`. Epic roadmap mang dòng `Complexity:` (`low`, `medium` hoặc `high`) trong cả file roadmap lẫn mô tả bead `epic.md`.
 
 `/gin:roadmap` điền mục `## Summary`, các dòng `Outcome:` và `Demo:` của mỗi milestone khi có kế hoạch milestone, các dòng `Features:` và `Legacy:` của mỗi epic, và mục `## Legacy coverage` khi có `13-CAPABILITIES.md`. Template `epic.md` đưa các dòng `Features:` và `Legacy:` vào mô tả bead của epic. Một template override của cả hai mà thiếu các dòng này vẫn hoạt động bình thường, không có chúng.
 

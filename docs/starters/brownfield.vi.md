@@ -548,4 +548,4 @@ Một người đóng mọi vai trò, nên luồng được rút gọn:
 - Các lệnh `milestone` hoạt động như cũ; không có khóa `permissions` thì không gì hạn chế chúng.
 - Roadmap: `/gin:roadmap` ghi file sau khi bạn xác nhận và tạo các epic trực tiếp.
 - Execute: chọn việc bằng `gin task ready` thay vì `gin team ready`, và bỏ qua claim.
-- Mọi thứ còn lại giống nhau: `/gin:discuss <epic-id>`, `plan`, `orchestrate`, `execute`, `ship`.
+- Mọi thứ còn lại giống nhau: `/gin:discuss <epic-id>`, `plan` (chạy `gin orchestrate`), `execute`, `ship`.

@@ -20,13 +20,13 @@ Applies only when `gin state --format json` reports `project.layout: sdd`. Paths
 Write `<change>/04-plan.md`. Each track's Metadata adds `Requirements: REQ-…`; every `ADDED`/`MODIFIED` REQ in the delta is in at least one track. Record `plan-approved`.
 
 ## orchestrate
-Each track bead: `gin task create --parent <epic> --no-inherit-labels --spec-id <epic>-<slug> --labels req:<REQ-ID>,…` from its `Requirements:`.
+`gin orchestrate` gives each track bead `--spec-id <epic>-<slug>` and the labels `req:<REQ-ID>` from its `Requirements:`.
 
 ## execute and review
 New or changed tests carry the REQ-ID in their name or a comment (`# REQ-AUTH-003`). The reviewer checks that each scenario of the track's REQs has a test and treats missing or stale acceptance-coverage rows of the `qa-track` skill (Review coverage) as missing tests.
 
 ## ship
-Before options, run `specs lint --change <epic> --against <base>` and `specs trace --change <epic>` (team mode: `--ref <repo>=<lane branch>` per unmerged lane). A `missing` REQ warns under `easy` rigor and stops under `standard` and `strict`. A duplicate base ID: `specs renumber`, rerun both. Then on the feature branch: `specs archive --change <epic>`, commit (`docs(specs): archive <epic>`). Exit 1 stops ship: show findings, ask the user.
+`gin ship check` lints and traces the change. A `missing` REQ warns under `easy` rigor and fails under `standard` and `strict`. `gin ship merge` and `gin ship pr` archive the change and commit the archive on the feature branch; `gin ship keep` leaves it unarchived.
 
 ## quick
 Never creates a change folder. If the change alters behavior a living-spec REQ describes, stop and recommend the full lifecycle.

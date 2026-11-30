@@ -149,13 +149,15 @@ function New-HooksFile {
         Write-Utf8File -Path $OutputPath -Content $text
         return
     }
+    # A missing script warns and exits 0: exit 2 from a PreToolUse hook would block every Bash call.
+    $skipMissing = '; if [ -f "$s" ]; then exec python "$s"; fi; echo "gin: $s not found, hook skipped" >&2'
     if ($Harness -eq 'antigravity') {
         $root = '${PLUGIN_ROOT:-' + $HooksRoot + '}'
         $hooks = [ordered]@{
             PreToolUse = [ordered]@{
                 matcher = 'Bash|run_command'
                 type = 'command'
-                command = "python `"$root/scripts/safety_check.py`""
+                command = 's="' + $root + '/scripts/safety_check.py"' + $skipMissing
                 timeout = 30
             }
         }
@@ -167,7 +169,7 @@ function New-HooksFile {
                     matcher = 'Bash|run_command'
                     hooks = @([ordered]@{
                         type = 'command'
-                        command = "python `"$HooksRoot/scripts/safety_check.py`""
+                        command = 's="' + $HooksRoot + '/scripts/safety_check.py"' + $skipMissing
                         timeout = 30
                     })
                 })
@@ -742,6 +744,7 @@ function Install-Launcher {
             -Destination (Join-Path $installDirectory $package)
     }
     if ($Name -eq 'gin-workflow') {
+        Copy-Item -LiteralPath (Join-Path $sourceDirectory 'review-ledger.py') -Destination (Join-Path $installDirectory 'review-ledger.py') -Force
         Copy-DirectoryContent `
             -Source (Join-Path (Split-Path -Parent $sourceDirectory) 'rules') `
             -Destination (Join-Path $installDirectory 'rules')

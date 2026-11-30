@@ -1,6 +1,6 @@
 # Gin Workflow (gin-workflow)
 
-A workflow plugin for **Claude Code**, **Codex CLI**, **Antigravity CLI**, **OpenCode**, and **GitHub Copilot CLI** that takes a change from requirement to merge through recorded gates: discuss → plan → orchestrate → execute → ship. Tasks are tracked in local Markdown files or, optionally, in Beads. Tracks get an independent review at `standard` and `strict` rigor, and nothing is merged without your approval. A `/quick` path handles small changes.
+A workflow plugin for **Claude Code**, **Codex CLI**, **Antigravity CLI**, **OpenCode**, and **GitHub Copilot CLI** that takes a change from requirement to merge through recorded gates: discuss → plan → execute → ship. Tasks are tracked in local Markdown files or, optionally, in Beads. Tracks get an independent review at `standard` and `strict` rigor, and nothing is merged without your approval. A `/quick` path handles small changes.
 
 ## Documentation
 
@@ -84,8 +84,7 @@ gin-workflow works alone. Two add-ons install from the same clone:
 ```text
 /gin:setup                         once per repository
 /gin:discuss <what you want>       confirm the design → spec
-/gin:plan <feature>                approve the plan → tracks
-/gin:orchestrate <feature>         tasks, routes, worktree
+/gin:plan <feature>                approve the plan → tracks, routes, worktree
 /gin:execute                       one track: test first, review, close
 /gin:ship                          merge, PR, keep, or discard
 ```
@@ -97,7 +96,8 @@ gin-workflow works alone. Two add-ons install from the same clone:
 | Skill | Purpose |
 |---|---|
 | `setup` | configure a repository once |
-| `discuss`, `plan`, `orchestrate`, `execute`, `ship` | the lifecycle stages |
+| `discuss`, `plan`, `execute`, `ship` | the lifecycle stages |
+| `orchestrate` | team mode only: `gin orchestrate` as a typed stage |
 | `review` | independent review in the review ledger |
 | `workflow`, `progress` | route to the next stage; show status |
 | `quick` | small change without plan or tasks |

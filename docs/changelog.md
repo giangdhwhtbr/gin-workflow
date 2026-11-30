@@ -11,11 +11,22 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Added
 
+- `gin orchestrate --plan <plan>` turns an approved plan into the epic, the track beads, their dependencies, the routes, the worktrees, and the `orchestration_ready` gate in one call. A second run creates only what is missing. See [`gin orchestrate`](reference/cli.md#gin-orchestrate).
 - `gin prime` prints a state card of the workflow. It shows the stage, gates, spec and plan, ready tracks, open questions, review cycles, the next command, other open workflows, and the Beads memories. The card stays under 9,500 characters. In team mode it adds the member, the claimed lane, and the waiting pull requests. See [`gin prime`](reference/cli.md#gin-prime).
 - The Claude Code hooks file runs `gin prime --hook` on start, `/clear`, resume, and compaction, and `gin prime --pre-compact` before a compaction, on Linux, macOS, and Windows.
 - Each stage ends with `Next: /clear, then <command>`.
 - `/gin:setup` offers `autoCompactWindow: 200000` for Claude Code.
 - `session.bound` events carry `cwd`, the git top level the command ran in.
+- `gin ship` runs the steps of the `ship` stage with `check`, `merge`, `pr`, `keep`, `discard`, and `close`. See [`gin ship`](reference/cli.md#gin-ship).
+
+### Changed
+
+- With the SDD layout, the archive and the merge of the track branches run at the start of `gin ship merge` and `gin ship pr` instead of before the options.
+- `install.sh` and `install.ps1` install `review-ledger.py` next to `workflow_core`.
+
+### Changed
+
+- Outside team mode there are four typed stages: discuss, plan, execute, ship. The plan stage runs `gin orchestrate` after you approve the plan. In team mode `/gin:orchestrate` stays a typed stage and runs the same command.
 
 ### Fixed
 

@@ -195,7 +195,7 @@ assert_contains "plugins/gin-workflow/dist/claude-code/skills/roadmap/SKILL.md" 
 assert_not_contains "plugins/gin-workflow/dist/claude-code/skills/roadmap/SKILL.md" "sprint:"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/roadmap/SKILL.md" "Never \`gin task create --id\` an existing id"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/discuss/SKILL.md" "/discuss <epic-id>"
-assert_contains "plugins/gin-workflow/dist/claude-code/skills/orchestrate/SKILL.md" "create no other epic"
+assert_contains "plugins/gin-workflow/dist/claude-code/skills/orchestrate/SKILL.md" "gin orchestrate --plan <path> --workflow-id <id> --actor <id>"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/execute/SKILL.md" "labelled \`roadmap\`"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/progress/SKILL.md" "list --parent <milestone-id>"
 assert_not_contains "plugins/gin-workflow/dist/claude-code/skills/progress/SKILL.md" "sprint:"
@@ -274,7 +274,7 @@ assert_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "\"PreToolUse
 assert_codex_hooks_schema "plugins/gin-workflow/dist/codex/hooks/hooks.json"
 assert_not_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "SessionStart"
 assert_not_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "PreCompact"
-assert_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" '"command": "python3 \"${PLUGIN_ROOT}/scripts/safety_check.py\""'
+assert_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" '"command": "s=\"${PLUGIN_ROOT}/scripts/safety_check.py\"; if [ -f \"$s\" ]; then exec python3 \"$s\"; fi; echo \"gin: $s not found, hook skipped\" >&2"'
 assert_contains 'plugins/gin-workflow/dist/codex/skills/orchestrate/SKILL.md' 'Read [references/stage-contract.md](../../references/stage-contract.md) now'
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "single combined document"
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "03-ARCHITECTURE.md"
@@ -375,6 +375,7 @@ HOME="$MOCK_HOME" ./install.sh --platform codex >/dev/null
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/gin"
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/workflow_core/cli.py"
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/_vendor/yaml/__init__.py"
+assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/review-ledger.py"
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/.gin-workflow-src.json"
 assert_exists "$MOCK_HOME/.local/bin/gin"
 launcher_version="$(HOME="$MOCK_HOME" "$MOCK_HOME/.local/bin/gin" --version)"

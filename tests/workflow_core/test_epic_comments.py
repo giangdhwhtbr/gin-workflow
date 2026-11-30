@@ -1,9 +1,11 @@
-"""Skill text for epic comments (workflow epic-comments)."""
+"""Epic comments (workflow epic-comments): the skill text, and the `[gin ship]` comments of `gin ship merge`."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import unittest
+
+from tests.workflow_core.test_ship_cli import EPIC, BeadsCloseOutCase, git
 
 SRC = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src"
 
@@ -46,22 +48,42 @@ class TestPlanReadsNewerComments(unittest.TestCase):
             self.assertIn(needle, step)
 
 
-class TestShipCommentsDependents(unittest.TestCase):
-    def test_close_out_comments_open_dependent_epics(self):
-        step = line_with(skill("ship"), "7. Close out:")
-        for needle in (
-            "`gin task show <epic> --json --include-dependents`",
-            "`issue_type: epic`",
-            "`open` or `in_progress`",
-            "[gin ship]",
-            "`requirement.confirmed`",
-            "never blocks",
-            "markdown",
-        ):
-            self.assertIn(needle, step)
-
+class TestShipHandoffNamesCommentedEpics(unittest.TestCase):
     def test_handoff_lists_commented_epics(self):
-        self.assertIn("[gin ship]", line_with(skill("ship"), "9. Handoff:"))
+        self.assertIn("[gin ship]", line_with(skill("ship"), "Handoff:"))
+
+
+class TestShipCloseOutComments(BeadsCloseOutCase):
+    def test_close_out_comments_only_open_dependent_epics(self):
+        dependents = [{"id": "d-open", "issue_type": "epic", "status": "open"},
+                      {"id": "d-busy", "issue_type": "epic", "status": "in_progress"},
+                      {"id": "d-done", "issue_type": "epic", "status": "closed"},
+                      {"id": "d-said", "issue_type": "epic", "status": "open"},
+                      {"id": f"{EPIC}.1", "issue_type": "task", "status": "open"}]
+        rules = [{"argv": ["comments"], "stdout": []},
+                 {"argv": ["comments", "d-said"], "stdout": [{"text": f"[gin ship] {EPIC} Login shipped (merge x)."}]},
+                 {"argv": ["comments", "add"], "stdout": {"id": "c1"}}]
+        code, payload = self.merge_with_bd(dependents, rules)
+        self.assertEqual(0, code, payload)
+        merged = git(self.root, "rev-parse", "main")
+        added = self.bd_calls("comments", "add")
+        self.assertEqual(["d-open", "d-busy"], [call[2] for call in added])
+        self.assertEqual(f"[gin ship] {EPIC} Login shipped (merge {merged}). Spec: "
+                         ".planning/specs/2026-11-29-login-design.md. Its outcome may change what this epic needs; "
+                         "the next /discuss d-open reads this comment.", added[0][3])
+        detail = self.step(payload, "close out")["detail"]
+        self.assertIn("commented [gin ship] on d-open, d-busy", detail)
+        self.assertIn("d-said already has its [gin ship] comment", detail)
+
+    def test_failed_comment_is_a_warning(self):
+        rules = [{"argv": ["comments"], "stdout": []},
+                 {"argv": ["comments", "add"], "stderr": "dolt is locked\n", "exit": 1}]
+        code, payload = self.merge_with_bd([{"id": "d-open", "issue_type": "epic", "status": "open"}], rules)
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "close out")
+        self.assertEqual("warn", step["status"])
+        self.assertIn("warning: [gin ship] comment on d-open failed: bd exited 1: dolt is locked", step["detail"])
+        self.assertIn(["close", EPIC], [call[:2] for call in self.bd_calls("close")])
 
 
 class TestRoadmapCommentsChangedEpics(unittest.TestCase):
