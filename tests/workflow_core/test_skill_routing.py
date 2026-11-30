@@ -694,3 +694,34 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("pushed only in team mode", (SRC / "references/stage-contract.md").read_text(encoding="utf-8"))
         self.assertIn("[gin quick]", (SRC / "skills/progress/SKILL.md").read_text(encoding="utf-8"))
         self.assertIn("[gin quick]", (SRC / "skills/milestone-close/SKILL.md").read_text(encoding="utf-8"))
+
+
+class LeanPlanSkillTests(unittest.TestCase):
+    """Plans record decisions, interfaces, and tests (gin-workflow-lean-plans)."""
+
+    def test_plan_skill_asks_for_decisions_interfaces_and_tests(self):
+        plan = read("skills/plan/SKILL.md")
+        for needle in ("`Decisions`", "`Interfaces`", "`Tests`", "exact signature, schema, or migration"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, plan)
+        self.assertNotIn("steps without code", plan)
+        self.assertNotIn("code, commands, and expected output", plan)
+
+    def test_plan_skill_requires_steps_on_the_first_model(self):
+        self.assertTrue(line_with(read("skills/plan/SKILL.md"), "`Model:` is the catalog's first model", "`Steps`"))
+
+    def test_plan_schema_shows_the_four_blocks(self):
+        schema = read("skills/plan/plan-schema.md")
+        for label in ("Decisions", "Interfaces", "Tests", "Steps"):
+            with self.subTest(label=label):
+                self.assertIn(f"- **{label}**: ", schema)
+        track = schema.split("### Track 1", 1)[1].split("### Track 2", 1)[0]
+        self.assertNotIn("```", track)
+
+    def test_execute_and_developer_follow_steps_or_derive_them(self):
+        for rel in ("skills/execute/SKILL.md", "agents/developer.md"):
+            text = read(rel)
+            with self.subTest(file=rel):
+                self.assertTrue(line_with(text, "`Steps`", "`Interfaces`", "`Tests`"))
+                self.assertNotIn("Follow the plan steps exactly", text)
+        self.assertIn("Test first: write the failing test", read("agents/developer.md"))
