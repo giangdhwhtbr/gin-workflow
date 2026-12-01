@@ -23,6 +23,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 - With the SDD layout, the archive and the merge of the track branches run at the start of `gin ship merge` and `gin ship pr` instead of before the options.
 - `install.sh` and `install.ps1` install `review-ledger.py` next to `workflow_core`.
+- Plans state decisions, interfaces, and named tests instead of code and commands. A track on the weakest model keeps exact steps, and `gin orchestrate --check` warns when it has none.
 
 ### Changed
 
