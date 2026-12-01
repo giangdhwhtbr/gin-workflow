@@ -188,16 +188,19 @@ class TestBudgetLimits(unittest.TestCase):
             with self.subTest(command=path.name):
                 self.assertFalse((SRC / "skills" / path.stem / "SKILL.md").is_file())
 
-    def test_stage_skills_inline_setup_guard_and_contract_read(self):
-        # A one-line "follow the contract" pointer is not followed by models (gin-workflow-hei);
-        # the setup stop must be inline and the contract read must be an explicit first step.
+    def test_stage_skills_inline_the_brief_and_the_fallback(self):
+        # A one-line pointer is not followed by models (gin-workflow-hei); the fallback is a numbered first step.
         for stage in STAGES:
             text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
+            head = text[: text.index("\n# ")]
             with self.subTest(stage=stage):
-                self.assertLess(text.index("## Before you start"), text.index("\n# "))
-                self.assertIn("`.agent-workflow/generated/effective-config.yaml` does not exist", text)
-                self.assertIn("run `/setup` once and do nothing else", text)
-                self.assertIn("Read [references/stage-contract.md](../../references/stage-contract.md) now", text)
+                self.assertIn(f"!`gin stage {stage}", head)
+                self.assertIn("First: if the text above does not start with `Stage brief:`", head)
+                self.assertIn(f"run `gin stage {stage}`", head)
+                self.assertNotIn("## Before you start", text)
+                self.assertNotIn("effective-config.yaml` does not exist", text)
+                self.assertNotIn("Read [references/stage-contract.md]", text)
+                self.assertIn("allowed-tools: Bash(gin stage *)", text[: text.index("\n---\n", 4)])
 
     def test_descriptions_within_budget(self):
         self.assertLessEqual(description_chars(SRC), 4_500)

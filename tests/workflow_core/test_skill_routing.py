@@ -292,8 +292,8 @@ class SkillRoutingTests(unittest.TestCase):
 
     def test_execute_excludes_prep_tasks(self):
         lines = (SRC / "skills/execute/SKILL.md").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(lines[13].count("--exclude-label prep"), 2)
-        self.assertIn("team ready --exclude-label prep", lines[14])
+        self.assertEqual(lines[14].count("--exclude-label prep"), 2)
+        self.assertIn("team ready --exclude-label prep", lines[15])
         self.assertEqual(len([line for line in lines if "project.team" in line]), 1)
 
     def test_ship_handoff_lists_ready_tasks_without_prep(self):
@@ -508,7 +508,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         execute = read("skills/execute/SKILL.md")
         self.assertTrue(line_with(execute, "In team mode a track pushes its lane branch and returns"))
         self.assertTrue(line_with(execute, "merged at ship and not pushed, so the suite runs once"))
-        self.assertTrue(line_with(execute, "Commit any remaining changes (stage-contract Git)."))
+        self.assertTrue(line_with(execute, "Commit any remaining changes (the brief's Git)."))
         self.assertTrue(line_with(execute, "`feat/<topic>`", "a standalone bead: `feat/<bead-id>` from the base"))
         self.assertTrue(line_with(read("references/stage-contract.md"), "`execute` pushes", "team mode"))
 

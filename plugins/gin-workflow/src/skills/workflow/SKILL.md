@@ -1,11 +1,12 @@
 ---
 name: workflow
 description: Route current durable state to exactly one guarded lifecycle stage, or diagnose a held workflow.
+allowed-tools: Bash(gin stage *)
 ---
 
-## Before you start
-1. If `.agent-workflow/generated/effective-config.yaml` does not exist in the main checkout (the parent of `git rev-parse --path-format=absolute --git-common-dir`; linked worktrees have none), stop: tell the user to run `/setup` once and do nothing else. (`capabilities: {}` is a valid config.)
-2. Read [references/stage-contract.md](../../references/stage-contract.md) now: it defines the gate CLI, valid evidence, approval, and git rules this stage relies on.
+!`gin stage workflow || true`
+
+1. First: if the text above does not start with `Stage brief:`, run `gin stage workflow` and follow its output. Add `--workflow-id <id>` if the user named a workflow the brief does not show.
 
 # Workflow
 

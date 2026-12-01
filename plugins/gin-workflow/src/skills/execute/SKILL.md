@@ -1,11 +1,12 @@
 ---
 name: execute
 description: Implement and validate exactly one ready work unit at its manifest route.
+allowed-tools: Bash(gin stage *)
 ---
 
-## Before you start
-1. If `.agent-workflow/generated/effective-config.yaml` does not exist in the main checkout (the parent of `git rev-parse --path-format=absolute --git-common-dir`; linked worktrees have none), stop: tell the user to run `/setup` once and do nothing else. (`capabilities: {}` is a valid config.)
-2. Read [references/stage-contract.md](../../references/stage-contract.md) now: it defines the gate CLI, valid evidence, approval, and git rules this stage relies on.
+!`gin stage execute || true`
+
+1. First: if the text above does not start with `Stage brief:`, run `gin stage execute` and follow its output. Add `--workflow-id <id>` if the user named a workflow the brief does not show.
 
 # Execute
 
@@ -39,5 +40,5 @@ Read [delegation policy](references/delegation-policy.md) and [result contract](
 ## 4. Complete
 1. Request review (the `review` skill) as its implementer and wait for its outcome.
 2. Once tests and review pass, close the track bead with `gin task close <id> --reason "<evidence>"` naming the reviewer (or `self_check`), cycle count, and finding count; this unblocks dependents and needs no PR or merge.
-3. Commit any remaining changes (stage-contract Git). With `project.review_ledger: true`, run `python3 review-ledger.py push-refs --bead-id <id>`. Never report "waiting for PR merge" without a real PR link. In team mode a track pushes its lane branch and returns; ship opens the lane's PR (the `team` skill). Otherwise its branch is merged at ship and not pushed, so the suite runs once.
+3. Commit any remaining changes (the brief's Git). With `project.review_ledger: true`, run `python3 review-ledger.py push-refs --bead-id <id>`. Never report "waiting for PR merge" without a real PR link. In team mode a track pushes its lane branch and returns; ship opens the lane's PR (the `team` skill). Otherwise its branch is merged at ship and not pushed, so the suite runs once.
 4. Return `implementation_complete`. Do not invoke `ship`.

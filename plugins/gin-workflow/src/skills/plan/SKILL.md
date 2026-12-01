@@ -1,11 +1,12 @@
 ---
 name: plan
 description: Turn a confirmed requirement into a durable, Beads-ready implementation plan with routed tracks.
+allowed-tools: Bash(gin stage *)
 ---
 
-## Before you start
-1. If `.agent-workflow/generated/effective-config.yaml` does not exist in the main checkout (the parent of `git rev-parse --path-format=absolute --git-common-dir`; linked worktrees have none), stop: tell the user to run `/setup` once and do nothing else. (`capabilities: {}` is a valid config.)
-2. Read [references/stage-contract.md](../../references/stage-contract.md) now: it defines the gate CLI, valid evidence, approval, and git rules this stage relies on.
+!`gin stage plan || true`
+
+1. First: if the text above does not start with `Stage brief:`, run `gin stage plan` and follow its output. Add `--workflow-id <id>` if the user named a workflow the brief does not show.
 
 # Plan
 
@@ -23,7 +24,7 @@ Write a plan an engineer with zero context could execute: exact files, code, com
 7. **No placeholders**: no TBD/TODO, "add error handling", "write tests for the above", "similar to Task N", steps without code, or undefined names.
 8. Self-review against the spec: every requirement maps to a track, names and signatures consistent across tracks, business concepts named with the `confirmed` English terms of `11-GLOSSARY.md` when the codebase docs folder has one. Fix inline.
 9. Run `gin orchestrate --plan <path> --workflow-id <id> --check` and fix every finding before asking for approval; it covers each track's provider role, `Model:`, and `Effort:`.
-10. Ask for explicit approval (stage-contract Approvals), outside team mode with each due: production-impacting parallel work, a change of execution strategy, skipping a worktree `project.worktree` asks for. Then `gin record plan-approved --evidence <plan-path> --actor <user-id> --workflow-id <id>` (the spec's `Epic:` or `Workflow:` id) and, outside team mode, `gin orchestrate --plan <path> --workflow-id <id> --actor <id>` (`--no-worktrees` when the skip was approved). Record the approvals in the epic's notes (`gin task update <epic> --notes`).
+10. Ask for explicit approval (the brief's Approvals), outside team mode with each due: production-impacting parallel work, a change of execution strategy, skipping a worktree `project.worktree` asks for. Then `gin record plan-approved --evidence <plan-path> --actor <user-id> --workflow-id <id>` (the spec's `Epic:` or `Workflow:` id) and, outside team mode, `gin orchestrate --plan <path> --workflow-id <id> --actor <id>` (`--no-worktrees` when the skip was approved). Record the approvals in the epic's notes (`gin task update <epic> --notes`).
 
 ## Exit
 

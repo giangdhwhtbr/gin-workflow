@@ -1,11 +1,12 @@
 ---
 name: ship
 description: Present integration options for completed work, run the approved one, and close out beads and ledgers.
+allowed-tools: Bash(gin stage *)
 ---
 
-## Before you start
-1. If `.agent-workflow/generated/effective-config.yaml` does not exist in the main checkout (the parent of `git rev-parse --path-format=absolute --git-common-dir`; linked worktrees have none), stop: tell the user to run `/setup` once and do nothing else. (`capabilities: {}` is a valid config.)
-2. Read [references/stage-contract.md](../../references/stage-contract.md) now: it defines the gate CLI, valid evidence, approval, and git rules this stage relies on.
+!`gin stage ship || true`
+
+1. First: if the text above does not start with `Stage brief:`, run `gin stage ship` and follow its output. Add `--workflow-id <id>` if the user named a workflow the brief does not show.
 
 # Ship
 
@@ -19,7 +20,7 @@ Check → confirm reviews → reconcile knowledge → present options → run th
 4. Present exactly the options that `gin ship check` printed under `options`, without extra explanation:
    - Named branch: `1. Merge back to <base> locally` · `2. Push and create a Pull Request` · `3. Keep the branch as-is` · `4. Discard this work`
    - Detached HEAD (externally managed): `1. Push as new branch and create a PR` · `2. Keep as-is` · `3. Discard`
-5. Get approval of the chosen option (stage-contract Approvals), then run it with the same `--workflow-id`, `--lane`, and `--base` as the check. `--actor <id>` goes only on `merge` and `close` of a standalone bead. `merge` and `pr` can take a long time: run them with the harness's long timeout or in the background.
+5. Get approval of the chosen option (the brief's Approvals), then run it with the same `--workflow-id`, `--lane`, and `--base` as the check. `--actor <id>` goes only on `merge` and `close` of a standalone bead. `merge` and `pr` can take a long time: run them with the harness's long timeout or in the background.
    - To merge, run `gin ship merge`.
    - To open a pull request, run `gin ship pr`; on a detached HEAD add `--branch <name>`. Under a `team.approvals.ship` policy, ask the listed role to approve the latest commit of the pull request (`gin team check --gate ship <pr-url>`); once every lane has merged, close the epic with `gin team complete <epic>` (the `team` skill).
    - Once the pull request has merged on the host, run `gin ship close`; add `--evidence <pr-url>` after a squash merge. In a workspace, `--evidence` takes `<repo>:<merge commit>` for each repository and `parent:<merge commit>`; in team mode, add `--lane <name>`.
