@@ -827,7 +827,7 @@ class TestMerge(ShipMergeCase):
         self.assertEqual(0, code, payload)
         step = self.step(payload, "cleanup")
         self.assertEqual("warn", step["status"])
-        self.assertIn(f"left feat/login: checked out at {linked}", step["detail"])
+        self.assertIn(f"left feat/login: checked out at {linked.as_posix()}", step["detail"])  # git names it with /
         self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
