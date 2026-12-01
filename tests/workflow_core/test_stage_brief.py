@@ -270,6 +270,21 @@ class InventoryTests(StageCase):
             with self.subTest(stage=entry["stage"], text=entry["text"][:60]):
                 self.assertNotIn(entry["text"], (SRC / "skills" / entry["stage"] / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_no_harness_or_workspace_wording_is_left_in_the_skills(self):
+        for name in ("discuss", "plan", "orchestrate", "workflow", "quick"):
+            text = (SRC / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+            for phrase in ("In a workspace", "natively", "in this session", "auto mode"):
+                with self.subTest(stage=name, phrase=phrase):
+                    self.assertNotIn(phrase, text)
+
+    def test_harness_rules_are_not_in_the_brief_of_the_other_harness_group(self):
+        self.init()
+        other = {"native": "in-session", "in-session": "native"}
+        for entry in MOVED:
+            if entry["mode"] in other:
+                with self.subTest(stage=entry["stage"], mode=entry["mode"], text=entry["text"][:60]):
+                    self.assertNotIn(entry["text"], self.brief_with(entry["stage"], other[entry["mode"]]))
+
     def test_moved_rules_are_in_the_brief_of_their_mode(self):
         self.init()
         for entry in MOVED:

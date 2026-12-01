@@ -7,7 +7,7 @@
   {
     "stage": "discuss",
     "mode": "in-session",
-    "text": "Do code lookups and behavior checks in this session: this harness has no native subagent."
+    "text": "Do code lookups and behavior checks in this session, one after another."
   },
   {
     "stage": "discuss",
@@ -35,6 +35,11 @@
     "text": "With `project.layout: sdd`, the codebase docs folder is `docs/codebase/`."
   },
   {
+    "stage": "discuss",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, step 6 also checks that every user story has at least one `REQ:` and every new REQ has a story or a stated technical reason."
+  },
+  {
     "stage": "plan",
     "mode": "sdd",
     "text": "With `project.layout: sdd`, the design doc of step 1 is `03-design.md`."
@@ -42,7 +47,7 @@
   {
     "stage": "plan",
     "mode": "sdd",
-    "text": "With `project.layout: sdd`, once its open questions are decided, fill each empty `## Architecture`, `## Error Handling`, and `## Testing` section of `03-design.md` and leave written sections unchanged."
+    "text": "With `project.layout: sdd`, once its open questions are decided, fill each empty `## Architecture`, `## Error Handling`, and `## Testing` section of `03-design.md` and leave written sections unchanged, and commit them with the plan."
   },
   {
     "stage": "plan",
@@ -77,7 +82,7 @@
   {
     "stage": "plan",
     "mode": "in-session",
-    "text": "Do code lookups and behavior checks in this session: this harness has no native subagent."
+    "text": "Do code lookups and behavior checks in this session, one after another."
   },
   {
     "stage": "orchestrate",
