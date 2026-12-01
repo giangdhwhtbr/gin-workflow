@@ -243,6 +243,30 @@ class BriefTests(StageCase):
         self.assertIn("Stage brief: plan", printed)
         self.assertIn("Shared rules unavailable", printed)
 
+    def test_a_contract_that_is_not_utf8_is_reported_in_the_brief(self):
+        self.init()
+        src = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, src, ignore_errors=True)
+        (src / "references").mkdir()
+        (src / "references/stage-contract.md").write_bytes(b"\xff\xfe\x00bad")
+        out = stage_brief.render(self.root, "plan", None, src=src)
+        self.assertIn("Shared rules unavailable", out)
+        with mock.patch.object(stage_brief, "_src", return_value=src):
+            code, printed, _ = self.stage("plan", "--repository", str(self.root))
+        self.assertEqual(0, code)
+        self.assertIn("Shared rules unavailable", printed)
+
+    def test_a_mode_fragment_that_is_not_utf8_is_reported_and_the_brief_goes_on(self):
+        self.init("claude")
+        src = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, src, ignore_errors=True)
+        (src / "references").mkdir()
+        shutil.copy(CONTRACT, src / "references/stage-contract.md")
+        (src / "templates/stage").mkdir(parents=True)
+        (src / "templates/stage/execute.native.md").write_bytes(b"\xff\xfe\x00bad")
+        out = stage_brief.render(self.root, "execute", None, src=src)
+        self.assertIn("## Mode rules: native\n\nMode rules unavailable: ", out)
+
     def test_unknown_stage_exits_2(self):
         code, out, err = self.stage("bogus")
         self.assertEqual((2, ""), (code, out))
