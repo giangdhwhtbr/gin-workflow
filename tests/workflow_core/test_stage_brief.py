@@ -211,6 +211,15 @@ class BriefTests(StageCase):
         self.assertIn("boom", out)
         self.assertIn("### Handoff", out)
 
+    def test_remedies_are_listed_when_the_state_has_some(self):
+        self.init()
+        self.add("orchestration.ready", "wf-1", {"epic": "ep-1"})
+        self.fake_bd([{"argv": [], "exit": 1, "stderr": "boom"}])
+        held = self.brief("execute", "--workflow-id", "wf-1")
+        self.assertRegex(held, r"(?m)^Remedies: \S")
+        self.assertLess(held.index("\nWarnings:"), held.index("\nRemedies:"))
+        self.assertNotIn("\nRemedies:", self.brief("plan", "--workflow-id", "wf-solo"))
+
     def test_an_unreadable_config_still_prints_the_shared_rules(self):
         self.init()
         (self.root / ".agent-workflow/config.yaml").write_text("a: [unclosed\n", encoding="utf-8")

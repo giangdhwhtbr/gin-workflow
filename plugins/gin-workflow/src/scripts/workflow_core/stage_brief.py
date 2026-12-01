@@ -113,8 +113,8 @@ def _workflow(repo_path: Path, workflow_id: str | None) -> tuple[str | None, str
     return (found.workflow_id, found.how) if found.workflow_id and found.workflow_id != UNBOUND_WORKFLOW else (None, "")
 
 
-def _state(repo_path: Path, stage: str, workflow_id: str | None) -> tuple[list[str], list[str], list[str]]:
-    """(state lines, warnings, modes) of the brief; raises when the state cannot be read."""
+def _state(repo_path: Path, stage: str, workflow_id: str | None) -> tuple[list[str], list[str], list[str], list[str]]:
+    """(state lines, warnings, remedies, modes) of the brief; raises when the state cannot be read."""
     from .lifecycle_cli import state_payload
 
     found, how = _workflow(repo_path, workflow_id)
@@ -129,7 +129,7 @@ def _state(repo_path: Path, stage: str, workflow_id: str | None) -> tuple[list[s
     lines.append(f"Harness: {payload.get('harness') or 'none'}")
     if PROJECT_KEYS[stage]:
         lines.append("Project: " + ", ".join(f"{key}={_value(project, key)}" for key in PROJECT_KEYS[stage]))
-    return lines, list(payload.get("warnings") or []), modes_of(payload)
+    return lines, list(payload.get("warnings") or []), list(payload.get("remedies") or []), modes_of(payload)
 
 
 def render(repo_path: Path, stage: str, workflow_id: str | None, *, src: Path | None = None) -> str:
@@ -144,15 +144,18 @@ def render(repo_path: Path, stage: str, workflow_id: str | None, *, src: Path | 
     pin = version_pin.verdict(CLI_VERSION, repo_path)
     if pin.status in ("older", "invalid", "newer_major"):
         warnings.append(version_pin.message(pin, CLI_VERSION))
+    remedies: list[str] = []
     modes: list[str] = []
     try:
-        state, found, modes = _state(repo_path, stage, workflow_id)
+        state, found, remedies, modes = _state(repo_path, stage, workflow_id)
         warnings += found
     except Exception as error:  # broad on purpose: the brief is inlined, so any failure is reported in its text
         state = [f"State unavailable: {error}"]
     head = [f"Stage brief: {stage}", *state]
     if warnings:
         head.append("Warnings: " + "; ".join(warnings))
+    if remedies:
+        head.append("Remedies: " + "; ".join(remedies))
     contract = contract_sections((src / "references/stage-contract.md").read_text(encoding="utf-8"), SECTIONS[stage])
     parts = ["\n".join(head), f"## Shared rules\n\n{contract}"]
     for mode in modes:
