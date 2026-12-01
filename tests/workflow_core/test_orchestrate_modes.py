@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import TEAM, init_beads  # noqa: E402
+from tests.review_ledger.test_sequential_tracks import remove_repository  # noqa: E402
 from workflow_core import orchestrate, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
@@ -289,7 +290,7 @@ class SoloWorkspaceTests(WorkspaceBase):
 
     def test_missing_clone_is_a_diagnostic(self):
         self.ready()
-        shutil.rmtree(self.child())
+        remove_repository(self.child())
         before = tree(self.root)
         code, payload = self.orchestrate()
         self.assertEqual(1, code, payload)
@@ -300,7 +301,7 @@ class SoloWorkspaceTests(WorkspaceBase):
 
     def test_reads_must_be_present_outside_team_mode(self):
         self.ready()
-        shutil.rmtree(self.child("libs/shared"))
+        remove_repository(self.child("libs/shared"))
         code, payload = self.orchestrate("--check")
         self.assertEqual(1, code, payload)
         self.assertEqual(["Track 2: libs/shared is not cloned; run gin workspace clone libs/shared"],
@@ -498,20 +499,20 @@ class TeamWorkspaceShared:
 
     def test_reads_need_not_be_present_in_team_mode(self):
         self.ready()
-        shutil.rmtree(self.child("libs/shared"))
+        remove_repository(self.child("libs/shared"))
         code, payload = self.orchestrate("--check")
         self.assertEqual(0, code, payload)
 
     def test_team_plan_repos_findings(self):
         self.ready(TEAM_DOCS, TEAM_API.replace("Repo: services/api", "Repo: services/other"))
-        shutil.rmtree(self.child())
+        remove_repository(self.child())
         code, payload = self.orchestrate("--check")
         self.assertEqual(1, code, payload)
         self.assertEqual(["Track 2: Repo: services/other is not in workspace.repos"], payload["diagnostics"])
 
     def test_team_missing_clone_is_a_diagnostic(self):
         self.ready()
-        shutil.rmtree(self.child())
+        remove_repository(self.child())
         code, payload = self.orchestrate("--check")
         self.assertEqual(1, code, payload)
         self.assertEqual(["Track 2: services/api is not cloned; run gin workspace clone services/api"],
