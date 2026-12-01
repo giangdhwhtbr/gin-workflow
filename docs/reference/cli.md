@@ -70,6 +70,27 @@ Inside a Claude Code session, `state` also records which session worked on the w
 
 Exit codes: 0 when the decision is `route`; 1 when the workflow is held or blocked.
 
+## `gin stage`
+
+```
+gin stage <name> [--workflow-id ID] [--repository PATH]
+```
+
+Prints the brief of one lifecycle stage as text. `<name>` is `discuss`, `plan`, `orchestrate`, `execute`, `ship`, `review`, `workflow`, `progress`, or `quick`. Each stage skill inlines the command as its first line, so the model reads the brief before the skill.
+
+The brief has four parts, in this order:
+
+- Preflight: without `.agent-workflow/generated/effective-config.yaml`, the brief is one line that tells the user to run `/setup` and stop.
+- State: the workflow and how it was found, the stage and decision, the gates, the epic, the main harness, and the `project` settings this stage uses. `Warnings:` and `Remedies:` list what `gin state` reports.
+- Shared rules: the sections of `references/stage-contract.md` this stage needs.
+- Mode rules: one fragment from `templates/stage/` for each mode that is on (`team`, `workspace`, `sdd`, `ledger`, and `native` or `in-session` by the main harness). A mode that is off adds nothing.
+
+`--workflow-id` names the workflow and binds the session to it, as `gin state` does. Without it, the command takes the newest workflow of this session, then the newest of this folder that has no `delivery.shipped` event, and otherwise prints `Workflow: none bound; pass --workflow-id <id>`. The command makes no tracker call beyond the ones `gin state` makes.
+
+When the project state cannot be read, the state lines become `State unavailable: <cause>` and the shared rules still follow. A `.ginrc` that needs another version of gin adds the message of [`gin version`](#gin-version) as the first warning, because a non-zero exit would abort the skill.
+
+Exit codes: 0 for every project state; 2 for an unknown stage name or a bad argument.
+
 ## `gin prime`
 
 ```

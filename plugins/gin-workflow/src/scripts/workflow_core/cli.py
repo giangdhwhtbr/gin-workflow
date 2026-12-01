@@ -12,8 +12,8 @@ from typing import Any, Sequence
 CLI_VERSION = "3.5.4"
 TOP_COMMANDS = ("setup", "state", "unblock", "record", "quick-check", "rules", "specs", "docs", "team",
                 "reviewer", "hooks", "evidence", "ship", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
-                "points", "attach", "version", "prime", "orchestrate")
-UNPINNED = ("paths", "version", "prime")  # commands that run whatever .ginrc says; prime checks it itself
+                "points", "attach", "version", "prime", "orchestrate", "stage")
+UNPINNED = ("paths", "version", "prime", "stage")  # commands that run whatever .ginrc says; prime and stage check it themselves
 
 
 ACTIONS = {
@@ -151,6 +151,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if argv[0] == "prime":
             from .prime import main as prime_main
             return prime_main(argv[1:])
+        if argv[0] == "stage":
+            from .stage_brief import main as stage_main
+            return stage_main(argv[1:])
         if argv[0] == "routes":
             from .routes import main as routes_main
             return routes_main(argv[1:])
