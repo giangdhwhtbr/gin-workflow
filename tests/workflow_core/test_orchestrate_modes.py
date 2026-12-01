@@ -457,6 +457,8 @@ class TeamWorkspaceShared:
         git(self.root, "push", "-q", str(bare), f"main:refs/heads/{branch}")
         git(self.root, "remote", "set-url", "origin", str(bare))
         git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        # git 2.48+ creates a missing origin/HEAD on fetch by default; keep it absent as on older git
+        git(self.root, "config", "remote.origin.followRemoteHEAD", "never")
         return git(bare, "rev-parse", branch)
 
     def test_team_workspace_parent_branch_from_origin_master(self):
