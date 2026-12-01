@@ -185,7 +185,7 @@ for skill_file in plugins/gin-workflow/dist/claude-code/skills/*/SKILL.md; do
   assert_not_contains "$skill_file" 'superpowers'
 done
 
-assert_contains 'plugins/gin-workflow/dist/claude-code/skills/orchestrate/SKILL.md' 'Read [references/stage-contract.md](../../references/stage-contract.md) now'
+assert_contains 'plugins/gin-workflow/dist/claude-code/skills/orchestrate/SKILL.md' '!`gin stage orchestrate'
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md" "single combined document"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md" "03-ARCHITECTURE.md"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md" "codegraph"
@@ -275,7 +275,7 @@ assert_codex_hooks_schema "plugins/gin-workflow/dist/codex/hooks/hooks.json"
 assert_not_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "SessionStart"
 assert_not_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "PreCompact"
 assert_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" '"command": "s=\"${PLUGIN_ROOT}/scripts/safety_check.py\"; if [ -f \"$s\" ]; then exec python3 \"$s\"; fi; echo \"gin: $s not found, hook skipped\" >&2"'
-assert_contains 'plugins/gin-workflow/dist/codex/skills/orchestrate/SKILL.md' 'Read [references/stage-contract.md](../../references/stage-contract.md) now'
+assert_contains 'plugins/gin-workflow/dist/codex/skills/orchestrate/SKILL.md' '!`gin stage orchestrate'
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "single combined document"
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "03-ARCHITECTURE.md"
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "codegraph"

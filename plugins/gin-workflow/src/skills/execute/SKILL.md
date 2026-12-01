@@ -1,25 +1,24 @@
 ---
 name: execute
 description: Implement and validate exactly one ready work unit at its manifest route.
+allowed-tools: Bash(gin stage *)
 ---
 
-## Before you start
-1. If `.agent-workflow/generated/effective-config.yaml` does not exist in the main checkout (the parent of `git rev-parse --path-format=absolute --git-common-dir`; linked worktrees have none), stop: tell the user to run `/setup` once and do nothing else. (`capabilities: {}` is a valid config.)
-2. Read [references/stage-contract.md](../../references/stage-contract.md) now: it defines the gate CLI, valid evidence, approval, and git rules this stage relies on.
+!`gin stage execute || true`
+
+1. First: if the text above does not start with `Stage brief:`, run `gin stage execute` and follow its output. Add `--workflow-id <id>` if the user named a workflow the brief does not show.
 
 # Execute
 
 ## 1. Select and review
 1. Require `orchestration_ready`. For a standalone bead, claim it first (`gin task update <bead> --claim`; with Beads, `record` sets it `in_progress` and a later claim is refused). Then record it as its own epic: `gin record orchestration-ready --workflow-id <bead> --epic <bead> --evidence <bead> --actor <id>`. An epic labelled `roadmap` with no confirmed spec: refuse and recommend `/discuss <epic-id>`; never record it as its own epic.
 2. Resume first: `gin task list --parent <epic> --status in_progress --exclude-label prep`; if empty, use `task ready --exclude-label prep`. Claim with `task update <id> --claim`. A bead labelled `prep` is pre-discuss work, not a track: refuse it.
-   With `project.team.enabled`, add `--assignee <git user.email>` to that list; `team ready --exclude-label prep` and `team claim <id>` (`team` skill) replace `task ready` and `--claim`.
 3. Resolve file scope and validation intent from the plan track, or from the task description and acceptance criteria for a standalone unit. Review critically and raise concerns before starting.
-4. Worktree (`worktrees` skill): one per track for `project.worktree: always`, or `parallel` with a parallel execution strategy, and always after `team claim` or in a workspace (the track's `Repo:`). Otherwise commit on `feat/<topic>` (a standalone bead: `feat/<bead-id>` from the base) in the current checkout.
+4. Worktree (`worktrees` skill): one per track for `project.worktree: always`, or `parallel` with a parallel execution strategy, and always when the brief's mode rules ask for one. Otherwise commit on `feat/<topic>` (a standalone bead: `feat/<bead-id>` from the base) in the current checkout.
 
 ## 2. Implement
 - Follow the track's `Steps` when it has them; otherwise derive the steps, test first, from the acceptance criteria, `Interfaces`, and `Tests`. Keep changes minimal and in scope.
-- Read the shape appendix (plugin `references/shape-<shape>.md`) for `workspace.current.shape` from `gin state --format json`, else `project.shape`, before editing.
-- With `project.layout: sdd`, tests carry the track's REQ-IDs (the `sdd` skill).
+- Read the shape appendix (plugin `references/shape-<shape>.md`) for `shape` in the brief before editing.
 - Run `gin rules --files <scope files>` and give its output to the `developer` agent. Rules never widen the scope.
 - On a `greenfield` project, a task that sets up lint, typecheck, or test starts from the `suggest` snippets of the missing checks in `checks_details.rules.tool_checks` of `gin setup doctor --format json`.
 - Validate immediately and keep the command output as evidence. Do not proceed while tests fail or acceptance criteria are unmet.
@@ -29,7 +28,7 @@ description: Implement and validate exactly one ready work unit at its manifest 
 ## 3. Worker dispatch
 Dispatch each track using this loop:
 1. `gin routes dispatch --workflow-id <w> --task-id <id> --json` gives the route.
-2. On `claude` or `antigravity`, always spawn `gin:developer` natively, never in this session: `claude` `Agent` with `model`; `antigravity` `invoke_subagent(TypeName="developer", Model="inherit")`, which runs the session's model (no model ID; it caps the route). Give it a bounded context: track text, file scope, `gin rules` output, worktree path, `Reads:` checkouts, validation commands, and `project.run_at` (never the parent transcript or secrets). On `codex`, `opencode`, or `copilot`, implement the track in this session with that context and note `in_session` on the bead. A track routed to `qa` also follows the `qa-track` skill.
+2. Implement the track as the brief's mode rules say, with this bounded context: track text, file scope, `gin rules` output, worktree path, `Reads:` checkouts, validation commands, and `project.run_at` (never the parent transcript or secrets). A track routed to `qa` also follows the `qa-track` skill.
 3. On `done`, check the commits and command output, then request review.
 4. On `needs_clarification`, answer from the spec or plan and re-dispatch at the same route with the excerpt; otherwise (Beads) add `gin task comment <epic> "[gin question] <track>: <question>"`, ask the user, and leave the bead `in_progress` with a note. On resume, a newer `[gin answer] <track>:` comment (`gin task comments <epic> --json`) answers it.
 5. On `failed` with `invalid_result_contract` and new commits in the worktree, check them as on `done`. On another `failed`, `gin routes dispatch --workflow-id <w> --task-id <id> --escalate "<reason>" --json` and re-dispatch in the same worktree; on exit 2, ask the user.
@@ -39,5 +38,5 @@ Read [delegation policy](references/delegation-policy.md) and [result contract](
 ## 4. Complete
 1. Request review (the `review` skill) as its implementer and wait for its outcome.
 2. Once tests and review pass, close the track bead with `gin task close <id> --reason "<evidence>"` naming the reviewer (or `self_check`), cycle count, and finding count; this unblocks dependents and needs no PR or merge.
-3. Commit any remaining changes (stage-contract Git). With `project.review_ledger: true`, run `python3 review-ledger.py push-refs --bead-id <id>`. Never report "waiting for PR merge" without a real PR link. In team mode a track pushes its lane branch and returns; ship opens the lane's PR (the `team` skill). Otherwise its branch is merged at ship and not pushed, so the suite runs once.
+3. Commit any remaining changes (the brief's Git). Never report "waiting for PR merge" without a real PR link. Unless the brief's mode rules say otherwise, the track's branch is merged at ship and not pushed, so the suite runs once.
 4. Return `implementation_complete`. Do not invoke `ship`.

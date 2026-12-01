@@ -611,6 +611,77 @@ class TestLifecycleCLI(unittest.TestCase):
     def _epic(self, assignee):
         return {"argv": ["show"], "stdout": [{"id": "ep-1", "assignee": assignee}]}
 
+    def _state_with_fake_bd(self, rules, *, shipped_event=False):
+        """`gin state --format json` for a recorded epic `ep-1` against a fake bd: (payload, bd calls)."""
+        store = WorkflowEventStore(self.workflow_dir / "runtime/events.jsonl")
+        store.append(WorkflowEvent.create(
+            event_type="orchestration.ready", workflow_id="default-workflow", actor="user",
+            payload={"epic": "ep-1"}, idempotency_key="count-ready"))
+        if shipped_event:
+            store.append(WorkflowEvent.create(
+                event_type="delivery.shipped", workflow_id="default-workflow", actor="user",
+                payload={}, idempotency_key="count-shipped"))
+        bin_dir = self.repo_path / "fakebin"
+        fake_cli(bin_dir, "bd", rules)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, path_with(bin_dir)), contextlib.redirect_stdout(out), \
+                mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"), \
+                mock.patch("workflow_core.tasks.backend", return_value="beads"):
+            lifecycle_main(["state", "--repository", str(self.repo_path), "--format", "json"])
+        return json.loads(out.getvalue()), calls(bin_dir)
+
+    @staticmethod
+    def _children(*statuses):
+        return {"argv": ["list", "--parent", "ep-1"],
+                "stdout": [{"id": f"ep-1.{i}", "status": status} for i, status in enumerate(statuses, 1)]}
+
+    def test_state_with_an_open_track_calls_bd_once(self):
+        payload, made = self._state_with_fake_bd([self._children("open", "closed")])
+        self.assertEqual([["bd", "list", "--parent", "ep-1", "--all", "--limit", "0", "--json"]], made)
+        self.assertEqual("unmet", payload["gates"]["implementation_complete"])
+
+    def test_state_with_every_track_closed_calls_bd_twice(self):
+        for status, shipped in (("closed", "satisfied"), ("open", "unmet")):
+            with self.subTest(status=status):
+                payload, made = self._state_with_fake_bd([
+                    self._children("closed", "closed"),
+                    {"argv": ["show"], "stdout": [{"id": "ep-1", "status": status, "comments": []}]}])
+                self.assertEqual(["list", "show"], [call[1] for call in made])
+                self.assertEqual(["bd", "show", "ep-1", "--include-comments", "--json"], made[1])
+                self.assertEqual(shipped, payload["gates"]["shipped"])
+                shutil.rmtree(self.repo_path / "fakebin")
+                (self.workflow_dir / "runtime/events.jsonl").unlink()
+
+    def test_learn_warning_reads_comments_from_the_epic_record(self):
+        self._git_repo()
+        comment = {"id": 1, "text": "[gin learn] discuss -: fact", "created_at": "2026-10-03T00:00:00Z"}
+        payload, made = self._state_with_fake_bd([
+            self._children("closed"),
+            {"argv": ["show"], "stdout": [{"id": "ep-1", "status": "open", "comments": [comment]}]}])
+        self.assertTrue(any("1 learn comments not yet in" in w for w in payload["warnings"]), payload["warnings"])
+        self.assertNotIn("comments", [call[1] for call in made])
+
+    def test_standalone_bead_reads_the_show_record_once(self):
+        payload, made = self._state_with_fake_bd([
+            {"argv": ["list", "--parent"], "stdout": []},
+            {"argv": ["show"], "stdout": [{"id": "ep-1", "status": "closed", "comments": []}]}])
+        self.assertEqual(["list", "show"], [call[1] for call in made])
+        self.assertEqual("satisfied", payload["gates"]["implementation_complete"])
+
+    def test_tracker_failure_on_show_keeps_shipped_unknown(self):
+        payload, _ = self._state_with_fake_bd([
+            self._children("closed"), {"argv": ["show"], "exit": 1, "stderr": "boom"}])
+        self.assertEqual("unknown", payload["gates"]["shipped"])
+        self.assertTrue(any("tracker unavailable" in w and "boom" in w for w in payload["warnings"]),
+                        payload["warnings"])
+
+    def test_state_json_keys_are_unchanged(self):
+        payload, _ = self._state_with_fake_bd([self._children("open")])
+        self.assertEqual(["catalog", "decision", "epic", "evidence", "gates", "harness",
+                          "is_session_harness_override", "original_harness", "project", "recent_quick",
+                          "remedies", "review_waivers", "sessions", "stage", "warnings", "workspace"],
+                         sorted(payload))
+
     def test_record_orchestration_ready_claims_an_unassigned_epic(self):
         code, result, made = self._record_with_fake_bd([self._epic(""), {"argv": ["update"]}], "--epic", "ep-1")
         self.assertEqual((0, "recorded"), (code, result["status"]))
@@ -876,7 +947,7 @@ class TestLifecycleCLI(unittest.TestCase):
                 raise git_error
             return real_run(argv, *args, **kwargs)
 
-        with mock.patch("workflow_core.lifecycle_cli._delivery_state", return_value=(delivery, False, None)), \
+        with mock.patch("workflow_core.lifecycle_cli._delivery_state", return_value=(delivery, False, None, None)), \
                 mock.patch("workflow_core.lifecycle_cli.subprocess.run", side_effect=run), \
                 mock.patch("sys.stdout", new=io.StringIO()) as out:
             lifecycle_main(["state", "--repository", str(self.repo_path), "--format", "json"])
@@ -919,18 +990,11 @@ class TestLifecycleCLI(unittest.TestCase):
                            env={**os.environ, "GIT_COMMITTER_DATE": "2026-10-02T00:00:00Z"})
         delivery = {"orchestration_ready": True, "implementation_complete": complete, "shipped": False}
 
-        def fake_beads_json(repo, argv):
-            if argv[:2] == ["comments", "epic"]:
-                if beads_error:
-                    return None, beads_error
-                return comments if comments is not None else [], None
-            return [], None
-
+        record = None if beads_error else {"id": "epic", "comments": comments if comments is not None else []}
         out_io = io.StringIO()
         patches = [
-            mock.patch("workflow_core.lifecycle_cli._delivery_state", return_value=(delivery, False, None)),
+            mock.patch("workflow_core.lifecycle_cli._delivery_state", return_value=(delivery, False, None, record)),
             mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"),
-            mock.patch("workflow_core.lifecycle_cli._beads_json", side_effect=fake_beads_json),
             mock.patch("sys.stdout", new=out_io),
         ]
         if unreadable_events:
