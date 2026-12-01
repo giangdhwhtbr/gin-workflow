@@ -384,6 +384,16 @@ if [ "$launcher_version" != "gin $RELEASE_VERSION" ]; then
   exit 1
 fi
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/rules/core.md"
+assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/references/stage-contract.md"
+# The installed launcher prints a stage brief from the lib dir (exit 0 in a project with an empty effective config).
+stage_dir="$(mktemp -d)"
+mkdir -p "$stage_dir/.agent-workflow/generated"
+: >"$stage_dir/.agent-workflow/generated/effective-config.yaml"
+stage_out="$(cd "$stage_dir" && HOME="$MOCK_HOME" "$MOCK_HOME/.local/bin/gin" stage progress)"
+case "$stage_out" in
+  "Stage brief: progress"*"### State and gates"*) ;;
+  *) echo "Installed launcher did not print the progress brief: $stage_out" >&2; exit 1 ;;
+esac
 # PATH registration: once per rc file, chosen by $SHELL, removed on --uninstall, skipped with --no-modify-path.
 path_home="$(mktemp -d)"
 HOME="$path_home" SHELL=/bin/zsh PATH="/usr/bin:/bin" ./install.sh --platform opencode >/dev/null

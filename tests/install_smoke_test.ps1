@@ -179,6 +179,7 @@ try {
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/review-ledger.py")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/.gin-workflow-src.json")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/rules/core.md")
+    Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/references/stage-contract.md")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/templates/spec-delta.md")
     Assert-Exists (Join-Path $TestHome ".local/lib/gin/$ReleaseVersion/templates/team/commit-msg")
     Assert-Exists (Join-Path $TestHome '.local/bin/gin.cmd')

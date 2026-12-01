@@ -36,6 +36,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 ### Fixed
 
 - A session that returns to an earlier workflow binds it again, so `gin prime` shows that workflow after a resume or compaction.
+- The installer copies `references/` to the CLI lib dir, so an installed `gin stage` finds the stage contract. `gin stage` now prints `Shared rules unavailable: <cause>` and exits 0 when it cannot read the contract.
 
 ## [3.5.4] - 2026-11-27
 

@@ -748,6 +748,9 @@ function Install-Launcher {
         Copy-DirectoryContent `
             -Source (Join-Path (Split-Path -Parent $sourceDirectory) 'rules') `
             -Destination (Join-Path $installDirectory 'rules')
+        Copy-DirectoryContent `
+            -Source (Join-Path (Split-Path -Parent $sourceDirectory) 'references') `
+            -Destination (Join-Path $installDirectory 'references')
     }
     if ($Name -eq 'gin-qa') {
         New-Directory (Join-Path $installDirectory 'templates')
