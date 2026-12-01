@@ -725,7 +725,7 @@ install_launcher() {
 
   mkdir -p "$install_dir" "$(dirname "$launcher_link")"
   if [ "$dir" = gin-workflow ]; then
-    mkdir -p "$install_dir/rules"
+    mkdir -p "$install_dir/rules" "$install_dir/references"
   fi
   cp -f "$source_dir/$name" "$launcher_target"
   for package in $packages; do
@@ -735,6 +735,7 @@ install_launcher() {
   if [ "$dir" = gin-workflow ]; then
     cp -f "$source_dir/review-ledger.py" "$install_dir/review-ledger.py"
     cp -rf "$source_dir/../rules/." "$install_dir/rules/"
+    cp -rf "$source_dir/../references/." "$install_dir/references/"
   fi
   if [ -d "$source_dir/../templates" ]; then
     mkdir -p "$install_dir/templates"

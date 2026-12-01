@@ -228,6 +228,21 @@ class BriefTests(StageCase):
         self.assertRegex(out, r"(?m)^State unavailable: \S")
         self.assertEqual(list(stage_brief.SECTIONS["plan"]), headings(out, "###"))
 
+    def test_a_missing_contract_still_prints_the_brief_and_exits_0(self):
+        self.init()
+        src = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, src, ignore_errors=True)
+        (src / "templates").mkdir()  # a lib dir with templates/ but no references/
+        out = stage_brief.render(self.root, "plan", None, src=src)
+        self.assertTrue(out.startswith("Stage brief: plan"))
+        self.assertIn("## Shared rules", out)
+        self.assertRegex(out, r"Shared rules unavailable: \S")
+        with mock.patch.object(stage_brief, "_src", return_value=src):
+            code, printed, _ = self.stage("plan", "--repository", str(self.root))
+        self.assertEqual(0, code)
+        self.assertIn("Stage brief: plan", printed)
+        self.assertIn("Shared rules unavailable", printed)
+
     def test_unknown_stage_exits_2(self):
         code, out, err = self.stage("bogus")
         self.assertEqual((2, ""), (code, out))

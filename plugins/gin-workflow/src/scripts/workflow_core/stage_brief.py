@@ -156,7 +156,10 @@ def render(repo_path: Path, stage: str, workflow_id: str | None, *, src: Path | 
         head.append("Warnings: " + "; ".join(warnings))
     if remedies:
         head.append("Remedies: " + "; ".join(remedies))
-    contract = contract_sections((src / "references/stage-contract.md").read_text(encoding="utf-8"), SECTIONS[stage])
+    try:
+        contract = contract_sections((src / "references/stage-contract.md").read_text(encoding="utf-8"), SECTIONS[stage])
+    except OSError as error:  # the brief is inlined: report the cause in its text and still exit 0
+        contract = f"Shared rules unavailable: {error}"
     parts = ["\n".join(head), f"## Shared rules\n\n{contract}"]
     for mode in modes:
         fragment = src / f"templates/stage/{stage}.{mode}.md"
