@@ -383,6 +383,8 @@ try {
         Assert-Contains $_.Exception.Message 'exit code 23'
     }
     Assert-True $codexFailureDetected 'Expected a failing Codex registration command to fail installation'
+    # mock-bin stays on PATH: the later codex install of the upgrade needs a codex that succeeds.
+    New-MockCommand -Name 'codex' -ExitCode 0 | Out-Null
 
     New-MockCommand -Name 'agy' -ExitCode 19 | Out-Null
     $agyFailureDetected = $false
