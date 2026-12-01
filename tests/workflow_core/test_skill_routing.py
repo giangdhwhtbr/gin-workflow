@@ -13,7 +13,7 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertNotIn("three or fewer", text)
         self.assertNotIn("Execute directly", text)
         self.assertIn("routes dispatch", text)
-        self.assertIn("gin:developer", text)
+        self.assertIn("gin:developer", (SRC / "templates/stage/execute.native.md").read_text(encoding="utf-8"))
         self.assertIn("needs_clarification", text)
         self.assertIn("--escalate", text)
         self.assertIn("routes dispatch --workflow-id <w> --task-id <id> --escalate", text)
@@ -293,8 +293,8 @@ class SkillRoutingTests(unittest.TestCase):
     def test_execute_excludes_prep_tasks(self):
         lines = (SRC / "skills/execute/SKILL.md").read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[14].count("--exclude-label prep"), 2)
-        self.assertIn("team ready --exclude-label prep", lines[15])
-        self.assertEqual(len([line for line in lines if "project.team" in line]), 1)
+        self.assertNotIn("project.team", "\n".join(lines))
+        self.assertIn("team ready --exclude-label prep", (SRC / "templates/stage/execute.team.md").read_text(encoding="utf-8"))
 
     def test_ship_handoff_lists_ready_tasks_without_prep(self):
         self.assertIn("gin task ready --exclude-label prep", line_with(read("skills/ship/SKILL.md"), "Handoff:"))
@@ -311,13 +311,13 @@ class SkillRoutingTests(unittest.TestCase):
 
     def test_progress_reports_milestone_approvals_and_qa_state(self):
         text = (SRC / "skills/progress/SKILL.md").read_text(encoding="utf-8")
+        team = (SRC / "templates/stage/progress.team.md").read_text(encoding="utf-8")
+        for needle in ("--area <name>", "waiting on another area", "gin team pending", "approvals unknown:"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, team)
         for needle in (
             "gin milestone show <id> --json",
             "plain-language",
-            "--area <name>",
-            "waiting on another area",
-            "gin team pending",
-            "approvals unknown:",
             "QA state",
             "--exclude-label prep",
             "[gin question]",
@@ -428,8 +428,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         for command in ("init --repo-id", "checkpoint --repo-id", "transition-requested"):
             with self.subTest(command=command):
                 self.assertNotIn(command, review)
-        self.assertTrue(line_with(review, "`ledger.md`", "`project.review_ledger: true`"))
-        self.assertTrue(line_with(review, "`project.review_ledger: false`", "review-ledger.py", ".planning/reviews/"))
+        self.assertTrue(line_with(review, "`ledger.md`", "`review_ledger=true`", "review-ledger.py", ".planning/reviews/"))
         self.assertTrue(line_with(review, "`project.review: self_check`", "secrets"))
         self.assertTrue(line_with(review, "`project.max_cycles`", "ask the user"))
         self.assertIn("Never manufacture approval", review)
@@ -469,7 +468,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
     def test_execute_follows_worktree_ledger_and_run_at(self):
         execute = read("skills/execute/SKILL.md")
         self.assertTrue(line_with(execute, "`project.worktree: always`", "`parallel`", "`feat/<topic>`"))
-        self.assertTrue(line_with(execute, "push-refs", "`project.review_ledger: true`"))
+        self.assertTrue(line_with(read("templates/stage/execute.ledger.md"), "push-refs", "`project.review_ledger: true`"))
         self.assertTrue(line_with(execute, "`gin rules` output", "`project.run_at`"))
         close = line_with(execute, "gin task close <id>")
         for needle in ("reviewer", "cycle", "finding"):
@@ -506,7 +505,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
 
     def test_tracks_push_only_in_team_mode(self):
         execute = read("skills/execute/SKILL.md")
-        self.assertTrue(line_with(execute, "In team mode a track pushes its lane branch and returns"))
+        self.assertTrue(line_with(read("templates/stage/execute.team.md"), "In team mode a track pushes its lane branch and returns"))
         self.assertTrue(line_with(execute, "merged at ship and not pushed, so the suite runs once"))
         self.assertTrue(line_with(execute, "Commit any remaining changes (the brief's Git)."))
         self.assertTrue(line_with(execute, "`feat/<topic>`", "a standalone bead: `feat/<bead-id>` from the base"))
@@ -515,10 +514,11 @@ class LeanLifecycleSkillTests(unittest.TestCase):
     def test_review_commits_before_requesting(self):
         review = read("skills/review/SKILL.md")
         step = line_with(review, "1. Commit the track's changes")
-        self.assertIn("`checkpoint` in `ledger.md`", step)
         self.assertLess(step.index("Commit"), step.index("gin evidence run"))
+        ledger = read("templates/stage/review.ledger.md")
+        self.assertTrue(line_with(ledger, "`checkpoint` in `ledger.md`", "Requesting step 1"))
         self.assertTrue(line_with(review, "its sections say where their commands go"))
-        self.assertTrue(line_with(review, "absolute path of this skill's `ledger.md`"))
+        self.assertTrue(line_with(ledger, "absolute path of this skill's `ledger.md`"))
         self.assertIn("the `ledger.md` path", read("agents/code-reviewer.md"))
         self.assertIn("Without the ledger, answer each in your report", read("skills/review-response/SKILL.md"))
 
@@ -550,7 +550,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertEqual(1, ship.count("--confirm discard"))
 
     def test_ship_skill_runs_a_refused_discard_only_after_the_typed_word(self):
-        step = line_with(read("skills/ship/SKILL.md"), "refused `discard`")
+        step = line_with(read("templates/stage/ship.workspace.md"), "refused `discard`")
         self.assertIn("typed the word `discard`", step)
         self.assertIn("what they delete", step)
 
@@ -567,22 +567,22 @@ class LeanLifecycleSkillTests(unittest.TestCase):
     def test_ship_skill_passes_actor_only_to_merge_and_close(self):
         ship = read("skills/ship/SKILL.md")
         shared = line_with(ship, "as the check")
-        self.assertIn("`--workflow-id`, `--lane`, and `--base`", shared)
+        self.assertIn("`--workflow-id` and `--base`", shared)
+        self.assertIn("`--lane <name>` as the check", read("templates/stage/ship.team.md"))
         self.assertNotIn("`--actor`", shared)
         sentence = shared[shared.index("`--actor <id>`"):]
         self.assertIn("only on `merge` and `close`", sentence)
         self.assertNotIn("every later `gin ship` command", line_with(ship, "On exit 2").replace("keep `--base` on every later `gin ship` command", ""))
 
     def test_ship_skill_names_the_refusals_by_exit_code(self):
-        refusal = line_with(read("skills/ship/SKILL.md"), "`choose the pr or keep option`")
-        self.assertIn("exit 1", refusal)
-        self.assertIn("exit 2", refusal)
+        self.assertIn("exit 1", line_with(read("templates/stage/ship.team.md"), "`choose the pr or keep option`"))
+        self.assertIn("exit 2", line_with(read("templates/stage/ship.workspace.md"), "`discard`", "`next:`"))
 
     def test_ship_skill_says_how_close_differs_in_other_modes(self):
-        close = line_with(read("skills/ship/SKILL.md"), "gin ship close")
+        close = line_with(read("templates/stage/ship.workspace.md"), "gin ship close")
         self.assertIn("`<repo>:<merge commit>`", close)
         self.assertIn("`parent:<merge commit>`", close)
-        self.assertIn("`--lane <name>`", close)
+        self.assertIn("`--lane <name>`", line_with(read("templates/stage/ship.team.md"), "gin ship close"))
 
     def test_ship_skill_claims_no_suite_run_and_has_no_bold_labels(self):
         ship = read("skills/ship/SKILL.md")
@@ -653,7 +653,8 @@ class LeanLifecycleSkillTests(unittest.TestCase):
 
     def test_progress_and_team_name_the_ledger_setting(self):
         progress = read("skills/progress/SKILL.md")
-        self.assertTrue(line_with(progress, "review-ledger.py status", "`project.review_ledger: true`"))
+        self.assertTrue(line_with(read("templates/stage/progress.ledger.md"), "review-ledger.py status",
+                                  "`project.review_ledger: true`"))
         self.assertTrue(line_with(progress, "close reason"))
         team = read("skills/team/SKILL.md")
         self.assertTrue(line_with(team, "`start-review`", "`project.review_ledger: true`"))

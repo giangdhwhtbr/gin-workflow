@@ -271,9 +271,10 @@ class InventoryTests(StageCase):
                 self.assertNotIn(entry["text"], (SRC / "skills" / entry["stage"] / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_no_harness_or_workspace_wording_is_left_in_the_skills(self):
-        for name in ("discuss", "plan", "orchestrate", "workflow", "quick"):
+        for name in STAGES:
             text = (SRC / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-            for phrase in ("In a workspace", "natively", "in this session", "auto mode"):
+            for phrase in ("In a workspace", "natively", "in this session", "auto mode", "In team mode", "project.team",
+                           "project.layout: sdd", "with the ledger"):
                 with self.subTest(stage=name, phrase=phrase):
                     self.assertNotIn(phrase, text)
 
@@ -301,7 +302,7 @@ class InventoryTests(StageCase):
 
     def test_team_brief_names_the_team_skill(self):
         self.init()
-        for name in ("discuss", "plan", "orchestrate", "quick"):
+        for name in ("discuss", "plan", "orchestrate", "execute", "ship", "quick"):
             with self.subTest(stage=name):
                 self.assertIn("`team` skill", self.brief_with(name, "team"))
 

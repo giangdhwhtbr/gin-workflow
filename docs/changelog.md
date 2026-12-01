@@ -21,6 +21,10 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Changed
 
+- Stage skills read a brief that [`gin stage <name>`](reference/cli.md#gin-stage) prints, in place of their setup check and the whole stage contract. On Claude Code each skill inlines the command.
+- The rules for team mode, a workspace, the SDD layout, the review ledger, and the harness moved out of the stage skills. A brief prints them only when that mode is on.
+- `gin state` makes one tracker call while a track of the epic is open, and two once every track is closed.
+- `gin setup doctor` reads the statuses of all review ledger beads in one `bd` call instead of one call per ledger.
 - With the SDD layout, the archive and the merge of the track branches run at the start of `gin ship merge` and `gin ship pr` instead of before the options.
 - `install.sh` and `install.ps1` install `review-ledger.py` next to `workflow_core`.
 
