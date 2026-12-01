@@ -346,7 +346,8 @@ class TestAttachments(BugCase):
         self.assertEqual(([self.SHA], []), (row["attachments"], row["warnings"]))
         [add] = self.of("attach", "add")  # step 3 points outside its folder; step 1 has no file
         self.assertEqual("gw-bug1", add["argv"][2])
-        self.assertEqual(f"{self.RUN}/tc-auth-001/02.png", str(Path(add["argv"][3]).relative_to(self.root.resolve())))
+        self.assertEqual(f"{self.RUN}/tc-auth-001/02.png",
+                         Path(add["argv"][3]).relative_to(self.root.resolve()).as_posix())
         self.assertEqual("TC-AUTH-001", self.option(add["argv"], "--case"))
         self.assertEqual("2", self.option(add["argv"], "--step"))
         self.assertEqual("json", self.option(add["argv"], "--format"))
