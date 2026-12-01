@@ -132,11 +132,18 @@ class TestBudgetLimits(unittest.TestCase):
 
     def test_sdd_guidance_loads_on_demand(self):
         sdd_skill = (SRC / "skills/sdd/SKILL.md").resolve()
-        for stage in ("discuss", "plan", "orchestrate", "execute", "review", "ship", "quick"):
+        for stage in ("execute", "review", "ship"):
             text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
             with self.subTest(stage=stage):
                 self.assertIn("`sdd` skill", text)
                 self.assertLessEqual(sum("sdd" in line for line in text.splitlines()), 2)
+        for stage in ("discuss", "plan", "orchestrate", "quick"):  # the brief's sdd mode rules name the skill
+            text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
+            with self.subTest(stage=stage):
+                self.assertIn("`sdd` skill", (SRC / f"templates/stage/{stage}.sdd.md").read_text(encoding="utf-8"))
+                self.assertNotIn("project.layout: sdd", text)
+        for stage in STAGES:
+            with self.subTest(chain=stage):
                 self.assertNotIn(sdd_skill, stage_chain(SRC, stage))
         guide = sdd_skill.read_text(encoding="utf-8")
         for heading in ("## discuss", "## plan", "## orchestrate", "## execute and review", "## ship", "## quick"):
@@ -146,11 +153,18 @@ class TestBudgetLimits(unittest.TestCase):
     def test_team_guidance_loads_on_demand(self):
         team_skill = (SRC / "skills/team/SKILL.md").resolve()
         lanes = (SRC / "skills/team/references/lanes.md").resolve()
-        for stage in ("discuss", "plan", "orchestrate", "execute", "ship"):
+        for stage in ("execute", "ship"):
             text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
             with self.subTest(stage=stage):
                 self.assertIn("`team` skill", text)
                 self.assertEqual(1, sum("project.team" in line for line in text.splitlines()))
+        for stage in ("discuss", "plan", "orchestrate", "quick"):  # the brief's team mode rules name the skill
+            text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
+            with self.subTest(stage=stage):
+                self.assertIn("`team` skill", (SRC / f"templates/stage/{stage}.team.md").read_text(encoding="utf-8"))
+                self.assertNotIn("project.team", text)
+        for stage in STAGES:
+            with self.subTest(chain=stage):
                 self.assertNotIn(team_skill, stage_chain(SRC, stage))
                 self.assertNotIn(lanes, stage_chain(SRC, stage))
         guide = team_skill.read_text(encoding="utf-8")

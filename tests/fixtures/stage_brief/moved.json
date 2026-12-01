@@ -1,0 +1,157 @@
+[
+  {
+    "stage": "discuss",
+    "mode": "native",
+    "text": "Spawn `gin:agent-researcher` natively for code lookups and behavior checks."
+  },
+  {
+    "stage": "discuss",
+    "mode": "in-session",
+    "text": "Do code lookups and behavior checks in this session: this harness has no native subagent."
+  },
+  {
+    "stage": "discuss",
+    "mode": "workspace",
+    "text": "In a workspace, `gin workspace status --json` rows with `frozen: true` and `present: false` get `gin workspace clone <path>` printed, and the run continues without them (on failure, say their state is unknown and continue)."
+  },
+  {
+    "stage": "discuss",
+    "mode": "team",
+    "text": "With `project.team.enabled`, read the `team` skill before the first clarifying question: it decides which questions you ask."
+  },
+  {
+    "stage": "discuss",
+    "mode": "team",
+    "text": "In team mode, spec review and the `requirement-confirmed` evidence also follow the `team` skill."
+  },
+  {
+    "stage": "discuss",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, steps 5 to 8 of this skill follow the `sdd` skill instead: change folder, REQ-IDs, and `chat` or `pr` spec review."
+  },
+  {
+    "stage": "discuss",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, the codebase docs folder is `docs/codebase/`."
+  },
+  {
+    "stage": "plan",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, the design doc of step 1 is `03-design.md`."
+  },
+  {
+    "stage": "plan",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, once its open questions are decided, fill each empty `## Architecture`, `## Error Handling`, and `## Testing` section of `03-design.md` and leave written sections unchanged."
+  },
+  {
+    "stage": "plan",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, save the plan to `<change>/04-plan.md` with per-track `Requirements:`, per the `sdd` skill."
+  },
+  {
+    "stage": "plan",
+    "mode": "workspace",
+    "text": "In a workspace, each track adds `Repo: <path>`, one workable `workspace.repos` entry, and lists only `Files:` inside it; two repositories mean two tracks."
+  },
+  {
+    "stage": "plan",
+    "mode": "workspace",
+    "text": "In a workspace, a track's `Reads: <paths>` names the entries it only reads."
+  },
+  {
+    "stage": "plan",
+    "mode": "team",
+    "text": "With `project.team.enabled`, tracks add `Area:`/`Lane:`/`Owner:` or lanes are declared, the plan is committed on `plan/<topic>` and approved through a PR, and lanes start from the default branch after it merges (the `team` skill, `references/lanes.md`)."
+  },
+  {
+    "stage": "plan",
+    "mode": "native",
+    "text": "Spawn `gin:agent-researcher` natively for code lookups and behavior checks."
+  },
+  {
+    "stage": "plan",
+    "mode": "native",
+    "text": "When `gin orchestrate` ran, suggest auto mode."
+  },
+  {
+    "stage": "plan",
+    "mode": "in-session",
+    "text": "Do code lookups and behavior checks in this session: this harness has no native subagent."
+  },
+  {
+    "stage": "orchestrate",
+    "mode": "team",
+    "text": "In team mode (`project.team.enabled`), run `gin orchestrate` without `--actor`; with `team.beads_sync`, run `gin team sync` before and after it."
+  },
+  {
+    "stage": "orchestrate",
+    "mode": "team",
+    "text": "Team mode follows the `team` skill and `references/lanes.md`."
+  },
+  {
+    "stage": "orchestrate",
+    "mode": "team",
+    "text": "In team mode, a lane plan run records no gate."
+  },
+  {
+    "stage": "orchestrate",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, this stage follows the `sdd` skill."
+  },
+  {
+    "stage": "orchestrate",
+    "mode": "native",
+    "text": "Suggest auto mode after the `gin goal` text and before the `Next:` line."
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "In team mode, `--epic <id>` or `--milestone <id>` only names where the run is recorded."
+  },
+  {
+    "stage": "quick",
+    "mode": "sdd",
+    "text": "With `project.layout: sdd`, a change to behavior a living-spec REQ describes escalates (the `sdd` skill)."
+  },
+  {
+    "stage": "quick",
+    "mode": "workspace",
+    "text": "In a workspace, run `/gin:quick` from the repository you change; `quick-check` returns that repository's checks."
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "With `project.team.enabled`, after the commit of step 7 on a new `quick/<slug>`:"
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "1. Propose the capabilities the changed files touch (the Capability Map of `13-CAPABILITIES.md`, else the folders of `docs/specs/`) and let the member confirm them. List the covering cases per the Covering cases section of the `qa-track` skill."
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "2. Push `quick/<slug>` to `origin`, then open the pull request with the `team.host` command of `references/hosts.md` in the `team` skill, passing the description with the CLI's body or description option (for example `--body` for `gh`, `--description` for `glab`; check the CLI's `--help` for others), in a workspace child against its default branch. The description holds the summary, each verify command with its result, the covering cases, and `Needs ship approval: run gin team check --gate ship <pr-url> before merging.` A failed push or pull request stops here: report it; the commit stays."
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "3. Record the run with `gin task comment <id> \"<text>\"` on the `--epic` or `--milestone` id, else the only milestone whose `status` is `active` in `gin milestone list --json` (none or several: no comment; say so). A failed comment is reported and the run continues. The text, labels never translated:"
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "   ```\n   [gin quick] <branch> <pr-url>\n   Summary: <one line>\n   Files: <count>\n   Author: <git email>\n   Cases: <case-id>, <case-id> | none\n   ```"
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "4. With `team.beads_sync` set, `gin team sync`."
+  },
+  {
+    "stage": "quick",
+    "mode": "team",
+    "text": "With `project.team.enabled`, the report of step 9 also names the pull request URL and where the run was recorded."
+  }
+]

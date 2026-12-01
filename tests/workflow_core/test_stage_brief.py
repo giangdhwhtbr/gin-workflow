@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 from datetime import datetime, timezone
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -250,6 +251,44 @@ class BriefTests(StageCase):
         (src / "templates/stage/plan.in-session.md").write_text("Run {nothing} here.\n", encoding="utf-8")
         out = stage_brief.render(self.root, "plan", None, src=src)
         self.assertTrue(out.endswith("## Mode rules: in-session\n\nRun {nothing} here."), out[-80:])
+
+
+MOVED = json.loads((Path(__file__).resolve().parents[1] / "fixtures/stage_brief/moved.json").read_text(encoding="utf-8"))
+ONLY = {"team": payload(team=True), "workspace": payload(workspace={"current": None}), "sdd": payload(layout="sdd"),
+        "ledger": payload(ledger=True), "native": payload(harness="claude"), "in-session": payload(harness="codex")}
+
+
+class InventoryTests(StageCase):
+    """Every mode rule that left a stage skill is in the brief of a config with that mode on, and only there."""
+
+    def brief_with(self, stage, mode):
+        with mock.patch("workflow_core.lifecycle_cli.state_payload", return_value=(ONLY[mode], 0)):
+            return stage_brief.render(self.root, stage, None)
+
+    def test_moved_rules_are_gone_from_the_skills(self):
+        for entry in MOVED:
+            with self.subTest(stage=entry["stage"], text=entry["text"][:60]):
+                self.assertNotIn(entry["text"], (SRC / "skills" / entry["stage"] / "SKILL.md").read_text(encoding="utf-8"))
+
+    def test_moved_rules_are_in_the_brief_of_their_mode(self):
+        self.init()
+        for entry in MOVED:
+            with self.subTest(stage=entry["stage"], mode=entry["mode"], text=entry["text"][:60]):
+                self.assertIn(entry["text"], self.brief_with(entry["stage"], entry["mode"]))
+
+    def test_moved_rules_are_not_in_a_solo_brief(self):
+        self.init("claude")
+        solo = {name: self.brief(name) for name in {entry["stage"] for entry in MOVED}}
+        for entry in MOVED:
+            if entry["mode"] in ("team", "workspace", "sdd", "ledger"):
+                with self.subTest(stage=entry["stage"], mode=entry["mode"], text=entry["text"][:60]):
+                    self.assertNotIn(entry["text"], solo[entry["stage"]])
+
+    def test_team_brief_names_the_team_skill(self):
+        self.init()
+        for name in ("discuss", "plan", "orchestrate", "quick"):
+            with self.subTest(stage=name):
+                self.assertIn("`team` skill", self.brief_with(name, "team"))
 
 
 class CallCountTests(StageCase):

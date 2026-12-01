@@ -376,9 +376,9 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("gin workspace add", setup)
         self.assertIn("gin team init --all-repos", setup)
         self.assertNotIn("gin hooks install --all-repos", setup)
-        for skill in ("tech-doc", "explain", "discuss"):
-            with self.subTest(skill=skill):
-                text = read(f"skills/{skill}/SKILL.md")
+        for path in ("skills/tech-doc/SKILL.md", "skills/explain/SKILL.md", "templates/stage/discuss.workspace.md"):
+            with self.subTest(path=path):
+                text = read(path)
                 self.assertIn("gin workspace clone <path>", text)
                 self.assertIn("gin workspace status --json", text)
 
@@ -400,13 +400,13 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("leave `(lane <name>)` questions to them", read("skills/team/SKILL.md"))
         for stage in ("plan", "orchestrate"):
             with self.subTest(pointer=stage):
-                self.assertIn("`references/lanes.md`", read(f"skills/{stage}/SKILL.md"))
+                self.assertIn("`references/lanes.md`", read(f"templates/stage/{stage}.team.md"))
         ref = read("skills/team/references/workspace.md")
         for needle in ("gin team claim <bead>", "gin team complete <epic>",
                        "git pull --rebase", "origin/<default_branch>"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, ref)
-        self.assertIn("committed on `plan/<topic>`", read("skills/plan/SKILL.md"))
+        self.assertIn("committed on `plan/<topic>`", read("templates/stage/plan.team.md"))
         review = next(l for l in read("skills/review/ledger.md").splitlines()
                       if "parent" in l and ".planning/reviews/" in l and "workspace" in l)
         self.assertIn("review-ledger.py", review)
@@ -493,7 +493,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         """R1, R5, R6, R7, R8, US-2, US-3 (gin-workflow-ws-track-env)."""
         schema = read("skills/plan/plan-schema.md")
         self.assertTrue(line_with(schema, "**Reads**", "workspace only", "never edits"))
-        self.assertTrue(line_with(read("skills/plan/SKILL.md"), "In a workspace", "`Reads:"))
+        self.assertTrue(line_with(read("templates/stage/plan.workspace.md"), "In a workspace", "`Reads:"))
         worktrees = read("skills/worktrees/SKILL.md")
         workspace = worktrees[worktrees.index("## 3. Workspace"):]
         for needle in ("`Reads:", "`gin workspace status --json`", "`gin workspace clone <path>`",
@@ -681,11 +681,15 @@ class LeanLifecycleSkillTests(unittest.TestCase):
 
     def test_quick_in_team_mode_pushes_opens_a_pr_and_records_a_comment(self):
         text = (SRC / "skills/quick/SKILL.md").read_text(encoding="utf-8")
-        for needle in ("project.team.enabled", "--epic <id> | --milestone <id>", "[gin quick] <branch> <pr-url>",
-                       "Summary:", "Files:", "Author:", "Cases:", "Covering cases section of the `qa-track` skill", "body or description option", "Needs ship approval: run gin team check --gate ship <pr-url> before merging.",
-                       "team/references/hosts.md", "gin team sync", "In solo mode", "existing feature branch"):
+        for needle in ("--epic <id> | --milestone <id>", "In solo mode", "existing feature branch"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
+        team = read("templates/stage/quick.team.md")
+        for needle in ("project.team.enabled", "[gin quick] <branch> <pr-url>",
+                       "Summary:", "Files:", "Author:", "Cases:", "Covering cases section of the `qa-track` skill", "body or description option", "Needs ship approval: run gin team check --gate ship <pr-url> before merging.",
+                       "`references/hosts.md` in the `team` skill", "gin team sync"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, team)
         qa = (SRC / "skills/qa-track/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("## Covering cases", qa)
         self.assertIn("gin-qa cases export --format json", qa)
