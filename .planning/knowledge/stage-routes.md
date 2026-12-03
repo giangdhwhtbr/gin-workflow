@@ -1,7 +1,7 @@
 # Stage routes: developer route cost, the effort checks, and the Codex check
 
 **Context**
-Epic `gin-workflow-stage-routes` (2026-12-03, track 3). The stage skills now declare `effort`, and `agent-researcher` declares `model: haiku` and `effort: low`. This note records the cost comparison of developer routes and the two checks that the spec's "Risks" section asks for before the change ships. The comparison changes no default route.
+Epic `gin-workflow-stage-routes` (2026-12-03): track 1 added the frontmatter keys, track 2 the install builds, track 3 the comparison and checks below, track 4 the guide. The stage skills now declare `effort`, and `agent-researcher` declares `model: haiku` and `effort: low`. This note records the cost comparison of developer routes and the two checks that the spec's "Risks" section asks for before the change ships. The comparison changes no default route.
 
 **Decision/Solution**
 
@@ -59,6 +59,8 @@ Codex check, `codex-cli 0.164.0`, scratch `CODEX_HOME`, with the scratch `auth.j
 - The run needed `-c model_provider=openai -c 'mcp_servers={}'`, because the copied `config.toml` points at a local proxy that is not running here. The `SessionStart` and `UserPromptSubmit` hooks of that config reported `Failed`; they come from that config, not from the plugin.
 - `codex exec` does not list agents, so "the agent loaded" means that Codex installed the file and raised no error.
 
+Install builds (track 2, `84a3bdc6`): `install.sh` (`strip_claude_only_keys`) and `install.ps1` (`Remove-ClaudeOnlyKeys`) drop the skill `effort` key and the agent `model` and `effort` keys from the files this plugin installed for every platform except Claude Code. They touch only this plugin's files in a shared directory, map renamed skills to their installed ids, and add the OpenCode agent prefix. `install.ps1 -Link` links whole directories, so writing a file inside `skills/` or `agents/` of a linked layout would edit the plugin source. Any post-install rewrite therefore needs `-LinkFiles` on that layout (file links, so the rewrite replaces the link and not the source), for Copilot as well as Antigravity and Codex.
+
 **Consequences**
 - The global Codex install receives the new keys as it receives the Claude-only `tools:` line, and Codex accepts them. No build step is needed for it.
 - Commands to repeat the comparison, from the repository root:
@@ -77,3 +79,13 @@ python3 scripts/benchmark/route_cost.py \
 
 - `summarize_usage.py` now counts one assistant message once and splits transcript lines on `\n` only. Before, a message written as several entries was counted several times, and a line holding U+2028 inside a string raised a JSON error.
 - A transcript line splits wrongly under `str.splitlines()`; use `split("\n")` for any JSONL reader here.
+
+**References**
+- Spec `.planning/specs/2026-11-30-stage-routes-design.md`, plan `.planning/plans/2026-11-30-stage-routes.md`
+- `plugins/gin-workflow/src/skills/*/SKILL.md` (`effort`), `plugins/gin-workflow/src/agents/agent-researcher.md`
+- `install.sh` (`strip_claude_only_keys`), `install.ps1` (`Remove-ClaudeOnlyKeys`), `tests/workflow_core/test_harness_packaging.py`, `tests/install_smoke_test.sh` and `.ps1`
+- `scripts/benchmark/route_cost.py`, `scripts/benchmark/summarize_usage.py`
+- Beads: `gin-workflow-stage-routes.1` to `.4`; the `[gin learn]` comments on `gin-workflow-stage-routes`
+
+**Scope**
+Stage and agent frontmatter routes (`effort`, `model`), the installers' non-Claude builds, and repeating the developer route cost comparison.
