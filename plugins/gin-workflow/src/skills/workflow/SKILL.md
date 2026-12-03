@@ -1,6 +1,7 @@
 ---
 name: workflow
 description: Route current durable state to exactly one guarded lifecycle stage, or diagnose a held workflow.
+effort: medium
 allowed-tools: Bash(gin stage *)
 ---
 

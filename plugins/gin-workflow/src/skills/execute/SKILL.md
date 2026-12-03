@@ -1,6 +1,7 @@
 ---
 name: execute
 description: Implement and validate exactly one ready work unit at its manifest route.
+effort: medium
 allowed-tools: Bash(gin stage *)
 ---
 

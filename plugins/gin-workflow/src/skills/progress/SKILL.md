@@ -1,6 +1,7 @@
 ---
 name: progress
 description: Report Beads task status, blockers, open waivers, and next ready work without mutating anything.
+effort: low
 allowed-tools: Bash(gin stage *)
 ---
 

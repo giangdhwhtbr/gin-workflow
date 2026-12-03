@@ -1,6 +1,7 @@
 ---
 name: quick
 description: 'Small, low-risk change without plan or beads: confirm, implement, verify per rigor, report.'
+effort: medium
 allowed-tools: Bash(gin stage *)
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: ship
 description: Present integration options for completed work, run the approved one, and close out beads and ledgers.
+effort: low
 allowed-tools: Bash(gin stage *)
 ---
 

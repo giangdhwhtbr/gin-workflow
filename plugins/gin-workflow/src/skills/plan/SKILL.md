@@ -1,6 +1,7 @@
 ---
 name: plan
 description: Turn a confirmed requirement into a durable, Beads-ready implementation plan with routed tracks.
+effort: high
 allowed-tools: Bash(gin stage *)
 ---
 

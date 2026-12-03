@@ -1,6 +1,7 @@
 ---
 name: orchestrate
 description: Mirror one approved plan into Beads tracks, resolve routes, and prepare an isolated workspace.
+effort: low
 allowed-tools: Bash(gin stage *)
 ---
 

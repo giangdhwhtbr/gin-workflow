@@ -1,6 +1,7 @@
 ---
 name: discuss
 description: Clarify a requirement into a confirmed design spec before any planning, tasks, or code.
+effort: high
 allowed-tools: Bash(gin stage *)
 ---
 

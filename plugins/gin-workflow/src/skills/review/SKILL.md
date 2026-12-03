@@ -1,6 +1,7 @@
 ---
 name: review
 description: Request or perform a bead review (independent or self check) with bounded cycles and an optional review ledger.
+effort: high
 allowed-tools: Bash(gin stage *)
 ---
 
