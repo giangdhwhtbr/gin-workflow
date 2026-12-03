@@ -35,19 +35,15 @@ def _sed_args(function: str) -> list[str]:
 
 
 class AgentFilesTests(unittest.TestCase):
-    def test_no_agent_has_model_in_frontmatter(self):
+    def test_only_the_researcher_declares_a_model(self):
         agent_files = list(ROOT.glob("plugins/*/src/agents/*.md"))
         self.assertTrue(len(agent_files) > 0, "Expected at least one agent file")
         for agent_file in agent_files:
-            text = agent_file.read_text(encoding="utf-8")
-            m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
+            m = re.match(r"^---\n(.*?)\n---", agent_file.read_text(encoding="utf-8"), re.DOTALL)
             self.assertIsNotNone(m, f"{agent_file} missing YAML frontmatter")
-            frontmatter = m.group(1)
-            for line in frontmatter.splitlines():
-                self.assertFalse(
-                    bool(re.match(r"^model:", line.strip())),
-                    f"Found forbidden model line in {agent_file}: {line}",
-                )
+            models = [line.strip() for line in m.group(1).splitlines() if re.match(r"^model:", line.strip())]
+            expected = ["model: haiku"] if agent_file.name == "agent-researcher.md" else []
+            self.assertEqual(expected, models, agent_file)
 
     def test_deleted_agents_do_not_exist(self):
         agents_dir = ROOT / "plugins/gin-workflow/src/agents"

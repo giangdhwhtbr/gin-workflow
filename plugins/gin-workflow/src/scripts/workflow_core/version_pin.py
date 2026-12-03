@@ -89,19 +89,24 @@ def message(found: Verdict, installed: str) -> str:
     return ""
 
 
-def _output(argv: list[str]) -> str | None:
+def _output(argv: list[str], timeout: float = 30) -> str | None:
     executable = shutil.which(argv[0])
     if executable is None:
         return None
     try:
-        done = subprocess.run([executable, *argv[1:]], capture_output=True, text=True, timeout=30, check=False)
+        done = subprocess.run([executable, *argv[1:]], capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     return done.stdout if done.returncode == 0 else None
 
 
+def version_of(executable: str, name: str, timeout: float = 30) -> str | None:
+    """The version `<executable> --version` prints as `<name> X.Y.Z`; None when it fails or outlasts `timeout`."""
+    out = _output([executable, "--version"], timeout)
+    parts = out.split() if out else []
+    return parts[1] if len(parts) == 2 and parts[0] == name else None
+
+
 def qa_version() -> str | None:
     """The version the QA extension's `--version` prints, or None when it is missing or fails."""
-    out = _output([QA, "--version"])
-    parts = out.split() if out else []
-    return parts[1] if len(parts) == 2 and parts[0] == QA else None
+    return version_of(QA, QA)

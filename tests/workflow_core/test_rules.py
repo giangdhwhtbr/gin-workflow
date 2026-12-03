@@ -336,8 +336,9 @@ workspace:
             api = init_repo(root / "services/api")
 
             def gin(cwd: Path, *args: str):
-                return subprocess.run([sys.executable, str(SCRIPTS / "gin"), *args],
-                                      cwd=cwd, env={"PYTHONPATH": str(SCRIPTS), "PATH": TOOLS_PATH},
+                # setup doctor looks for a launcher in the home directory, which Windows finds through USERPROFILE
+                return subprocess.run([sys.executable, str(SCRIPTS / "gin"), *args], cwd=cwd,
+                                      env={"PYTHONPATH": str(SCRIPTS), "PATH": TOOLS_PATH, "USERPROFILE": str(base)},
                                       capture_output=True, text=True, check=False)
 
             # 1. an unknown pack listed by the entry is warned on stderr, not fatal

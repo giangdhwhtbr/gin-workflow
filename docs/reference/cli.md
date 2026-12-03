@@ -5,7 +5,7 @@ The plugin ships two command-line tools that skills call and that you can run yo
 - `gin`: repository setup, lifecycle gates, rules, specs, and team mode.
 - `review-ledger.py`: the review ledger for one bead.
 
-The local installer (`install.sh`, `install.ps1`) links `gin` into `~/.local/bin`. A marketplace install does not; see [Troubleshooting](troubleshooting.md#gin-command-not-found-after-a-marketplace-install).
+In Claude Code, the plugin's `bin/` directory puts `gin` on the `PATH` of the Bash tool. For the other harnesses, the local installer (`install.sh`, `install.ps1`) links `gin` into `~/.local/bin`; a `--platform claude` run does not. See [Troubleshooting](troubleshooting.md#gin-command-not-found-after-a-marketplace-install).
 
 `gin --version` prints the CLI version. An unknown or missing command prints the command list and exits 2.
 
@@ -52,7 +52,7 @@ Other options: `--dry-run`, `--non-interactive`, `--approve`, `--reset`, `--harn
 
 `doctor` reports versions as findings, never as a failed check. `checks_details.version` holds `installed`, `required`, and `status`. An initialized project without `.ginrc` gets `version: no .ginrc; run gin setup update --approve`; a project without `.agent-workflow/config.yaml` does not. A pin of an older major version gets `version: .ginrc <pin> is an older major version; run gin setup update --approve`. A `gin-qa`, found as `gin version` finds it, whose version differs from gin's gets `version: <name> <version> differs from gin <installed>; run ./install.sh --plugin <name>`.
 
-Exit codes: 0 success; 2 setup, migration, bundle, or validation error; 3 a required dependency is missing (for example PyYAML).
+Exit codes: 0 success; 2 setup, migration, bundle, or validation error; 3 a required dependency is missing (for example `boto3` for S3 attachments).
 
 ## `gin state`
 
@@ -69,6 +69,27 @@ Inside a Claude Code session, `state` also records which session worked on the w
 `--workflow-id` defaults to `default-workflow`. Use one id per feature (for example the spec's topic slug) so gates from different features do not mix.
 
 Exit codes: 0 when the decision is `route`; 1 when the workflow is held or blocked.
+
+## `gin stage`
+
+```
+gin stage <name> [--workflow-id ID] [--repository PATH]
+```
+
+Prints the brief of one lifecycle stage as text. `<name>` is `discuss`, `plan`, `orchestrate`, `execute`, `ship`, `review`, `workflow`, `progress`, or `quick`. Each stage skill inlines the command as its first line, so the model reads the brief before the skill.
+
+The brief has four parts, in this order:
+
+- Preflight: without `.agent-workflow/generated/effective-config.yaml`, the brief is one line that tells the user to run `/setup` and stop.
+- State: the workflow and how it was found, the stage and decision, the gates, the epic, the main harness, and the `project` settings this stage uses. `Warnings:` and `Remedies:` list what `gin state` reports.
+- Shared rules: the sections of `references/stage-contract.md` this stage needs.
+- Mode rules: one fragment from `templates/stage/` for each mode that is on (`team`, `workspace`, `sdd`, `ledger`, and `native` or `in-session` by the main harness). A mode that is off adds nothing.
+
+`--workflow-id` names the workflow and binds the session to it, as `gin state` does. Without it, the command takes the newest workflow of this session, then the newest of this folder that has no `delivery.shipped` event, and otherwise prints `Workflow: none bound; pass --workflow-id <id>`. The command makes no tracker call beyond the ones `gin state` makes.
+
+When the project state cannot be read, the state lines become `State unavailable: <cause>` and the shared rules still follow. A `.ginrc` that needs another version of gin adds the message of [`gin version`](#gin-version) as the first warning, because a non-zero exit would abort the skill.
+
+Exit codes: 0 for every project state; 2 for an unknown stage name or a bad argument.
 
 ## `gin prime`
 
@@ -146,7 +167,7 @@ A step that fails stops the run with exit 1, or exit 2 when the tracker is unava
 
 Last, it records `orchestration-ready` through the code of `gin record`, with `--epic <epic>` and the evidence `<bead ids>; <worktree paths or none>; feat/<topic>`. On an unchanged plan the evidence is the same, so a second run reports `already_recorded`.
 
-A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues.
+A bead whose title differs from its track, or whose `Plan:` line names a track the plan no longer has, gives a `warning:` line; the run continues. With `--check`, a track on the weakest model of the catalog without a `Steps` block also gives a `warning:` line.
 
 In team mode the command acts as the member behind `git config user.email`. It exits 2 when that address is not in `team.members`, with a pointer to `/gin:team-setup`, and when `--actor` names someone else. The steps above change as follows:
 
@@ -427,13 +448,13 @@ gin hooks status [--all-repos]
 gin hooks run pre-commit|pre-push
 ```
 
-`install` writes marker-tagged `pre-commit` and `pre-push` shims into the active hooks directory (it honors `core.hooksPath`, so a husky repository's hooks live in `.husky`). It is idempotent and does not create a missing hooks directory. It never overwrites a hook it did not write (`occupied`: add `exec gin hooks run <hook> "$@"` to your hook to chain it); a hook that already runs it is reported as `chained`. It also sets a repo-local `core.sshCommand` of `ssh -o ServerAliveInterval=30` (`ssh_keepalive: set`), so the SSH connection git opens before `pre-push` survives a long test run. An existing `core.sshCommand`, `GIT_SSH` or `GIT_SSH_COMMAND` is left alone (`kept`); a write that fails is reported as `failed` and does not fail the install. `/setup` runs it once `verify.checks` is configured; `setup doctor` reports hooks that are missing or occupied.
+`install` writes marker-tagged `pre-commit` and `pre-push` shims into the active hooks directory (it honors `core.hooksPath`, so a husky repository's hooks live in `.husky`). It is idempotent and does not create a missing hooks directory. It never overwrites a hook it did not write (`occupied`: add `gin="$HOME/.local/share/gin/bin/gin"; [ -x "$gin" ] || gin=gin; exec "$gin" hooks run <hook> "$@"` to your hook to chain it); a hook that already runs it is reported as `chained`. It also sets a repo-local `core.sshCommand` of `ssh -o ServerAliveInterval=30` (`ssh_keepalive: set`), so the SSH connection git opens before `pre-push` survives a long test run. An existing `core.sshCommand`, `GIT_SSH` or `GIT_SSH_COMMAND` is left alone (`kept`); a write that fails is reported as `failed` and does not fail the install. `/setup` runs it once `verify.checks` is configured; `setup doctor` reports hooks that are missing or occupied.
 
 `uninstall` removes the `pre-commit` and `pre-push` hooks that `install` wrote, recognised by their marker line. A hook that runs `gin hooks run` among other commands stays, and `uninstall` prints the line to remove from it; any other hook stays unchanged. It leaves `core.sshCommand` and the team `commit-msg` hook as they are. It prints each hook as `removed`, `chained`, `foreign`, or `absent`, and exits 0 when no hook still runs `gin`, 1 when a chained one does, and 2 when the hooks directory does not exist. `--all-repos` does the same in each cloned repository of a workspace. [Leaving gin](../guides/leaving-gin.md) lists what else gin leaves in a project.
 
 `status` prints `{"hooks": {...}, "verify_commands": [...], "run_at": ..., "ok": ...}`: each hook's state (`ok`, `missing`, `occupied`), the configured check names, including `<package>:<name>` for packages, and `verify.run_at`. Under `host` only the `pre-commit` checks are listed, and an empty list is still `ok`. It exits 1 when a hook is not `ok`, or when no verify command is configured and `run_at` is not `host`; `ship` warns on that and continues.
 
-`--all-repos` runs `install` or `status` in every cloned repository of a [workspace](#gin-workspace), skipping `frozen` and `beads` entries and entries that are not cloned; it works from anywhere inside the workspace. `install --all-repos` prints `<path>: <hook>: <state>` per hook, keeps an occupied hook and names the file to chain `exec gin hooks run <hook> "$@"` into, and reports a repository whose hooks directory does not exist; its exit code is the worst single-repository result (2 when a hooks directory is missing, else 1 when any hook is occupied, else 0). `status --all-repos` prints `{"repos": {"<path>": <status report>, ...}, "ok": ...}` for the repositories that have `verify.checks` and exits 1 when any of them is not `ok`; a child without checks has nothing for the hooks to run and is left out. `setup doctor` lists the same missing, stale, or occupied hooks as `workspace:` actions for each cloned child that has `verify.checks`, and reports a child whose `.git` cannot be read.
+`--all-repos` runs `install` or `status` in every cloned repository of a [workspace](#gin-workspace), skipping `frozen` and `beads` entries and entries that are not cloned; it works from anywhere inside the workspace. `install --all-repos` prints `<path>: <hook>: <state>` per hook, keeps an occupied hook and names the file to chain `gin="$HOME/.local/share/gin/bin/gin"; [ -x "$gin" ] || gin=gin; exec "$gin" hooks run <hook> "$@"` into, and reports a repository whose hooks directory does not exist; its exit code is the worst single-repository result (2 when a hooks directory is missing, else 1 when any hook is occupied, else 0). `status --all-repos` prints `{"repos": {"<path>": <status report>, ...}, "ok": ...}` for the repositories that have `verify.checks` and exits 1 when any of them is not `ok`; a child without checks has nothing for the hooks to run and is left out. `setup doctor` lists the same missing, stale, or occupied hooks as `workspace:` actions for each cloned child that has `verify.checks`, and reports a child whose `.git` cannot be read.
 
 `run` is what the shims call. `pre-commit` runs the `lint` and `typecheck` checks. `pre-push` runs `test` under `easy` rigor, `test` and `build` under `standard`, and `test`, `build`, and `e2e` under `strict`. It runs them only when the pushed branch is the checked-out HEAD (tags and deletes are skipped). Root `verify.checks` always run, except in a `pre-push` that [`verify.no_test_paths`](config.md#verifyno_test_paths) covers. Package `verify.checks` run in the package directory, and only for the packages a change touches: the staged files for `pre-commit`, the files between the remote and local commit of each pushed branch for `pre-push`. A changed file outside every package path (a lockfile, root configuration, docs) runs every package. So does a change set git cannot name: a new branch, a remote commit missing locally, or `gin evidence run`. A known but empty change set runs no package checks. The hook prints one `gin <hook>: skipped <path>, ... (no changed files)` line naming the packages it leaves out. Commands stop at the first failure and print its output. Empty `verify.checks` exits 0 with a notice. Git's own `GIT_DIR`, `GIT_INDEX_FILE` and similar variables are removed before the commands run. `git commit/push --no-verify` is blocked by the safety hook. A passing `pre-push` on a tree with no tracked changes is recorded for [`evidence check`](#gin-evidence). When such a record for the pushed tree already covers every command the hook would run, `pre-push` prints a notice naming the record time and exits 0 without running them again. A record file it cannot read is reported and the commands run. With `verify.run_at: host`, `pre-push` prints a notice that the host CI runs the tests, runs nothing, records nothing, and exits 0. When every file between the remote and local commit of the pushed branches lies under `verify.no_test_paths`, `pre-push` prints a notice naming those paths, runs nothing, records nothing, and exits 0.
 

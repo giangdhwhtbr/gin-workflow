@@ -1,0 +1,1 @@
+On `claude` or `antigravity`, always spawn `gin:developer` natively, never in this session: `claude` `Agent` with `model`; `antigravity` `invoke_subagent(TypeName="developer", Model="inherit")`, which runs the session's model (no model ID; it caps the route).

@@ -12,8 +12,8 @@ from typing import Any, Sequence
 CLI_VERSION = "3.5.4"
 TOP_COMMANDS = ("setup", "state", "unblock", "record", "quick-check", "rules", "specs", "docs", "team",
                 "reviewer", "hooks", "evidence", "ship", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
-                "points", "attach", "version", "prime", "orchestrate")
-UNPINNED = ("paths", "version", "prime")  # commands that run whatever .ginrc says; prime checks it itself
+                "points", "attach", "version", "prime", "orchestrate", "stage")
+UNPINNED = ("paths", "version", "prime", "stage")  # commands that run whatever .ginrc says; prime and stage check it themselves
 
 
 ACTIONS = {
@@ -104,12 +104,24 @@ def _version(argv: Sequence[str]) -> int:
     parser.add_argument("--hook", action="store_true", help="print one line only when incompatible; always exit 0")
     options = parser.parse_args(argv)
     if options.hook:
+        from . import stable_shim
+
         try:
             found = version_pin.verdict(CLI_VERSION, options.repository or Path.cwd())
         except OSError:
-            return 0
-        if found.status in ("older", "newer_major") or (found.status == "invalid" and found.reason is None):
-            print(f"{version_pin.message(found, CLI_VERSION)} Tell the user before any other work.")
+            found = None
+        # Flushed first: the pin warning must reach the session even if the PATH probe below runs past the hook timeout.
+        if found is not None and (found.status in ("older", "newer_major")
+                                  or (found.status == "invalid" and found.reason is None)):
+            print(f"{version_pin.message(found, CLI_VERSION)} Tell the user before any other work.", flush=True)
+        try:
+            stable_shim.write()
+            other = stable_shim.other_gin(CLI_VERSION)
+        except OSError:
+            other = None
+        if other is not None:
+            print(f"gin: {other[0]} is gin {other[1]}, but this plugin runs gin {CLI_VERSION} "
+                  f"({stable_shim.plugin_root() / 'bin/gin'}); remove {other[0]} or re-run the installer that put it there.")
         return 0
     found = version_pin.verdict(CLI_VERSION, options.repository or Path.cwd())
     compatible = found.status in ("none", "compatible")
@@ -151,6 +163,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if argv[0] == "prime":
             from .prime import main as prime_main
             return prime_main(argv[1:])
+        if argv[0] == "stage":
+            from .stage_brief import main as stage_main
+            return stage_main(argv[1:])
         if argv[0] == "routes":
             from .routes import main as routes_main
             return routes_main(argv[1:])

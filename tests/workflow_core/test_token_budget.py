@@ -132,11 +132,14 @@ class TestBudgetLimits(unittest.TestCase):
 
     def test_sdd_guidance_loads_on_demand(self):
         sdd_skill = (SRC / "skills/sdd/SKILL.md").resolve()
-        for stage in ("discuss", "plan", "orchestrate", "execute", "review", "ship", "quick"):
-            text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
-            with self.subTest(stage=stage):
-                self.assertIn("`sdd` skill", text)
-                self.assertLessEqual(sum("sdd" in line for line in text.splitlines()), 2)
+        for stage in ("discuss", "plan", "orchestrate", "execute", "review", "ship", "quick"):  # the brief's sdd mode rules name the skill
+            with self.subTest(fragment=stage):
+                self.assertIn("`sdd` skill", (SRC / f"templates/stage/{stage}.sdd.md").read_text(encoding="utf-8"))
+        for stage in STAGES:
+            with self.subTest(skill=stage):
+                self.assertNotIn("project.layout: sdd", (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8"))
+        for stage in STAGES:
+            with self.subTest(chain=stage):
                 self.assertNotIn(sdd_skill, stage_chain(SRC, stage))
         guide = sdd_skill.read_text(encoding="utf-8")
         for heading in ("## discuss", "## plan", "## orchestrate", "## execute and review", "## ship", "## quick"):
@@ -146,11 +149,14 @@ class TestBudgetLimits(unittest.TestCase):
     def test_team_guidance_loads_on_demand(self):
         team_skill = (SRC / "skills/team/SKILL.md").resolve()
         lanes = (SRC / "skills/team/references/lanes.md").resolve()
-        for stage in ("discuss", "plan", "orchestrate", "execute", "ship"):
-            text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
-            with self.subTest(stage=stage):
-                self.assertIn("`team` skill", text)
-                self.assertEqual(1, sum("project.team" in line for line in text.splitlines()))
+        for stage in ("discuss", "plan", "orchestrate", "execute", "ship", "quick"):  # the brief's team mode rules name the skill
+            with self.subTest(fragment=stage):
+                self.assertIn("`team` skill", (SRC / f"templates/stage/{stage}.team.md").read_text(encoding="utf-8"))
+        for stage in STAGES:
+            with self.subTest(skill=stage):
+                self.assertNotIn("project.team", (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8"))
+        for stage in STAGES:
+            with self.subTest(chain=stage):
                 self.assertNotIn(team_skill, stage_chain(SRC, stage))
                 self.assertNotIn(lanes, stage_chain(SRC, stage))
         guide = team_skill.read_text(encoding="utf-8")
@@ -188,16 +194,19 @@ class TestBudgetLimits(unittest.TestCase):
             with self.subTest(command=path.name):
                 self.assertFalse((SRC / "skills" / path.stem / "SKILL.md").is_file())
 
-    def test_stage_skills_inline_setup_guard_and_contract_read(self):
-        # A one-line "follow the contract" pointer is not followed by models (gin-workflow-hei);
-        # the setup stop must be inline and the contract read must be an explicit first step.
+    def test_stage_skills_inline_the_brief_and_the_fallback(self):
+        # A one-line pointer is not followed by models (gin-workflow-hei); the fallback is a numbered first step.
         for stage in STAGES:
             text = (SRC / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
+            head = text[: text.index("\n# ")]
             with self.subTest(stage=stage):
-                self.assertLess(text.index("## Before you start"), text.index("\n# "))
-                self.assertIn("`.agent-workflow/generated/effective-config.yaml` does not exist", text)
-                self.assertIn("run `/setup` once and do nothing else", text)
-                self.assertIn("Read [references/stage-contract.md](../../references/stage-contract.md) now", text)
+                self.assertIn(f"!`gin stage {stage}", head)
+                self.assertIn("First: if the text above does not start with `Stage brief:`", head)
+                self.assertIn(f"run `gin stage {stage}`", head)
+                self.assertNotIn("## Before you start", text)
+                self.assertNotIn("effective-config.yaml` does not exist", text)
+                self.assertNotIn("Read [references/stage-contract.md]", text)
+                self.assertIn("allowed-tools: Bash(gin stage *)", text[: text.index("\n---\n", 4)])
 
     def test_descriptions_within_budget(self):
         self.assertLessEqual(description_chars(SRC), 4_500)
@@ -222,6 +231,48 @@ class TestBudgetLimits(unittest.TestCase):
         text = (SRC / "skills/sdd/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("`qa-track`", text)
         self.assertIn("gin-qa cases plan --change <epic>", qa_skill.read_text(encoding="utf-8"))
+
+
+def _brief_chars(**modes) -> dict[str, int]:
+    """Characters of each stage's brief for a state with `modes` on, without the repository-dependent `Warnings:`
+    and `Remedies:` lines."""
+    from unittest import mock
+
+    from workflow_core import stage_brief
+    from tests.workflow_core.test_stage_brief import payload
+
+    state = {**payload(**modes), "stage": "execute", "decision": "continue", "epic": "gin-workflow-stage-brief"}
+    sizes = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write(root, ".agent-workflow/generated/effective-config.yaml", "")
+        with mock.patch("workflow_core.lifecycle_cli.state_payload", return_value=(state, 0)):
+            for stage in STAGES:
+                lines = stage_brief.render(root, stage, "gin-workflow-stage-brief").splitlines()
+                sizes[stage] = len("\n".join(l for l in lines if not l.startswith(("Warnings: ", "Remedies: "))))
+    return sizes
+
+
+class TestBriefCaps(unittest.TestCase):
+    """Caps of the brief `gin stage <name>` prints, set on 2026-12-01 from the measured text: the largest brief rounded
+    up to the next 500 characters, plus 500.
+
+    Solo (harness `claude`): largest 3,797 characters (execute), cap 4,500.
+    Every mode on (team, workspace, SDD, review ledger, harness `claude`): largest 5,408 characters (quick), cap 6,000."""
+
+    SOLO_CAP = 4_500
+    ALL_MODES_CAP = 6_000
+
+    def test_solo_brief_within_cap(self):
+        for stage, chars in _brief_chars(harness="claude").items():
+            with self.subTest(stage=stage):
+                self.assertLessEqual(chars, self.SOLO_CAP)
+
+    def test_all_modes_brief_within_cap(self):
+        everything = _brief_chars(team=True, workspace={"current": None}, layout="sdd", ledger=True, harness="claude")
+        for stage, chars in everything.items():
+            with self.subTest(stage=stage):
+                self.assertLessEqual(chars, self.ALL_MODES_CAP)
 
 
 if __name__ == "__main__":

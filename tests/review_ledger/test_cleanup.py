@@ -372,5 +372,78 @@ class TestReviewRefCleanup(unittest.TestCase):
         self.assertEqual({"l-closed", "o-closed"}, {item["bead_id"] for item in result["cleaned"]})
         self.assertEqual({"o-open", "o-unknown"}, {item["bead_id"] for item in result["skipped"]})
 
+    def make_unmerged_ledger(self, bead_id: str) -> Path:
+        review_dir = self.repo_root / ".planning" / "reviews" / bead_id
+        review_dir.mkdir(parents=True)
+        (review_dir / "review.json").write_text(json.dumps({"review_state": "draft", "repositories": []}))
+        return review_dir
+
+    def fake_bd(self, listing: list[dict], *, list_exit: int = 0, show_status: str = "closed") -> tuple[dict, Path]:
+        """A `bd` on PATH that logs its arguments; returns the environment patch and the log."""
+        bin_dir = self.repo_root / "fake-bin"
+        bin_dir.mkdir()
+        log = self.repo_root / "bd-calls.log"
+        (bin_dir / "bd").write_text(
+            "#!/bin/sh\n"
+            f'echo "$@" >> "{log}"\n'
+            'if [ "$1" = list ]; then\n'
+            f"  echo '{json.dumps(listing)}'\n"
+            f"  exit {list_exit}\n"
+            "fi\n"
+            f'echo \'[{{"id": "x", "status": "{show_status}"}}]\'\n'
+        )
+        (bin_dir / "bd").chmod(0o755)
+        return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}, log
+
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_all_closed_reads_every_status_in_one_bd_call(self):
+        ids = ["b-one", "b-three", "b-two"]
+        for bead_id in ids:
+            self.make_unmerged_ledger(bead_id)
+        env, log = self.fake_bd([{"id": i, "status": "closed"} for i in ids])
+        with patch.dict(os.environ, env):
+            result = cleanup_review_ledgers(self.repo_root, all_closed=True, dry_run=True)
+        self.assertEqual(ids, sorted(item["bead_id"] for item in result["cleaned"]))
+        self.assertEqual(["list --all --limit 0 --id b-one,b-three,b-two --json"], log.read_text().splitlines())
+
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_an_id_missing_from_a_successful_batch_is_not_found_without_show(self):
+        self.make_unmerged_ledger("b-closed")
+        self.make_unmerged_ledger("2026-11-07-process-review")
+        env, log = self.fake_bd([{"id": "b-closed", "status": "closed"}])
+        with patch.dict(os.environ, env):
+            result = cleanup_review_ledgers(self.repo_root, all_closed=True, dry_run=True)
+        self.assertEqual(["b-closed"], [item["bead_id"] for item in result["cleaned"]])
+        skipped = {item["bead_id"]: item["reason"] for item in result["skipped"]}
+        self.assertIn("not closed in task tracking", skipped["2026-11-07-process-review"])
+        self.assertNotIn("show", [line.split()[0] for line in log.read_text().splitlines()])
+
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_a_failing_batch_falls_back_to_each_show(self):
+        self.make_unmerged_ledger("b-one")
+        self.make_unmerged_ledger("b-two")
+        env, log = self.fake_bd([], list_exit=1, show_status="closed")
+        with patch.dict(os.environ, env):
+            result = cleanup_review_ledgers(self.repo_root, all_closed=True, dry_run=True)
+        self.assertEqual(["b-one", "b-two"], sorted(item["bead_id"] for item in result["cleaned"]))
+        verbs = [line.split()[0] for line in log.read_text().splitlines()]
+        self.assertEqual(["list", "show", "show"], verbs)
+
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_the_batch_wins_over_a_stale_jsonl_cache(self):
+        self.make_unmerged_ledger("b-now-closed")
+        beads = self.repo_root / ".beads"
+        beads.mkdir()
+        (beads / "issues.jsonl").write_text(json.dumps({"id": "b-now-closed", "status": "open"}) + "\n")
+        env, _ = self.fake_bd([{"id": "b-now-closed", "status": "closed"}], show_status="open")
+        with patch.dict(os.environ, env):
+            result = cleanup_review_ledgers(self.repo_root, all_closed=True, dry_run=True)
+        self.assertEqual(["b-now-closed"], [item["bead_id"] for item in result["cleaned"]])
+
+    def test_remote_false_does_not_list_origin(self):
+        with patch("review_ledger.cleanup._remote_review_refs") as listing:
+            cleanup_review_ledgers(self.repo_root, all_closed=True, dry_run=True, remote=False)
+        listing.assert_not_called()
+
     def test_bd_is_resolved_through_tool_not_a_hard_coded_search(self):
         self.assertFalse(hasattr(cleanup, "_find_bd_executable"))

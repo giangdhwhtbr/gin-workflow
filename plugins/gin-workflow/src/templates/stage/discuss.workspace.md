@@ -1,0 +1,1 @@
+In a workspace, `gin workspace status --json` rows with `frozen: true` and `present: false` get `gin workspace clone <path>` printed, and the run continues without them (on failure, say their state is unknown and continue).

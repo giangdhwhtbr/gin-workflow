@@ -25,6 +25,7 @@ class TrackSpec:
     acceptance: str
     requirements: tuple[str, ...]      # REQ ids of an SDD plan
     base: Track                        # the record plan_tracks returns: area, owner, files, repo, reads, lane
+    steps: bool = False                # the track section has a Steps block
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class PlanDoc:
 
 
 _LABELS = ("Dependencies", "Provider role", "Model", "Effort", "Why", "Human gate", "Acceptance criteria",
-           "Requirements")
+           "Requirements", "Decisions", "Interfaces", "Tests", "Steps")
 # `- **Model:** x`, `- **Model**: x`, `- Model: x`
 _LABEL = re.compile(r"^-\s*(?:\*\*)?(" + "|".join(_LABELS) + r")(?::\*\*|\*\*:|:)\s*(.*)$")
 _QUOTED = re.compile(r"`([^`]*)`")
@@ -44,7 +45,9 @@ _NOTE = re.compile(r"\s*\([^()]*\)\s*$")
 _TRACK_REFERENCE = re.compile(r"Track (\d+)")
 _ID_REFERENCE = re.compile(r"track-(\d+)")
 _OTHER_FIELD = re.compile(r"\*\*[A-Z][^*]*(?:\*\*:|:\*\*)")  # `**Provider role**:` or `**Provider role:**`
-_MULTILINE = ("Why", "Human gate", "Acceptance criteria")  # a value may continue on later lines
+_MULTILINE = ("Why", "Human gate", "Acceptance criteria", "Decisions", "Interfaces", "Tests", "Steps")  # a value may continue on later lines
+# a Steps block that is not a list label: `**Steps**`, `**Steps:**`, `Steps:`, `#### Steps`, a checkbox step
+_STEPS = re.compile(r"^(?:\*\*Steps(?::\*\*|\*\*)|Steps:|#{4,6}\s+Steps|- \[[ x]\] \*\*Step \d)")
 _MODES = ("sequential", "parallel")
 
 
@@ -107,6 +110,8 @@ def _track_fields(text: str) -> list[dict[str, str]]:
         if label and label.group(1) not in current:
             current[label.group(1)] = label.group(2).strip()
             open_label = (label.group(1), indent) if label.group(1) in _MULTILINE else None
+        elif current is not None and _STEPS.match(stripped):
+            current.setdefault("Steps", "")
     return sections
 
 
@@ -187,7 +192,8 @@ def read_plan(path: Path, text: str | None = None) -> PlanDoc:
             base.number, base.title, dependencies, _plain(values.get("Provider role", "")),
             _plain(values.get("Model", "")), _plain(values["Effort"]) if "Effort" in values else None,
             values.get("Why", ""), values.get("Human gate", ""), values.get("Acceptance criteria", ""),
-            tuple(dict.fromkeys(found.group(0) for found in REQ_ID.finditer(values.get("Requirements", "")))), base))
+            tuple(dict.fromkeys(found.group(0) for found in REQ_ID.finditer(values.get("Requirements", "")))), base,
+            "Steps" in values))
     numbers = {spec.number for spec in specs}
     diagnostics += [f"Track {number}: declared twice"
                     for number in sorted(numbers) if [spec.number for spec in specs].count(number) > 1]
