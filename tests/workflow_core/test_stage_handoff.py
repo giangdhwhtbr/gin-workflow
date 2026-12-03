@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 
+from workflow_core import stage_brief
+
 SRC = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src"
 
 
@@ -18,6 +20,12 @@ class StageHandoffTests(unittest.TestCase):
         self.assertIn("## Handoff", text)
         self.assertIn("`Next: /clear, then <command>`", text)
         self.assertIn("`Next: /clear` if none", text)
+
+    def test_every_stage_brief_carries_the_handoff_rule(self):
+        for stage, headings in stage_brief.SECTIONS.items():
+            with self.subTest(stage=stage):
+                text = stage_brief.contract_sections(read("references/stage-contract.md"), headings)
+                self.assertIn("Next: /clear, then <command>", text)
 
     def test_orchestrate_and_ship_end_with_the_handoff_line(self):
         for skill in ("orchestrate", "ship"):

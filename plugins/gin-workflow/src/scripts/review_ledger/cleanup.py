@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-from typing import Any, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from review_ledger.git_adapter import GitAdapterError, _run_git
 from workflow_core.executables import tool
@@ -49,11 +49,47 @@ def _load_issues_cache(repo_root: Path) -> dict[str, str]:
     return cache
 
 
+def _batch_statuses(bead_ids: Sequence[str], repo_root: Path) -> dict[str, str]:
+    """The status of many beads from one `bd list` call; {} when bd is missing or the call fails."""
+    bd_bin = tool("bd", repo_root)
+    if not bd_bin or not bead_ids:
+        return {}
+    try:
+        res = subprocess.run(
+            [bd_bin, "list", "--all", "--limit", "0", "--id", ",".join(bead_ids), "--json"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return {}
+        data = json.loads(res.stdout)
+    except (OSError, ValueError):
+        # bd cannot run or printed no JSON: the caller falls back to one `bd show` per bead.
+        return {}
+    if isinstance(data, dict):
+        data = data.get("issues")
+    if not isinstance(data, list):
+        return {}
+    return {
+        str(item["id"]): str(item["status"])
+        for item in data
+        if isinstance(item, dict) and item.get("id") and item.get("status")
+    }
+
+
 def _query_beads_status(
     bead_id: str,
     repo_root: Path,
     issues_cache: Optional[dict[str, str]] = None,
+    batch: Optional[Mapping[str, str]] = None,
 ) -> tuple[Optional[str], str]:
+    if batch is not None:
+        # The batch call succeeded: an id it does not list is not a bead.
+        if bead_id in batch:
+            return batch[bead_id], f"bead status is {batch[bead_id]}"
+        return None, "bead not found in beads task tracking"
     bd_bin = tool("bd", repo_root)
     if bd_bin:
         try:
@@ -122,9 +158,10 @@ def is_bead_closed(
     repo_root: Path,
     dir_path: Optional[Path] = None,
     issues_cache: Optional[dict[str, str]] = None,
+    batch: Optional[Mapping[str, str]] = None,
 ) -> tuple[bool, str]:
     """Determine if a bead is eligible for review ledger cleanup."""
-    status, reason = _query_beads_status(bead_id, repo_root, issues_cache=issues_cache)
+    status, reason = _query_beads_status(bead_id, repo_root, issues_cache=issues_cache, batch=batch)
     if status is not None:
         if status.lower() in ("closed", "deferred", "cancelled", "superseded"):
             return True, reason
@@ -221,6 +258,7 @@ def cleanup_review_ledgers(
     bead_id: Optional[str] = None,
     all_closed: bool = False,
     dry_run: bool = False,
+    remote: bool = True,
 ) -> dict[str, Any]:
     """Safely cleans up stale review ledgers for closed or merged beads."""
     if not bead_id and not all_closed:
@@ -230,7 +268,8 @@ def cleanup_review_ledgers(
 
     candidates: list[tuple[str, Optional[Path]]] = []
     existing_refs = _existing_review_refs(repo_root)
-    remote_refs, listing_error = _remote_review_refs(repo_root)
+    # `remote=False` skips the `git ls-remote` round trip (the doctor's dry run).
+    remote_refs, listing_error = _remote_review_refs(repo_root) if remote else (set(), None)
     remote_errors = [listing_error] if listing_error else []
 
     def result_of(cleaned: list, skipped: list) -> dict[str, Any]:
@@ -285,9 +324,14 @@ def cleanup_review_ledgers(
     skipped: list[dict[str, str]] = []
 
     issues_cache_ref = issues_cache if not bead_id else None
+    batch: Optional[dict[str, str]] = None
+    if all_closed:
+        ids = sorted({b_id for b_id, _ in candidates if _BEAD_ID_PATTERN.match(b_id)})
+        # {} means bd is missing or failed (or knows none of them): each bead then falls back to `bd show`.
+        batch = _batch_statuses(ids, repo_root) or None
 
     for b_id, dir_path in candidates:
-        eligible, reason = is_bead_closed(b_id, repo_root, dir_path, issues_cache=issues_cache_ref)
+        eligible, reason = is_bead_closed(b_id, repo_root, dir_path, issues_cache=issues_cache_ref, batch=batch)
         path = str(dir_path) if dir_path is not None else ""
         if eligible:
             # Several directories of one bead share its refs; the first one deletes them.

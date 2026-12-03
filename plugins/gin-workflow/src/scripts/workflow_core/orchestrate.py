@@ -30,7 +30,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from . import epic_kind, task_markdown, tasks, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID, validate_plan_assignments
-from .catalog import catalog_for
+from .catalog import catalog_for, tier_of
 from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import EventPersistenceError, WorkflowEvent, WorkflowEventStore
@@ -207,6 +207,18 @@ def _route_findings(tracks: Sequence[TrackSpec], config: EffectiveConfig, harnes
         if track.effort is None and efforts:
             found.append(f"Track {track.number}: no Effort line; the catalog lists {', '.join(efforts)}")
     return found
+
+
+def _steps_warnings(tracks: Sequence[TrackSpec], config: EffectiveConfig, harness: str) -> list[str]:
+    """One warning per track on the weakest model of the catalog that has no Steps block."""
+    try:
+        catalog = catalog_for(config.to_dict(), harness)
+    except KeyError:
+        return []
+    return [f"Track {track.number}: Model {track.model} is the weakest of the catalog and the track has no Steps "
+            "block; add exact steps or raise the model"
+            for track in tracks
+            if not track.steps and track.model in catalog.models and tier_of(catalog, track.model) == "low"]
 
 
 def _plan_findings(path: Path, plan_path: str, lanes: bool) -> tuple[PlanDoc, list[str]]:
@@ -420,7 +432,7 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
             # check_lane_plan reads the lead plan beside the lane plan relative to the working directory, as
             # `gin team check-plan` does, so its findings name the paths relative to the repository
             with contextlib.chdir(root):
-                findings += check_lane_plan(team, Path(plan_path), root)  # includes: the lead plan declares the lane
+                findings += check_lane_plan(team, plan_path, root)  # includes: the lead plan declares the lane
             lane = _declared_lane(path)
             if lane is not None and not team.beads_remote and lane.owner.lower() != member:
                 findings.append(f"Plan: lane {lane.name} is owned by {lane.owner}; without team.beads_sync only the "
@@ -440,6 +452,8 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
         findings.append(f"Plan: no epic for {workflow_id} yet; run gin orchestrate --plan {lead_plan(plan_path)} "
                         "first")
     matched, warnings = _match(_children(root, epic), plan_path, doc.tracks)
+    if check:
+        warnings += _steps_warnings(doc.tracks, config, harness)
 
     setting = project_settings(config.to_dict()).worktree
     due = team is None and (setting == "always" or (setting == "parallel" and doc.workers_mode == "parallel"))

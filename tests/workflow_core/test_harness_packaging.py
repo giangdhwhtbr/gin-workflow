@@ -168,19 +168,9 @@ class HarnessPackagingTests(unittest.TestCase):
                 self.assertTrue(all((root / relative).is_file() for relative in relatives))
 
     def test_only_the_claude_hooks_file_has_session_start_and_pre_compact_hooks(self):
-        claude = json.loads((self.dist / "claude-code/hooks/hooks.json").read_text(encoding="utf-8"))
-        self.assertEqual({"PreToolUse", "SessionStart", "PreCompact"}, set(claude["hooks"]))
-        version, card = claude["hooks"]["SessionStart"]
-        self.assertIn("gin version --hook", version["hooks"][0]["command"])
-        self.assertNotIn("matcher", version)
-        self.assertEqual("startup|resume|clear|compact", card["matcher"])
-        self.assertEqual("if command -v gin >/dev/null 2>&1; then gin prime --hook; fi; exit 0",
-                         card["hooks"][0]["command"])
-        self.assertEqual(15, card["hooks"][0]["timeout"])
-        compact = claude["hooks"]["PreCompact"][0]["hooks"][0]
-        self.assertEqual("if command -v gin >/dev/null 2>&1; then gin prime --pre-compact; fi; exit 0",
-                         compact["command"])
-        self.assertEqual(15, compact["timeout"])
+        source = ROOT / "plugins/gin-workflow/src/hooks/hooks.json"
+        self.assertEqual(source.read_bytes(), (self.dist / "claude-code/hooks/hooks.json").read_bytes())
+        self.assertTrue(os.access(self.dist / "claude-code/bin/gin", os.X_OK) or os.name == "nt")
         for relative in ("codex/hooks/hooks.json", "antigravity/hooks/hooks.json", "copilot/gin/hooks/hooks.json"):
             with self.subTest(file=relative):
                 text = (self.dist / relative).read_text(encoding="utf-8")
@@ -279,6 +269,37 @@ class HarnessPackagingTests(unittest.TestCase):
             with self.subTest(skill=path.relative_to(ROOT).as_posix()):
                 frontmatter = path.read_text(encoding="utf-8").split("---", 2)[1]
                 self.assertIsInstance(yaml.safe_load(frontmatter), dict)
+
+    def test_claude_code_build_keeps_the_stage_efforts_and_the_researcher_route(self):
+        root = self.dist / "claude-code"
+        plan = yaml.safe_load((root / "skills/plan/SKILL.md").read_text(encoding="utf-8").split("---", 2)[1])
+        researcher = yaml.safe_load((root / "agents/agent-researcher.md").read_text(encoding="utf-8").split("---", 2)[1])
+        self.assertEqual("high", plan.get("effort"))
+        self.assertEqual("haiku", researcher.get("model"))
+        self.assertEqual("low", researcher.get("effort"))
+
+    def test_other_builds_hold_no_claude_only_keys(self):
+        for build in ("codex", "antigravity", "opencode", "copilot/gin"):
+            root = self.dist / build
+            skills = sorted(root.glob("skills/*/SKILL.md"))
+            agents = sorted(root.glob("agents/*.md"))
+            self.assertTrue(skills and agents, build)
+            for path in skills:
+                frontmatter = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
+                self.assertNotIn("effort", frontmatter, path)
+            for path in agents:
+                frontmatter = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
+                self.assertNotIn("model", frontmatter, path)
+                self.assertNotIn("effort", frontmatter, path)
+
+    def test_other_builds_keep_the_rest_of_the_frontmatter(self):
+        source = (ROOT / "plugins/gin-workflow/src/skills/plan/SKILL.md").read_text(encoding="utf-8")
+        built = (self.dist / "codex/skills/plan/SKILL.md").read_text(encoding="utf-8")
+        _, source_front, source_body = source.split("---\n", 2)
+        _, built_front, built_body = built.split("---\n", 2)
+        self.assertIn("effort: high\n", source_front)
+        self.assertEqual(source_front.replace("effort: high\n", ""), built_front)
+        self.assertEqual(source_body, built_body)
 
     def test_opencode_layout_is_a_skill_bundle_without_manifest_or_hooks(self):
         root = self.dist / "opencode"

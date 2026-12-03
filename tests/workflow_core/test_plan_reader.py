@@ -289,6 +289,42 @@ UNREADABLE = {
 }
 
 
+class StepsTests(unittest.TestCase):
+    BASE = ["- **Dependencies**: none", "- **Provider role**: `backend`", "- **Model:** `sonnet`",
+            "- **Effort:** `medium`", "- **Why:** because.", "- **Acceptance criteria**: it works."]
+    LISTS = ["- **Decisions**:", "  - Human gate: x", "  - Model: opus", "- **Interfaces**:", "  - Why: nope",
+             "- **Tests**:", "  - Dependencies: Track 9"]
+
+    def one(self, *lines: str):
+        return read(plan(track(1, *lines))).tracks[0]
+
+    def test_a_track_with_the_three_lists_and_no_code_reads_the_same_metadata(self):
+        plain, listed = self.one(*self.BASE), self.one(*self.BASE, *self.LISTS)
+        self.assertEqual(plain, listed)
+
+    def test_a_label_inside_a_block_list_is_not_read(self):
+        spec = self.one("- **Dependencies**: none", "- **Decisions**:", "  - Human gate: x")
+        self.assertEqual("", spec.human_gate)
+
+    def test_every_steps_spelling_is_found(self):
+        for line in ("- **Steps**:", "- **Steps:**", "- Steps:", "**Steps**", "**Steps:**", "Steps:",
+                     "#### Steps", "###### Steps", "- [ ] **Step 1: x**", "- [x] **Step 2: y**"):
+            self.assertTrue(self.one(*self.BASE, line).steps, line)
+
+    def test_a_sentence_that_starts_with_steps_is_not_a_block(self):
+        self.assertFalse(self.one(*self.BASE, "Steps are test first.").steps)
+
+    def test_steps_inside_a_fence_are_not_a_block(self):
+        self.assertFalse(self.one(*self.BASE, "```", "- **Steps**:", "```").steps)
+
+    def test_steps_of_another_track_are_not_read(self):
+        doc = read(plan(track(1, *self.BASE, "- **Steps**:"), track(2, *self.BASE)))
+        self.assertEqual([True, False], [spec.steps for spec in doc.tracks])
+
+    def test_a_track_without_steps_reads_false(self):
+        self.assertFalse(self.one(*self.BASE).steps)
+
+
 class RepositoryPlansTests(unittest.TestCase):
     def test_every_plan_in_the_repository_reads(self):
         unreadable: dict[str, list[str]] = {}
