@@ -7,7 +7,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
-import time
+import threading
 import unittest
 from unittest import mock
 
@@ -53,8 +53,11 @@ class PrimeTeamTests(unittest.TestCase):
                       out)
 
     def test_a_slow_host_does_not_hold_the_card(self):
+        released = threading.Event()  # set only at cleanup: the job is still running when the card is built
+        self.addCleanup(released.set)
+
         def slow(*args, **kwargs):
-            time.sleep(1)
+            released.wait()
             return []
 
         self.pending.side_effect = slow

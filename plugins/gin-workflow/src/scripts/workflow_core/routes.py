@@ -29,6 +29,7 @@ from .models import EffectiveConfig
 from . import workspace
 from .project_detect import detect_project
 from .provider_config import PROVIDER_DEFAULT
+from .specs import shown
 
 
 def _top_model_warning(config_dict: Mapping[str, Any], entries: Sequence[Mapping[str, Any]]) -> str | None:
@@ -101,7 +102,7 @@ def resolve(
         except (AssignmentResolutionError, OSError) as error:
             diagnostics.append(f"workflow_id: {error}")
         else:
-            manifest = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+            manifest = shown(root, path)
     if manifest and (warning := _top_model_warning(config_dict, entries)):
         warnings.append(warning)
     return {

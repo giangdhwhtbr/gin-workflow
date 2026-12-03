@@ -117,9 +117,10 @@ class TestHooksInstall(unittest.TestCase):
         self.assertIn("hooks: pre-commit is an older gin shim that finds gin only on PATH; run gin hooks install", actions)
 
     def test_doctor_names_a_stale_launcher(self):
-        with mock.patch("workflow_core.stable_shim.stale_launcher", return_value=(Path("/h/.local/bin/gin"), "3.0.0")):
+        launcher = Path("/h/.local/bin/gin")  # named in the platform's form, with \ on Windows
+        with mock.patch("workflow_core.stable_shim.stale_launcher", return_value=(launcher, "3.0.0")):
             actions = setup_service.doctor(repository=self.root)["actions"]
-        self.assertTrue(any(a.startswith("install: /h/.local/bin/gin is gin 3.0.0, the plugin is gin ")
+        self.assertTrue(any(a.startswith(f"install: {launcher} is gin 3.0.0, the plugin is gin ")
                             and a.endswith("; remove it, or re-run the installer of the other harness that uses it")
                             for a in actions), actions)
 

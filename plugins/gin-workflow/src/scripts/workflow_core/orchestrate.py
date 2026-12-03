@@ -432,7 +432,7 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
             # check_lane_plan reads the lead plan beside the lane plan relative to the working directory, as
             # `gin team check-plan` does, so its findings name the paths relative to the repository
             with contextlib.chdir(root):
-                findings += check_lane_plan(team, Path(plan_path), root)  # includes: the lead plan declares the lane
+                findings += check_lane_plan(team, plan_path, root)  # includes: the lead plan declares the lane
             lane = _declared_lane(path)
             if lane is not None and not team.beads_remote and lane.owner.lower() != member:
                 findings.append(f"Plan: lane {lane.name} is owned by {lane.owner}; without team.beads_sync only the "
