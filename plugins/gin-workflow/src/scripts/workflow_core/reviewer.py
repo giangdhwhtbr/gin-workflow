@@ -14,7 +14,12 @@ from typing import Any
 from .catalog import Catalog, DEFAULT_CATALOGS, catalog_for, map_route, route_diagnostics, tier_of
 from .configuration import ConfigValidationError, load_effective_config
 from .models import EffectiveConfig
+from .project import project_settings
+from .team import load_team
 from . import workspace
+
+
+MODES = ("self_check", "independent")
 
 
 class ReviewerError(Exception):
@@ -37,6 +42,25 @@ def review_route(
     if tier_of(catalog, model) == "low" and code and len(catalog.models) > 1:
         return (catalog.models[1], effort, "non-docs files changed")
     return (model, effort, None)
+
+
+def review_mode(
+    catalog: Catalog,
+    model: str,
+    effort: str | None,
+    changed: Sequence[str],
+    *,
+    team: bool,
+    ledger: bool,
+) -> str:
+    """`self_check` for a docs-only diff or the weakest model at low effort; never in team mode or with the ledger."""
+    if team or ledger:
+        return "independent"
+    if changed and all(is_docs(path) for path in changed):
+        return "self_check"
+    if tier_of(catalog, model) == "low" and effort == "low":
+        return "self_check"
+    return "independent"
 
 
 def route(
@@ -73,7 +97,16 @@ def route(
     if diagnostics:
         raise ReviewerError("; ".join(diagnostics))
 
-    model, effort, reason = review_route(catalog, model, effort, diff.stdout.splitlines())
+    changed = diff.stdout.splitlines()
+    mode = review_mode(
+        catalog,
+        model,
+        effort,
+        changed,
+        team=load_team(config_dict) is not None,
+        ledger=project_settings(config_dict).review_ledger,
+    )
+    model, effort, reason = review_route(catalog, model, effort, changed)
 
     actor_id = (
         f"reviewer:{harness}:session-{uuid.uuid4().hex[:8]}"
@@ -97,6 +130,7 @@ def route(
         "model": model,
         "effort": effort,
         "reason": reason,
+        "mode": mode,
         "warnings": warnings,
         "routes": routes,
     }

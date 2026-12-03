@@ -16,7 +16,7 @@ from team_fixtures import git, write  # noqa: E402
 from workflow_core import reviewer  # noqa: E402
 from workflow_core.catalog import DEFAULT_CATALOGS  # noqa: E402
 from workflow_core.models import EffectiveConfig  # noqa: E402
-from workflow_core.reviewer import ReviewerError, is_docs, review_route, route  # noqa: E402
+from workflow_core.reviewer import ReviewerError, is_docs, review_mode, review_route, route  # noqa: E402
 
 
 def config(root: Path, harness: str = "claude", **review) -> EffectiveConfig:
@@ -57,6 +57,38 @@ class ReviewRouteTests(unittest.TestCase):
         self.assertEqual(("sonnet", "medium", None), review_route(catalog, "sonnet", "medium", ["src/app.py"]))
         self.assertEqual(("opus", "high", None), review_route(catalog, "opus", "high", ["README.md"]))
         self.assertEqual(("haiku", "low", None), review_route(catalog, "haiku", "low", []))
+
+
+    def mode(self, model, effort, changed, *, agent="claude", team=False, ledger=False):
+        return review_mode(DEFAULT_CATALOGS[agent], model, effort, changed, team=team, ledger=ledger)
+
+    def test_mode_docs_only_is_self_check(self):
+        self.assertEqual("self_check", self.mode("sonnet", "medium", ["README.md", "docs/a.md"]))
+
+    def test_mode_weakest_model_at_low_is_self_check(self):
+        self.assertEqual("self_check", self.mode("haiku", "low", ["src/app.py"]))
+
+    def test_mode_weakest_model_at_medium_is_independent(self):
+        self.assertEqual("independent", self.mode("haiku", "medium", ["src/app.py"]))
+
+    def test_mode_middle_model_is_independent(self):
+        self.assertEqual("independent", self.mode("sonnet", "low", ["src/app.py"]))
+
+    def test_mode_empty_diff_follows_the_route(self):
+        self.assertEqual("independent", self.mode("sonnet", "medium", []))
+        self.assertEqual("self_check", self.mode("haiku", "low", []))
+
+    def test_mode_one_model_catalog_is_independent(self):
+        catalog = DEFAULT_CATALOGS["codex"]
+        self.assertEqual("independent", review_mode(catalog, catalog.models[0], "low", ["src/app.py"], team=False, ledger=False))
+
+    def test_mode_team_mode_is_always_independent(self):
+        self.assertEqual("independent", self.mode("sonnet", "medium", ["README.md"], team=True))
+        self.assertEqual("independent", self.mode("haiku", "low", ["src/app.py"], team=True))
+
+    def test_mode_ledger_on_is_always_independent(self):
+        self.assertEqual("independent", self.mode("sonnet", "medium", ["README.md"], ledger=True))
+        self.assertEqual("independent", self.mode("haiku", "low", ["src/app.py"], ledger=True))
 
 
 class RouteTests(unittest.TestCase):
@@ -124,6 +156,26 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(out["model"], "haiku")
         self.assertIsNone(out["reason"])
         self.assertEqual(out["routes"][0]["model"], "haiku")
+
+    def test_route_document_carries_the_mode(self):
+        self.change("README.md")
+        out = route(self.root, self.base, model="sonnet", effort="medium", implementer="claude", config=config(self.root))
+        self.assertEqual("self_check", out["mode"])
+        for key in ("model", "effort", "reason", "warnings", "routes"):
+            self.assertIn(key, out)
+        team_config = EffectiveConfig(
+            {"schema_version": "2.9", "harness": "claude", "routing": {"review": {}}, "team": {"host": "github"}},
+            self.root,
+        )
+        out = route(self.root, self.base, model="sonnet", effort="medium", implementer="claude", config=team_config)
+        self.assertEqual("independent", out["mode"])
+
+    def test_raise_rule_stays_for_an_independent_review(self):
+        self.change("src/app.py")
+        out = route(self.root, self.base, model="haiku", effort="medium", implementer="claude", config=config(self.root))
+        self.assertEqual("independent", out["mode"])
+        self.assertEqual("sonnet", out["model"])
+        self.assertEqual("non-docs files changed", out["reason"])
 
     def test_tier_flag_is_rejected_by_argparse(self):
         stdout = io.StringIO()
