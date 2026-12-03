@@ -203,6 +203,9 @@ try {
     foreach ($sourceAgent in Get-ChildItem -LiteralPath $sourceAgents -Filter '*.md' -File) {
         $sourceSnapshots[$sourceAgent.FullName] = [IO.File]::ReadAllBytes($sourceAgent.FullName)
     }
+    $sourcePlanSkill = Join-Path $Root 'plugins/gin-workflow/src/skills/plan/SKILL.md'
+    $sourceSnapshots[$sourcePlanSkill] = [IO.File]::ReadAllBytes($sourcePlanSkill)
+    Assert-Contains ([IO.File]::ReadAllText($sourcePlanSkill)) 'effort: high'
     try {
         $linkOutput = Invoke-Installer @{ Platform = 'both'; Project = $linkProject; Link = $true } 3>&1 | Out-String
         foreach ($snapshot in $sourceSnapshots.GetEnumerator()) {
@@ -228,6 +231,10 @@ try {
         $antigravityContent = [IO.File]::ReadAllText($antigravityAgent)
         Assert-Contains $antigravityContent '"view_file"'
         Assert-True (-not $antigravityContent.Contains('"Read"', [StringComparison]::Ordinal)) 'Antigravity agent was not templated'
+        # The strip step replaces the linked skill with a real file and leaves the source alone.
+        $antigravityPlan = Join-Path $linkProject '.agents/skills/plan/SKILL.md'
+        Assert-True ($null -eq (Get-Item -LiteralPath $antigravityPlan).LinkType) 'Antigravity plan skill remained a source symlink'
+        Assert-True (-not ([IO.File]::ReadAllText($antigravityPlan) -match '(?m)^effort:')) 'Antigravity plan skill kept its effort key'
     }
     finally {
         foreach ($snapshot in $sourceSnapshots.GetEnumerator()) {
@@ -236,6 +243,19 @@ try {
             }
         }
     }
+
+    # The strip step edits only the files the plugin installs: a project's own agent and skill keep their keys.
+    $stripProject = Join-Path $TestRoot 'strip-project'
+    New-Item -ItemType Directory -Path (Join-Path $stripProject '.opencode/agents') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $stripProject '.agents/skills/mine') -Force | Out-Null
+    $ownAgent = Join-Path $stripProject '.opencode/agents/mine.md'
+    $ownSkill = Join-Path $stripProject '.agents/skills/mine/SKILL.md'
+    [IO.File]::WriteAllText($ownAgent, "---`ndescription: mine`nmodel: x/y`n---`nbody`n")
+    [IO.File]::WriteAllText($ownSkill, "---`nname: mine`neffort: high`n---`nbody`n")
+    $ownBefore = [IO.File]::ReadAllText($ownAgent) + [IO.File]::ReadAllText($ownSkill)
+    Invoke-Installer @{ Platform = 'opencode'; Project = $stripProject } | Out-Null
+    Invoke-Installer @{ Platform = 'codex'; Project = $stripProject } | Out-Null
+    Assert-True (($ownBefore -eq ([IO.File]::ReadAllText($ownAgent) + [IO.File]::ReadAllText($ownSkill)))) "Install changed a project's own agent or skill"
 
     if ($IsWindows) {
         # -Link falls back to copying without Developer Mode; either way the skill must exist.

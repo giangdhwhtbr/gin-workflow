@@ -454,6 +454,17 @@ assert_contains "$link_project/.agents/agents/developer.md" '"run_command"'
 assert_not_contains "$link_project/.agents/agents/developer.md" '"Bash"'
 [ "$source_sum" = "$(cat plugins/*/src/agents/*.md | cksum)" ] || { echo "Install changed a source agent" >&2; exit 1; }
 
+# The strip step edits only the files the plugin installs: a project's own agent and skill keep their keys.
+strip_project="$MOCK_HOME/strip-project"
+mkdir -p "$strip_project/.opencode/agents" "$strip_project/.agents/skills/mine"
+printf '%s\n' '---' 'description: mine' 'model: x/y' '---' 'body' > "$strip_project/.opencode/agents/mine.md"
+printf '%s\n' '---' 'name: mine' 'effort: high' '---' 'body' > "$strip_project/.agents/skills/mine/SKILL.md"
+strip_sum="$(cat "$strip_project/.opencode/agents/mine.md" "$strip_project/.agents/skills/mine/SKILL.md" | cksum)"
+HOME="$MOCK_HOME" ./install.sh --platform opencode --project "$strip_project" >/dev/null
+HOME="$MOCK_HOME" ./install.sh --platform codex --project "$strip_project" >/dev/null
+[ "$strip_sum" = "$(cat "$strip_project/.opencode/agents/mine.md" "$strip_project/.agents/skills/mine/SKILL.md" | cksum)" ] || { echo "Install changed a project's own agent or skill" >&2; exit 1; }
+assert_not_contains "$strip_project/.opencode/agents/gin-agent-researcher.md" 'model:'
+
 # Project-level OpenCode install writes into the repository without touching the
 # repository's own .opencode/agents or .opencode/commands files.
 opencode_project="$MOCK_HOME/opencode-project"

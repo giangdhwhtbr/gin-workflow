@@ -492,6 +492,7 @@ install_platform() {
       mkdir -p "$target_dir/hooks"
       template_hooks_for_copilot "$target_dir/hooks/hooks.json"
     fi
+    strip_claude_only_keys "$target_dir" "$SCRIPT_DIR/plugins/$p_name/src" ""
     mkdir -p "$(dirname "$manifest_path")"
     generate_manifest "plugins/$p_name" "$manifest_path" "false"
     return
@@ -526,6 +527,9 @@ install_platform() {
       mv "$tmp_file" "$f"
     done
   fi
+  if [ "$platform" != "claude" ]; then
+    strip_claude_only_keys "$target_dir" "$SCRIPT_DIR/plugins/$p_name/src" ""
+  fi
   if [ -n "$manifest_path" ]; then
     generate_manifest "plugins/$p_name" "$manifest_path" "$include_schema"
   fi
@@ -540,6 +544,44 @@ rewrite_file() {
   sed "$expression" "$file" > "$tmp"
   rm -f "$file"
   mv "$tmp" "$file"
+}
+
+# Drops the keys only Claude Code reads (skill `effort`, agent `model` and `effort`) from the
+# files this plugin installed, never from a shared directory's other files. $1 build root, $2
+# plugin source, $3 agent file prefix, $4.. renamed skills as "from:to".
+strip_claude_only_keys() {
+  local root="$1" src="$2" prefix="$3" dir name id file pair
+  shift 3
+  for dir in "$src/skills"/*/; do
+    [ -d "$dir" ] || continue
+    name="$(basename "$dir")"
+    id="$name"
+    for pair in "$@"; do
+      [ "${pair%%:*}" = "$name" ] && id="${pair#*:}"
+    done
+    strip_frontmatter_keys "$root/skills/$id/SKILL.md" 'effort'
+  done
+  for file in "$src/agents"/*.md; do
+    [ -e "$file" ] || continue
+    strip_frontmatter_keys "$root/agents/$prefix$(basename "$file")" 'model' 'effort'
+  done
+}
+
+# Removes the named keys from the frontmatter (line 1 `---` to the next `---`) of $1, and
+# rewrites the file only when it holds one of them.
+strip_frontmatter_keys() {
+  local file="$1" key expression="" found=false
+  shift
+  [ -e "$file" ] || return 0
+  [ "$(head -n 1 "$file")" = "---" ] || return 0
+  for key in "$@"; do
+    if sed -n '2,/^---$/p' "$file" | grep -q "^$key:"; then
+      found=true
+    fi
+    expression="$expression/^$key:/d;"
+  done
+  [ "$found" = true ] || return 0
+  rewrite_file "$file" "2,/^---\$/{$expression}"
 }
 
 copy_tree() {
@@ -621,6 +663,7 @@ install_opencode_bundle() {
   if [ -n "$plugin_name" ]; then
     template_agents_for_opencode "$src" "$target" "$plugin_name"
   fi
+  strip_claude_only_keys "$target" "$src" "${plugin_name:+$plugin_name-}" ${renamed[@]+"${renamed[@]}"}
 
   # Shell commands run from the agent's working directory, so point support
   # scripts at the absolute install location; ${PLUGIN_ROOT} does not exist here.

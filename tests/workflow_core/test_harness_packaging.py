@@ -270,6 +270,37 @@ class HarnessPackagingTests(unittest.TestCase):
                 frontmatter = path.read_text(encoding="utf-8").split("---", 2)[1]
                 self.assertIsInstance(yaml.safe_load(frontmatter), dict)
 
+    def test_claude_code_build_keeps_the_stage_efforts_and_the_researcher_route(self):
+        root = self.dist / "claude-code"
+        plan = yaml.safe_load((root / "skills/plan/SKILL.md").read_text(encoding="utf-8").split("---", 2)[1])
+        researcher = yaml.safe_load((root / "agents/agent-researcher.md").read_text(encoding="utf-8").split("---", 2)[1])
+        self.assertEqual("high", plan.get("effort"))
+        self.assertEqual("haiku", researcher.get("model"))
+        self.assertEqual("low", researcher.get("effort"))
+
+    def test_other_builds_hold_no_claude_only_keys(self):
+        for build in ("codex", "antigravity", "opencode", "copilot/gin"):
+            root = self.dist / build
+            skills = sorted(root.glob("skills/*/SKILL.md"))
+            agents = sorted(root.glob("agents/*.md"))
+            self.assertTrue(skills and agents, build)
+            for path in skills:
+                frontmatter = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
+                self.assertNotIn("effort", frontmatter, path)
+            for path in agents:
+                frontmatter = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
+                self.assertNotIn("model", frontmatter, path)
+                self.assertNotIn("effort", frontmatter, path)
+
+    def test_other_builds_keep_the_rest_of_the_frontmatter(self):
+        source = (ROOT / "plugins/gin-workflow/src/skills/plan/SKILL.md").read_text(encoding="utf-8")
+        built = (self.dist / "codex/skills/plan/SKILL.md").read_text(encoding="utf-8")
+        _, source_front, source_body = source.split("---\n", 2)
+        _, built_front, built_body = built.split("---\n", 2)
+        self.assertIn("effort: high\n", source_front)
+        self.assertEqual(source_front.replace("effort: high\n", ""), built_front)
+        self.assertEqual(source_body, built_body)
+
     def test_opencode_layout_is_a_skill_bundle_without_manifest_or_hooks(self):
         root = self.dist / "opencode"
         self.assertTrue((root / "skills/setup/SKILL.md").is_file())
