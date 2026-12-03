@@ -201,11 +201,16 @@ class SkillRoutingTests(unittest.TestCase):
     def test_execute_references_use_dispatch_and_normalized_statuses(self):
         ref_dir = SRC / "skills/execute/references"
         contract = (ref_dir / "result-contract.md").read_text(encoding="utf-8")
-        self.assertIn("`status`: `completed`, `failed`, or `cancelled`", contract)
         policy = (ref_dir / "delegation-policy.md").read_text(encoding="utf-8")
         for status in ("done", "needs_clarification", "failed", "blocked"):
             with self.subTest(status=status):
+                self.assertIn(status, contract)
                 self.assertIn(status, policy)
+        self.assertIn("`question`", contract)
+        for old in ("completed", "cancelled"):
+            with self.subTest(old=old):
+                self.assertNotIn(old, contract)
+                self.assertNotIn(old, policy)
         self.assertIn("never lowered", policy)
         self.assertIn("one isolated worktree per worker", policy)
 
