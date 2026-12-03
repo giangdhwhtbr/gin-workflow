@@ -15,12 +15,14 @@ flowchart LR
 
 ## Prerequisites
 
-1. Python 3.11 or later (with PyYAML) and Git.
-2. Claude Code and the `gin` plugin:
-   ```bash
-   curl -sSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/master/remote-install.sh | bash -s -- --platform claude
+1. Python 3.11 or later and Git.
+2. Claude Code and the `gin` plugin, from the marketplace:
+   ```text
+   /plugin marketplace add giangdhwhtbr/gin-workflow
+   /plugin install gin@gin-workflow-marketplace
+   /plugin install gin-qa@gin-workflow-marketplace
    ```
-   On Windows PowerShell, see the [Windows guide](guides/windows.md) to use `install.ps1`.
+   The last line is the optional [QA add-on](guides/qa.md). For Codex, Antigravity, OpenCode, or Copilot, run `install.sh`; on Windows PowerShell, see the [Windows guide](guides/windows.md) to use `install.ps1`.
 3. Optional: [Beads](https://github.com/gastownhall/beads) (`bd`) 1.3.4 or later for task tracking (`brew install beads` or `npm install -g @beads/bd`, then `bd init` in your repository). Without it, tasks are local Markdown files.
 4. Optional: [recommended tools](guides/recommended-tools.md) such as CodeGraph, which gives agents faster code lookup.
 

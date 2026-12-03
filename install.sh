@@ -320,59 +320,14 @@ template_agents_for_opencode() {
   done
 }
 
+# The Claude Code hooks are src/hooks/hooks.json: copied for a plugin, with the project root for --project.
 template_hooks_for_claude() {
-  local dest="$1"
-  local root_var="$2"
-  cat <<EOF > "$dest"
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "s=\"${root_var}/scripts/safety_check.py\"; if [ -f \"\$s\" ]; then exec python3 \"\$s\"; fi; echo \"gin: \$s not found, hook skipped\" >&2",
-            "timeout": 30
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if command -v gin >/dev/null 2>&1; then gin version --hook; fi; exit 0",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "startup|resume|clear|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if command -v gin >/dev/null 2>&1; then gin prime --hook; fi; exit 0",
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if command -v gin >/dev/null 2>&1; then gin prime --pre-compact; fi; exit 0",
-            "timeout": 15
-          }
-        ]
-      }
-    ]
-  }
-}
-EOF
+  local src="$1" dest="$2" root_var="$3"
+  if [ "$root_var" = '${CLAUDE_PLUGIN_ROOT}' ]; then
+    cp -f "$src" "$dest"
+    return
+  fi
+  sed -e "s|\${CLAUDE_PLUGIN_ROOT:-\$PLUGIN_ROOT}|$root_var|g" -e "s|\${CLAUDE_PLUGIN_ROOT}|$root_var|g" "$src" > "$dest"
 }
 
 template_hooks_for_antigravity() {
@@ -432,7 +387,7 @@ copy_src() {
   local plugin_src_dir="$1"
   local target="$2"
 
-  mkdir -p "$target/commands" "$target/skills" "$target/agents" "$target/scripts" "$target/references" "$target/examples" "$target/rules" "$target/templates"
+  mkdir -p "$target/commands" "$target/skills" "$target/agents" "$target/scripts" "$target/bin" "$target/references" "$target/examples" "$target/rules" "$target/templates"
 
   if [ -d "$plugin_src_dir/commands" ] && [ "$(ls -A "$plugin_src_dir/commands" 2>/dev/null)" ]; then
     if [ "$LINK" = true ]; then
@@ -463,6 +418,14 @@ copy_src() {
       cp -rsf "$plugin_src_dir/scripts/." "$target/scripts/"
     else
       cp -rf "$plugin_src_dir/scripts/." "$target/scripts/"
+    fi
+  fi
+
+  if [ -d "$plugin_src_dir/bin" ] && [ "$(ls -A "$plugin_src_dir/bin" 2>/dev/null)" ]; then
+    if [ "$LINK" = true ]; then
+      cp -rsf "$plugin_src_dir/bin/." "$target/bin/"
+    else
+      cp -rf "$plugin_src_dir/bin/." "$target/bin/"
     fi
   fi
 
@@ -538,7 +501,7 @@ install_platform() {
   if [ -d "$SCRIPT_DIR/plugins/$p_name/src/hooks" ]; then
     mkdir -p "$target_dir/hooks"
     case "$platform" in
-      claude)    template_hooks_for_claude "$target_dir/hooks/hooks.json" "$hooks_root" ;;
+      claude)    template_hooks_for_claude "$SCRIPT_DIR/plugins/$p_name/src/hooks/hooks.json" "$target_dir/hooks/hooks.json" "$hooks_root" ;;
       antigravity) template_hooks_for_antigravity "$target_dir/hooks/hooks.json" "$hooks_root" ;;
       codex)     template_hooks_for_codex "$target_dir/hooks/hooks.json" "$hooks_root" ;;
     esac
@@ -736,7 +699,7 @@ install_launcher() {
   local launcher_target="$install_dir/$name"
   local launcher_link="${HOME}/.local/bin/$name"
   case "$dir" in
-    gin-workflow) packages="workflow_core review_ledger" ;;
+    gin-workflow) packages="workflow_core review_ledger _vendor" ;;
     gin-qa) packages=gin_qa ;;
   esac
 
@@ -762,7 +725,7 @@ install_launcher() {
 
   mkdir -p "$install_dir" "$(dirname "$launcher_link")"
   if [ "$dir" = gin-workflow ]; then
-    mkdir -p "$install_dir/rules"
+    mkdir -p "$install_dir/rules" "$install_dir/references"
   fi
   cp -f "$source_dir/$name" "$launcher_target"
   for package in $packages; do
@@ -772,6 +735,7 @@ install_launcher() {
   if [ "$dir" = gin-workflow ]; then
     cp -f "$source_dir/review-ledger.py" "$install_dir/review-ledger.py"
     cp -rf "$source_dir/../rules/." "$install_dir/rules/"
+    cp -rf "$source_dir/../references/." "$install_dir/references/"
   fi
   if [ -d "$source_dir/../templates" ]; then
     mkdir -p "$install_dir/templates"
@@ -1096,10 +1060,25 @@ fi
 
 remove_retired_orchestrator
 
+# Claude Code runs gin from the plugin's bin/; a project install and the other harnesses need the launcher.
+needs_launcher() {
+  [ -n "$PROJECT_DIR" ] && return 0
+  local platform
+  for platform in antigravity codex opencode copilot; do
+    matches_platform "$platform" && return 0
+  done
+  return 1
+}
+
 for p_name in "${PLUGINS[@]}"; do
   case "$p_name" in
-    gin-workflow) install_launcher "$p_name" "$LAUNCHER_VERSION" ;;
-    gin-qa) install_launcher "$p_name" "$QA_LAUNCHER_VERSION" ;;
+    gin-workflow|gin-qa)
+      if needs_launcher; then
+        if [ "$p_name" = gin-workflow ]; then install_launcher "$p_name" "$LAUNCHER_VERSION"
+        else install_launcher "$p_name" "$QA_LAUNCHER_VERSION"; fi
+      else
+        echo "Skipping the $(plugin_id "$p_name") launcher: the Claude Code plugin runs $(plugin_id "$p_name") from its bin/"
+      fi ;;
     gin-ba) warn_if_gin_missing gin-ba ;;
   esac
   if [ -n "$PROJECT_DIR" ] && [[ " ${REFRESHED_ADDONS[*]:-} " == *" $p_name "* ]]; then

@@ -7,7 +7,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
-import time
+import threading
 import unittest
 from unittest import mock
 
@@ -53,8 +53,11 @@ class PrimeTeamTests(unittest.TestCase):
                       out)
 
     def test_a_slow_host_does_not_hold_the_card(self):
+        released = threading.Event()  # set only at cleanup: the job is still running when the card is built
+        self.addCleanup(released.set)
+
         def slow(*args, **kwargs):
-            time.sleep(1)
+            released.wait()
             return []
 
         self.pending.side_effect = slow
@@ -75,7 +78,7 @@ class PrimeTeamTests(unittest.TestCase):
         with mock.patch("workflow_core.team_beads.shared_gates", return_value=shared), \
                 mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"), \
                 mock.patch("workflow_core.lifecycle_cli._delivery_state",
-                           return_value=({"implementation_complete": False, "shipped": False}, False, None)):
+                           return_value=({"implementation_complete": False, "shipped": False}, False, None, None)):
             card = self.prime("--workflow-id", "wf-1")[1]
             gates = lifecycle_cli.state_payload(self.root, "wf-1", bind=False)[0]["gates"]
         line = "Gates: " + ", ".join(f"{gate}={status}" for gate, status in gates.items())

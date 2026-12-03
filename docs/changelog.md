@@ -21,8 +21,13 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Changed
 
+- Stage skills read a brief that [`gin stage <name>`](reference/cli.md#gin-stage) prints, in place of their setup check and the whole stage contract. On Claude Code each skill inlines the command.
+- The rules for team mode, a workspace, the SDD layout, the review ledger, and the harness moved out of the stage skills. A brief prints them only when that mode is on.
+- `gin state` makes one tracker call while a track of the epic is open, and two once every track is closed.
+- `gin setup doctor` reads the statuses of all review ledger beads in one `bd` call instead of one call per ledger.
 - With the SDD layout, the archive and the merge of the track branches run at the start of `gin ship merge` and `gin ship pr` instead of before the options.
 - `install.sh` and `install.ps1` install `review-ledger.py` next to `workflow_core`.
+- Plans state decisions, interfaces, and named tests instead of code and commands. A track on the weakest model keeps exact steps, and `gin orchestrate --check` warns when it has none.
 
 ### Changed
 
@@ -31,6 +36,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 ### Fixed
 
 - A session that returns to an earlier workflow binds it again, so `gin prime` shows that workflow after a resume or compaction.
+- The installer copies `references/` to the CLI lib dir, so an installed `gin stage` finds the stage contract. `gin stage` now prints `Shared rules unavailable: <cause>` and exits 0 when it cannot read the contract.
 
 ## [3.5.4] - 2026-11-27
 

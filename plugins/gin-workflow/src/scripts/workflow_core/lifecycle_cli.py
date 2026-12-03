@@ -122,39 +122,55 @@ def _bead_closed(repo_path: Path, bead_id: str) -> tuple[bool, str | None]:
     return isinstance(record, Mapping) and record.get("status") == "closed", cause
 
 
+def _epic_record(repo_path: Path, epic: str, *, comments: bool) -> tuple[Mapping[str, Any] | None, str | None]:
+    """The epic's `show` record, with its comments when asked and the backend is beads (markdown has no such
+    flag), or the tracker cause."""
+    argv = ["show", epic]
+    try:
+        if comments and tasks_backend(repo_path) == "beads":
+            argv.append("--include-comments")
+    except ConfigValidationError:
+        pass  # query_result reports the invalid backend config as the cause
+    shown, cause = _beads_json(repo_path, argv)
+    record = shown[0] if isinstance(shown, list) and len(shown) == 1 else shown
+    return (record if isinstance(record, Mapping) else None), cause
+
+
 def _delivery_state(
     repo_path: Path, events: Sequence[WorkflowEvent], workflow_id: str, epic: str | None = None
-) -> tuple[dict[str, bool | None], bool | None, str | None]:
+) -> tuple[dict[str, bool | None], bool | None, str | None, Mapping[str, Any] | None]:
     """Derive delivery gates: implementation from closed epic children, shipped from the closed epic
     (closed only after a confirmed merge). A standalone bead recorded as its own epic has no children:
     implementation is the bead itself closed, and shipped comes from an explicit `record shipped`.
     A standalone bead also carries its requirement and scope, so it needs no discuss or plan gate.
 
-    Returns the gates, whether the epic is standalone, and the tracker failure; None marks a value
-    that failure left unknown. `epic` overrides the epic recorded in the local log."""
+    Returns the gates, whether the epic is standalone, the tracker failure, and the epic record it read
+    (None when it read none); None marks a value that failure left unknown. `epic` overrides the epic recorded in the local log."""
     unknown: dict[str, bool | None] = {"implementation_complete": None, "shipped": None}
     epic = _recorded_epic(events, workflow_id) if epic is None else epic
     if not epic:
-        return {"implementation_complete": False, "shipped": False}, False, None
+        return {"implementation_complete": False, "shipped": False}, False, None, None
     children, cause = _beads_json(repo_path, ["list", "--parent", epic, "--all", "--limit", "0"])
     if cause:
-        return unknown, None, cause
+        return unknown, None, cause, None
     if isinstance(children, list):
         children = tracks_of(children)
     if children == []:
-        closed, cause = _bead_closed(repo_path, epic)
+        record, cause = _epic_record(repo_path, epic, comments=True)
         if cause:
-            return unknown, True, cause
+            return unknown, True, cause, None
+        closed = bool(record and record.get("status") == "closed")
         shipped = closed and any(
             event.workflow_id == workflow_id and event.event_type == "delivery.shipped" for event in events
         )
-        return {"implementation_complete": closed, "shipped": shipped}, True, None
+        return {"implementation_complete": closed, "shipped": shipped}, True, None, record
     if isinstance(children, list) and all(
         isinstance(child, Mapping) and child.get("status") == "closed" for child in children
     ):
-        closed, cause = _bead_closed(repo_path, epic)
-        return {"implementation_complete": True, "shipped": None if cause else closed}, False, cause
-    return {"implementation_complete": False, "shipped": False}, False, None
+        record, cause = _epic_record(repo_path, epic, comments=True)
+        closed = bool(record and record.get("status") == "closed")
+        return {"implementation_complete": True, "shipped": None if cause else closed}, False, cause, record
+    return {"implementation_complete": False, "shipped": False}, False, None, None
 
 
 REMOVED_VERIFY_MESSAGE = ("the verify stage and verification_passed gate were removed; quality checks run in git hooks "
@@ -491,12 +507,10 @@ def record_gate(repository: Path, gate: str, evidence: str, *, workflow_id: str,
                                               repository=Path(repository), start=start))
 
 
-def _learn_comment_warning(repo_path: Path, knowledge: Path, epic: str | None) -> str | None:
-    if not epic:
-        return None
-    comments, cause = _beads_json(repo_path, ["comments", epic])
-    if cause or not isinstance(comments, list):
-        return None
+def _learn_comment_warning(repo_path: Path, knowledge: Path, epic_record: Mapping[str, Any] | None) -> str | None:
+    comments = epic_record.get("comments") if epic_record else None
+    if not isinstance(comments, list):
+        return None  # no epic record, a tracker failure, or a backend without comments
     learns = [
         item for item in comments
         if isinstance(item, Mapping) and str(item.get("text") or "").lstrip().startswith("[gin learn]")
@@ -541,7 +555,7 @@ def _learn_comment_warning(repo_path: Path, knowledge: Path, epic: str | None) -
 
 def _knowledge_warning(repo_path: Path, config: Any, events: Sequence[WorkflowEvent] | None,
                        workflow_id: str, gates: Mapping[str, bool | None],
-                       epic: str | None = None) -> str | None:
+                       epic: str | None = None, epic_record: Mapping[str, Any] | None = None) -> str | None:
     """Ship-time reminder: no commit touched the knowledge directory since orchestration-ready."""
     if not gates.get("implementation_complete"):
         return None
@@ -554,7 +568,7 @@ def _knowledge_warning(repo_path: Path, config: Any, events: Sequence[WorkflowEv
     except ConfigValidationError:
         return None
     if name == "beads":
-        return _learn_comment_warning(repo_path, knowledge, epic)
+        return _learn_comment_warning(repo_path, knowledge, epic_record)
 
     ready = [e for e in events or () if e.workflow_id == workflow_id and e.event_type == "orchestration.ready"]
     if not ready:
@@ -588,6 +602,7 @@ def state_payload(repo_path: Path, workflow_id: str, *, start: Path | None = Non
     scope_hash = scope_hash or _resolve_scope_hash(repo_path)
 
     warn_epic: str | None = None
+    epic_record: Mapping[str, Any] | None = None
     events, log_error = _read_events(event_store) if event_store.path.parent.is_dir() else ([], None)
     if events is not None and bind:
         bound = bind_session(event_store, workflow_id, events, start=start)
@@ -615,8 +630,8 @@ def state_payload(repo_path: Path, workflow_id: str, *, start: Path | None = Non
                 elif gate in shared:
                     gates_state[gate] = True
         warn_epic = shared_epic or recorded or None
-        delivery, standalone, tracker_error = _delivery_state(repo_path, events, workflow_id,
-                                                              epic=shared_epic or None)
+        delivery, standalone, tracker_error, epic_record = _delivery_state(repo_path, events, workflow_id,
+                                                                           epic=shared_epic or None)
         if "shipped" in shared and standalone:
             delivery["shipped"] = delivery["implementation_complete"]
         if shared_epic and shared_epic != recorded and standalone:
@@ -678,7 +693,7 @@ def state_payload(repo_path: Path, workflow_id: str, *, start: Path | None = Non
         "warnings": [w for w in ((RETIRED_KEYS_NOTICE if retired_keys(config.to_dict()) else None),
                                  (USAGE_IGNORED_NOTICE if "usage" in config.to_dict() else None), *causes, *unshared,
                                  (_knowledge_warning(repo_path, config, events, workflow_id, gates_state,
-                                                     epic=warn_epic) if warnings else None)) if w],
+                                                     epic=warn_epic, epic_record=epic_record) if warnings else None)) if w],
         "recent_quick": [
             {"timestamp": event.timestamp, "evidence": event.payload.get("evidence", "")}
             for event in events or ()

@@ -1,0 +1,1 @@
+With `project.layout: sdd`, each epic's Spec entry also shows the output of `gin specs status --change <epic>` and any confirmed asset folder not committed. If `gin specs status` fails, say spec status is unavailable for that epic.

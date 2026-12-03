@@ -168,19 +168,9 @@ class HarnessPackagingTests(unittest.TestCase):
                 self.assertTrue(all((root / relative).is_file() for relative in relatives))
 
     def test_only_the_claude_hooks_file_has_session_start_and_pre_compact_hooks(self):
-        claude = json.loads((self.dist / "claude-code/hooks/hooks.json").read_text(encoding="utf-8"))
-        self.assertEqual({"PreToolUse", "SessionStart", "PreCompact"}, set(claude["hooks"]))
-        version, card = claude["hooks"]["SessionStart"]
-        self.assertIn("gin version --hook", version["hooks"][0]["command"])
-        self.assertNotIn("matcher", version)
-        self.assertEqual("startup|resume|clear|compact", card["matcher"])
-        self.assertEqual("if command -v gin >/dev/null 2>&1; then gin prime --hook; fi; exit 0",
-                         card["hooks"][0]["command"])
-        self.assertEqual(15, card["hooks"][0]["timeout"])
-        compact = claude["hooks"]["PreCompact"][0]["hooks"][0]
-        self.assertEqual("if command -v gin >/dev/null 2>&1; then gin prime --pre-compact; fi; exit 0",
-                         compact["command"])
-        self.assertEqual(15, compact["timeout"])
+        source = ROOT / "plugins/gin-workflow/src/hooks/hooks.json"
+        self.assertEqual(source.read_bytes(), (self.dist / "claude-code/hooks/hooks.json").read_bytes())
+        self.assertTrue(os.access(self.dist / "claude-code/bin/gin", os.X_OK) or os.name == "nt")
         for relative in ("codex/hooks/hooks.json", "antigravity/hooks/hooks.json", "copilot/gin/hooks/hooks.json"):
             with self.subTest(file=relative):
                 text = (self.dist / relative).read_text(encoding="utf-8")

@@ -2,7 +2,7 @@
 
 Every change moves through the same stages, each closed by a gate. The agent runs the stages; you confirm the design, approve the plan, and choose how to ship. Skills hold the actionable rules (`plugins/gin-workflow/src/skills/<stage>/SKILL.md`); this page explains the model they share. The [architecture diagram](architecture.md#lifecycle) shows it at a glance.
 
-Before the first stage, a repository needs `/setup` once ([Configuration](../reference/config.md)). Stages read `.agent-workflow/generated/effective-config.yaml` and stop with setup guidance when it is missing; they never run setup themselves.
+Before the first stage, a repository needs `/setup` once ([Configuration](../reference/config.md)). Each stage starts from the brief of [`gin stage <name>`](../reference/cli.md#gin-stage), which carries the sections of the stage contract that stage needs and the rules of each mode that is on. Without `.agent-workflow/generated/effective-config.yaml`, the brief tells the stage to stop with setup guidance; stages never run setup themselves.
 
 ## Stages and gates
 

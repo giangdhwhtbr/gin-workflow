@@ -827,7 +827,7 @@ class TestMerge(ShipMergeCase):
         self.assertEqual(0, code, payload)
         step = self.step(payload, "cleanup")
         self.assertEqual("warn", step["status"])
-        self.assertIn(f"left feat/login: checked out at {linked}", step["detail"])
+        self.assertIn(f"left feat/login: checked out at {linked.as_posix()}", step["detail"])  # git names it with /
         self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
@@ -1887,10 +1887,11 @@ class TestClose(ShipCloseCase):
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
     def test_close_ignores_a_recorded_branch_that_is_not_a_plain_name(self):
+        # recorded before the merge: the workflow starts no later than the second of the merge commit
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; @{-1}"})
         merged = self.merged_on_the_host()
         git(self.root, "checkout", "-q", "main")
         git(self.root, "checkout", "-q", "feat/login")  # `@{-1}` now names main
-        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; @{-1}"})
         code, out, _ = self.close("--evidence", merged)
         self.assertEqual(0, code, out)
         self.assertEqual("closed", self.bead(EPIC)["status"])

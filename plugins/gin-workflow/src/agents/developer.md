@@ -25,15 +25,14 @@ Before editing:
 ## Guidelines
 1. Keep edits limited to the authorized files and behavior.
 2. Preserve module boundaries, public contracts, data ownership, styling conventions, and runtime assumptions unless the plan authorizes changing them.
-3. Test first: write the failing test, watch it fail, implement the narrowest change, watch it pass.
+3. Follow the track's `Steps`; with none, derive them from the acceptance criteria, `Interfaces`, and `Tests`. Test first: write the failing test, watch it fail, implement the narrowest change, watch it pass.
 4. Prefer existing helpers, framework patterns, and local abstractions over new infrastructure.
 5. Before reporting, test by `project.run_at`, which the dispatching session passes: with `track`, run the `verify_commands` for the project's rigor; with `push` or `host`, run the tests of what you changed, plus lint and typecheck when configured.
 6. Never mask failing verification. Reproduce, fix, and rerun, or report the blocker with evidence.
-7. Escalate out-of-scope changes instead of making them.
-8. A `Reads:` repository is read-only: never edit, commit, switch branch, or pull there.
+7. A `Reads:` repository is read-only: never edit, commit, switch branch, or pull there.
 
 ## Output
-Report exactly one status: `done`, `needs_clarification`, `failed`, or `blocked`, with supporting evidence:
+Report exactly one status, with supporting evidence:
 
 - `done`: implementation and validation succeeded. Return changed files, commits, and verification command output.
 - `needs_clarification`: requirement is ambiguous, contradictory, or missing. State the question and options; do not assume an answer.
