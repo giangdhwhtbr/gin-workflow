@@ -291,9 +291,9 @@ class SkillRoutingTests(unittest.TestCase):
             self.assertNotIn(banned, text.lower())
 
     def test_execute_excludes_prep_tasks(self):
-        lines = (SRC / "skills/execute/SKILL.md").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(lines[14].count("--exclude-label prep"), 2)
-        self.assertNotIn("project.team", "\n".join(lines))
+        text = (SRC / "skills/execute/SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual(line_with(text, "Resume first").count("--exclude-label prep"), 2)
+        self.assertNotIn("project.team", text)
         self.assertIn("team ready --exclude-label prep", (SRC / "templates/stage/execute.team.md").read_text(encoding="utf-8"))
 
     def test_ship_handoff_lists_ready_tasks_without_prep(self):
