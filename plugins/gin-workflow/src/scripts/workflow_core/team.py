@@ -32,6 +32,7 @@ class Member:
     roles: tuple[str, ...]
     login: str
     aws_identity: str = ""
+    agent: bool = False
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,8 @@ def load_team(config: Mapping[str, Any]) -> TeamConfig | None:
     if not isinstance(raw, Mapping):
         return None
     members = {str(email).strip().lower(): Member(str(email).strip().lower(), tuple(spec.get("roles", ())),
-                                                 str(spec.get("login", "")), str(spec.get("aws_identity", "")))
+                                                 str(spec.get("login", "")), str(spec.get("aws_identity", "")),
+                                                 spec.get("agent") is True)
                for email, spec in (raw.get("members") or {}).items()}
     areas = {name: Area(name, tuple(spec.get("paths", ())), str(spec.get("lead", "")), tuple(spec.get("roles", ())))
              for name, spec in (raw.get("areas") or {}).items()}
