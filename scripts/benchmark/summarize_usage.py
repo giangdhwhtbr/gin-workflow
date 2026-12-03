@@ -12,8 +12,9 @@ FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache
 
 def summarize(path: Path) -> dict[str, float]:
     totals = {field: 0 for field in FIELDS}
-    tool_calls, stamps = 0, []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    tool_calls, stamps, seen = 0, [], set()
+    # split("\n"), not splitlines(): a JSON string can hold U+2028 or U+0085, which splitlines cuts at.
+    for line in Path(path).read_text(encoding="utf-8").split("\n"):
         if not line.strip():
             continue
         entry = json.loads(line)
@@ -22,8 +23,12 @@ def summarize(path: Path) -> dict[str, float]:
         message = entry.get("message") or {}
         if entry.get("type") != "assistant":
             continue
-        for field in FIELDS:
-            totals[field] += int((message.get("usage") or {}).get(field, 0))
+        # Claude Code writes one message as several entries that share message.id and usage.
+        message_id = message.get("id")
+        if message_id is None or message_id not in seen:
+            seen.add(message_id)
+            for field in FIELDS:
+                totals[field] += int((message.get("usage") or {}).get(field, 0))
         content = message.get("content") or []
         tool_calls += sum(1 for block in content if isinstance(block, dict) and block.get("type") == "tool_use")
     wall = (max(stamps) - min(stamps)).total_seconds() if stamps else 0.0

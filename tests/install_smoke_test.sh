@@ -138,11 +138,17 @@ touch plugins/gin-workflow/dist/claude-code/commands/stale-from-old-build.md plu
 assert_contains "$output_file" "Processing plugin: gin-workflow"
 assert_not_contains "$output_file" "gin-workflow-advanced"
 assert_contains "$output_file" "would install global Claude Code plugin to"
-assert_contains "$output_file" "would install gin launcher version $RELEASE_VERSION to"
-assert_contains "$output_file" "would link gin launcher on PATH at"
+assert_contains "$output_file" "Skipping the gin launcher: the Claude Code plugin runs gin from its bin/"
+assert_not_contains "$output_file" "would install gin launcher"
 assert_not_contains "$output_file" "gin-qa"
 assert_not_exists "plugins/gin-qa/dist"
 assert_not_exists "plugins/gin-ba/dist"
+
+# Another harness still needs the launcher, so --platform both installs it.
+./install.sh --platform both --dry-run >"$output_file"
+assert_contains "$output_file" "would install gin launcher version $RELEASE_VERSION to"
+assert_contains "$output_file" "would link gin launcher on PATH at"
+assert_not_contains "$output_file" "Skipping the gin launcher"
 
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/write-doc/SKILL.md"
@@ -179,7 +185,7 @@ for skill_file in plugins/gin-workflow/dist/claude-code/skills/*/SKILL.md; do
   assert_not_contains "$skill_file" 'superpowers'
 done
 
-assert_contains 'plugins/gin-workflow/dist/claude-code/skills/orchestrate/SKILL.md' 'Read [references/stage-contract.md](../../references/stage-contract.md) now'
+assert_contains 'plugins/gin-workflow/dist/claude-code/skills/orchestrate/SKILL.md' '!`gin stage orchestrate'
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md" "single combined document"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md" "03-ARCHITECTURE.md"
 assert_contains "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md" "codegraph"
@@ -195,7 +201,7 @@ assert_contains "plugins/gin-workflow/dist/claude-code/skills/progress/SKILL.md"
 assert_not_contains "plugins/gin-workflow/dist/claude-code/skills/progress/SKILL.md" "sprint:"
 
 # A minimal PATH hides a gin the host has installed, so the warning shows.
-PATH="/usr/bin:/bin" ./install.sh --platform claude --plugin gin-qa --dry-run >"$output_file" 2>&1
+PATH="/usr/bin:/bin" ./install.sh --platform both --plugin gin-qa --dry-run >"$output_file" 2>&1
 
 assert_contains "$output_file" "Warning: gin is not installed; gin-qa needs it (./install.sh --plugin gin-workflow)."
 assert_contains "$output_file" "Processing plugin: gin-qa"
@@ -269,7 +275,7 @@ assert_codex_hooks_schema "plugins/gin-workflow/dist/codex/hooks/hooks.json"
 assert_not_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "SessionStart"
 assert_not_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" "PreCompact"
 assert_contains "plugins/gin-workflow/dist/codex/hooks/hooks.json" '"command": "s=\"${PLUGIN_ROOT}/scripts/safety_check.py\"; if [ -f \"$s\" ]; then exec python3 \"$s\"; fi; echo \"gin: $s not found, hook skipped\" >&2"'
-assert_contains 'plugins/gin-workflow/dist/codex/skills/orchestrate/SKILL.md' 'Read [references/stage-contract.md](../../references/stage-contract.md) now'
+assert_contains 'plugins/gin-workflow/dist/codex/skills/orchestrate/SKILL.md' '!`gin stage orchestrate'
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "single combined document"
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "03-ARCHITECTURE.md"
 assert_contains "plugins/gin-workflow/dist/codex/skills/tech-doc/SKILL.md" "codegraph"
@@ -346,13 +352,16 @@ assert_not_exists "$MOCK_HOME/.claude/skills/gin/agents/bead-worker.md"
 assert_not_exists "$MOCK_HOME/.claude/skills/gin/agents/solution-architect.md"
 assert_exists "$MOCK_HOME/.claude/skills/gin/agents/developer.md"
 assert_exists "$MOCK_HOME/.claude/skills/gin/scripts/safety_check.py"
-assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" '"command": "s=\"${CLAUDE_PLUGIN_ROOT}/scripts/safety_check.py\"; if [ -f \"$s\" ]; then exec python3 \"$s\"; fi; echo \"gin: $s not found, hook skipped\" >&2"'
+cmp plugins/gin-workflow/src/hooks/hooks.json "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json"
 assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" '"SessionStart"'
-assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" 'gin version --hook'
+assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" 'version --hook'
 assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" '"matcher": "startup|resume|clear|compact"'
-assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" 'gin prime --hook'
+assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" 'prime --hook'
 assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" '"PreCompact"'
-assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" 'gin prime --pre-compact'
+assert_contains "$MOCK_HOME/.claude/skills/gin/hooks/hooks.json" 'prime --pre-compact'
+[ -x "$MOCK_HOME/.claude/skills/gin/bin/gin" ] || { echo "Expected an executable bin/gin in the Claude plugin" >&2; exit 1; }
+# A Claude-only install runs gin from the plugin's bin/ and writes no launcher.
+assert_not_exists "$MOCK_HOME/.local/bin/gin"
 # No installed file names the old bash hook.
 if grep -rlF "safety-check" "$MOCK_HOME/.claude/skills/gin"; then
   echo "Expected no installed file to reference the old safety-check script" >&2
@@ -362,8 +371,10 @@ assert_contains "$MOCK_HOME/.claude/settings.json" '"gin@skills-dir": true'
 assert_not_contains "$MOCK_HOME/.claude/settings.json" 'gin-workflow@skills-dir'
 # The install name is the plugin id from plugin.meta.json, not the plugin directory.
 assert_contains "plugins/gin-workflow/plugin.meta.json" '"name": "gin"'
+HOME="$MOCK_HOME" ./install.sh --platform codex >/dev/null
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/gin"
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/workflow_core/cli.py"
+assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/_vendor/yaml/__init__.py"
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/review-ledger.py"
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/.gin-workflow-src.json"
 assert_exists "$MOCK_HOME/.local/bin/gin"
@@ -373,6 +384,16 @@ if [ "$launcher_version" != "gin $RELEASE_VERSION" ]; then
   exit 1
 fi
 assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/rules/core.md"
+assert_exists "$MOCK_HOME/.local/lib/gin/$RELEASE_VERSION/references/stage-contract.md"
+# The installed launcher prints a stage brief from the lib dir (exit 0 in a project with an empty effective config).
+stage_dir="$(mktemp -d)"
+mkdir -p "$stage_dir/.agent-workflow/generated"
+: >"$stage_dir/.agent-workflow/generated/effective-config.yaml"
+stage_out="$(cd "$stage_dir" && HOME="$MOCK_HOME" "$MOCK_HOME/.local/bin/gin" stage progress)"
+case "$stage_out" in
+  "Stage brief: progress"*"### State and gates"*) ;;
+  *) echo "Installed launcher did not print the progress brief: $stage_out" >&2; exit 1 ;;
+esac
 # PATH registration: once per rc file, chosen by $SHELL, removed on --uninstall, skipped with --no-modify-path.
 path_home="$(mktemp -d)"
 HOME="$path_home" SHELL=/bin/zsh PATH="/usr/bin:/bin" ./install.sh --platform opencode >/dev/null
@@ -433,6 +454,17 @@ assert_contains "$link_project/.agents/agents/developer.md" '"run_command"'
 assert_not_contains "$link_project/.agents/agents/developer.md" '"Bash"'
 [ "$source_sum" = "$(cat plugins/*/src/agents/*.md | cksum)" ] || { echo "Install changed a source agent" >&2; exit 1; }
 
+# The strip step edits only the files the plugin installs: a project's own agent and skill keep their keys.
+strip_project="$MOCK_HOME/strip-project"
+mkdir -p "$strip_project/.opencode/agents" "$strip_project/.agents/skills/mine"
+printf '%s\n' '---' 'description: mine' 'model: x/y' '---' 'body' > "$strip_project/.opencode/agents/mine.md"
+printf '%s\n' '---' 'name: mine' 'effort: high' '---' 'body' > "$strip_project/.agents/skills/mine/SKILL.md"
+strip_sum="$(cat "$strip_project/.opencode/agents/mine.md" "$strip_project/.agents/skills/mine/SKILL.md" | cksum)"
+HOME="$MOCK_HOME" ./install.sh --platform opencode --project "$strip_project" >/dev/null
+HOME="$MOCK_HOME" ./install.sh --platform codex --project "$strip_project" >/dev/null
+[ "$strip_sum" = "$(cat "$strip_project/.opencode/agents/mine.md" "$strip_project/.agents/skills/mine/SKILL.md" | cksum)" ] || { echo "Install changed a project's own agent or skill" >&2; exit 1; }
+assert_not_contains "$strip_project/.opencode/agents/gin-agent-researcher.md" 'model:'
+
 # Project-level OpenCode install writes into the repository without touching the
 # repository's own .opencode/agents or .opencode/commands files.
 opencode_project="$MOCK_HOME/opencode-project"
@@ -476,11 +508,14 @@ mkdir -p "$report_project/.claude/skills/report" "$report_project/.codex/skills/
 printf '%s\n' '---' 'name: report' 'description: Report AI usage per bead or epic' '---' > "$report_project/.claude/skills/report/SKILL.md"
 printf '%s\n' '---' 'name: report' 'description: Write an offline HTML report of the test cases' '---' > "$report_project/.codex/skills/report/SKILL.md"
 HOME="$MOCK_HOME" ./install.sh --platform claude --project "$report_project" >/dev/null
+assert_exists "$report_project/.claude/bin/gin"
+assert_contains "$report_project/.claude/hooks/hooks.json" '${CLAUDE_PROJECT_DIR}/.claude/bin/gin'
+assert_not_contains "$report_project/.claude/hooks/hooks.json" 'CLAUDE_PLUGIN_ROOT'
 HOME="$MOCK_HOME" ./install.sh --platform codex --project "$report_project" >/dev/null
 assert_not_exists "$report_project/.claude/skills/report"
 assert_contains "$report_project/.codex/skills/report/SKILL.md" "offline HTML report"
 
-HOME="$MOCK_HOME" ./install.sh --platform claude --plugin gin-qa >"$output_file" 2>&1
+HOME="$MOCK_HOME" ./install.sh --platform both --plugin gin-qa >"$output_file" 2>&1
 assert_not_contains "$output_file" "gin is not installed"
 assert_exists "$MOCK_HOME/.claude/skills/gin-qa/skills/cases/SKILL.md"
 assert_exists "$MOCK_HOME/.claude/skills/gin-qa/skills/e2e/SKILL.md"
@@ -570,7 +605,7 @@ for plugin in gin-workflow gin-qa; do
   printf '%s\n' '#!/usr/bin/env python3' > "$UPGRADE_HOME/.local/lib/$launcher/$old_version/$launcher"
   ln -s "$UPGRADE_HOME/.local/lib/$launcher/$old_version/$launcher" "$UPGRADE_HOME/.local/bin/$launcher"
 
-  HOME="$UPGRADE_HOME" ./install.sh --platform claude --plugin "$plugin" >/dev/null
+  HOME="$UPGRADE_HOME" ./install.sh --platform codex --plugin "$plugin" >/dev/null
 
   expected_target="$UPGRADE_HOME/.local/lib/$launcher/$current_version/$launcher"
   actual_target="$(readlink "$UPGRADE_HOME/.local/bin/$launcher")"
@@ -584,7 +619,7 @@ for plugin in gin-workflow gin-qa; do
   foreign_target="$FOREIGN_LINK_HOME/not-$launcher"
   printf '%s\n' 'foreign launcher' > "$foreign_target"
   ln -s "$foreign_target" "$FOREIGN_LINK_HOME/.local/bin/$launcher"
-  if HOME="$FOREIGN_LINK_HOME" ./install.sh --platform claude --plugin "$plugin" >"$output_file" 2>&1; then
+  if HOME="$FOREIGN_LINK_HOME" ./install.sh --platform codex --plugin "$plugin" >"$output_file" 2>&1; then
     echo "Expected foreign launcher link collision to fail installation" >&2
     exit 1
   fi
@@ -599,7 +634,7 @@ for plugin in gin-workflow gin-qa; do
   mkdir -p "$MALFORMED_LINK_HOME/.local/bin" "$(dirname "$malformed_target")"
   printf '%s\n' 'malformed managed launcher' > "$malformed_target"
   ln -s "$malformed_target" "$MALFORMED_LINK_HOME/.local/bin/$launcher"
-  if HOME="$MALFORMED_LINK_HOME" ./install.sh --platform claude --plugin "$plugin" >"$output_file" 2>&1; then
+  if HOME="$MALFORMED_LINK_HOME" ./install.sh --platform codex --plugin "$plugin" >"$output_file" 2>&1; then
     echo "Expected malformed managed launcher link to fail installation" >&2
     exit 1
   fi
@@ -612,7 +647,7 @@ for plugin in gin-workflow gin-qa; do
   COLLISION_HOME="$MOCK_HOME/collision-home-$launcher"
   mkdir -p "$COLLISION_HOME/.local/bin"
   echo 'different launcher' > "$COLLISION_HOME/.local/bin/$launcher"
-  if HOME="$COLLISION_HOME" ./install.sh --platform claude --plugin "$plugin" >"$output_file" 2>&1; then
+  if HOME="$COLLISION_HOME" ./install.sh --platform codex --plugin "$plugin" >"$output_file" 2>&1; then
     echo "Expected launcher collision to fail installation" >&2
     exit 1
   fi
@@ -630,7 +665,7 @@ ln -s "$legacy_home/.local/lib/gin-workflow/2.9/gin-workflow" "$legacy_home/.loc
 echo '{"enabledPlugins": {"gin-workflow@skills-dir": true}}' > "$legacy_home/.claude/settings.json"
 touch "$legacy_home/.config/opencode/agents/gin-workflow-developer.md" "$legacy_home/.config/opencode/agents/gin-qa-e2e-tester.md" \
   "$legacy_home/.config/opencode/agents/gin-mine.md"
-HOME="$legacy_home" ./install.sh --platform claude --dry-run >"$output_file" 2>&1
+HOME="$legacy_home" ./install.sh --platform both --dry-run >"$output_file" 2>&1
 assert_contains "$output_file" "(dry-run) would remove the gin-workflow launcher at $legacy_home/.local/bin/gin-workflow"
 assert_contains "$output_file" "(dry-run) would remove the old gin-workflow plugin installs"
 assert_exists "$legacy_home/.local/bin/gin-workflow"
@@ -638,16 +673,20 @@ assert_exists "$legacy_home/.local/lib/gin-workflow/2.9/gin-workflow"
 assert_exists "$legacy_home/.claude/skills/gin-workflow"
 assert_contains "$legacy_home/.claude/settings.json" '"gin-workflow@skills-dir": true'
 HOME="$legacy_home" ./install.sh --platform claude >"$output_file" 2>&1
+assert_not_exists "$legacy_home/.claude/skills/gin-workflow"
+assert_not_contains "$legacy_home/.claude/settings.json" 'gin-workflow@skills-dir'
+assert_contains "$legacy_home/.claude/settings.json" '"gin@skills-dir": true'
+assert_exists "$legacy_home/.claude/skills/gin/skills/learn/SKILL.md"
+assert_exists "$legacy_home/.config/opencode/skills/gin-workflow"
+# A Claude-only install leaves the launcher alone; a run for another harness removes the old one.
+assert_exists "$legacy_home/.local/bin/gin-workflow"
+HOME="$legacy_home" ./install.sh --platform codex >"$output_file" 2>&1
 assert_contains "$output_file" "Removed the gin-workflow launcher at $legacy_home/.local/bin/gin-workflow"
 if [ -e "$legacy_home/.local/bin/gin-workflow" ] || [ -L "$legacy_home/.local/bin/gin-workflow" ]; then
   echo "Expected the managed gin-workflow launcher to be removed" >&2
   exit 1
 fi
 assert_not_exists "$legacy_home/.local/lib/gin-workflow"
-assert_not_exists "$legacy_home/.claude/skills/gin-workflow"
-assert_not_contains "$legacy_home/.claude/settings.json" 'gin-workflow@skills-dir'
-assert_contains "$legacy_home/.claude/settings.json" '"gin@skills-dir": true'
-assert_exists "$legacy_home/.claude/skills/gin/skills/learn/SKILL.md"
 assert_exists "$legacy_home/.config/opencode/skills/gin-workflow"
 legacy_version="$(HOME="$legacy_home" "$legacy_home/.local/bin/gin" --version)"
 if [ "$legacy_version" != "gin $RELEASE_VERSION" ]; then
@@ -672,7 +711,7 @@ for addon in gin-qa; do
 done
 # gin-ba has no launcher: its Claude skills folder marks it installed.
 mkdir -p "$addon_home/.claude/skills/gin-ba"
-HOME="$addon_home" ./install.sh --platform claude >"$output_file" 2>&1
+HOME="$addon_home" ./install.sh --platform both >"$output_file" 2>&1
 for addon in gin-qa; do
   assert_contains "$output_file" "Refreshing the installed $addon add-on."
   assert_not_contains "$(readlink -f "$addon_home/.local/bin/$addon")" "# stale add-on copy"
@@ -721,7 +760,7 @@ done
 foreign_legacy_home="$MOCK_HOME/foreign-legacy-home"
 mkdir -p "$foreign_legacy_home/.local/bin" "$foreign_legacy_home/.local/lib/gin-workflow/2.9"
 echo 'my own gin-workflow' > "$foreign_legacy_home/.local/bin/gin-workflow"
-HOME="$foreign_legacy_home" ./install.sh --platform claude >"$output_file" 2>&1
+HOME="$foreign_legacy_home" ./install.sh --platform codex >"$output_file" 2>&1
 assert_contains "$output_file" "kept $foreign_legacy_home/.local/bin/gin-workflow: not a gin-workflow launcher this installer manages"
 assert_contains "$foreign_legacy_home/.local/bin/gin-workflow" "my own gin-workflow"
 assert_exists "$foreign_legacy_home/.local/lib/gin-workflow/2.9"

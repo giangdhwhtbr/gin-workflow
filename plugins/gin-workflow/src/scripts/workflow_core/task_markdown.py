@@ -12,11 +12,12 @@ import subprocess
 import sys
 from typing import Any, Sequence
 
-import yaml
-
 from .atomic import atomic_write_text
 from .checkout import main_checkout
 from .events import _file_lock
+from .yaml_import import module as _yaml_module
+
+yaml = _yaml_module()
 
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
 _FIELDS = ("id", "title", "issue_type", "status", "parent", "deps", "labels", "priority", "assignee",

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -24,6 +25,7 @@ from team_fixtures import init_beads  # noqa: E402
 from workflow_core import lifecycle_cli, locking, orchestrate, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEventStore  # noqa: E402
+from workflow_core.plan_reader import read_plan  # noqa: E402
 
 CLI = SCRIPTS / "gin"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -370,6 +372,37 @@ class MarkdownTests(Shared, Base):
         code, payload = self.orchestrate()
         self.assertEqual(1, code, payload)
         self.assertTrue(payload["diagnostics"][0].startswith("Plan: plan_approved is unmet"))
+
+    def test_check_warns_for_a_weakest_model_track_without_steps(self):
+        self.write_plan()
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual("checked", payload["status"])
+        self.assertEqual(["Track 2: Model haiku is the weakest of the catalog and the track has no Steps block; "
+                          "add exact steps or raise the model"], payload["warnings"])
+
+    def test_check_does_not_warn_with_steps(self):
+        self.write_plan(plan_text(TRACK_1, TRACK_2 + "- **Steps**:\n  - [ ] **Step 1: write it**\n"))
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["warnings"])
+
+    def test_check_does_not_warn_for_another_model(self):
+        self.write_plan(plan_text(TRACK_1))
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["warnings"])
+
+    def test_a_one_model_catalog_needs_no_steps(self):
+        tracks = read_plan(Path("plan.md"), plan_text(TRACK_1.replace("sonnet", "gpt-6-astra"))).tracks
+        config = types.SimpleNamespace(to_dict=lambda: {})
+        self.assertEqual([], orchestrate._steps_warnings(tracks, config, "codex"))
+
+    def test_a_full_run_does_not_warn_about_steps(self):
+        self.ready_repo()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["warnings"])
 
     def test_waived_plan_approval_proceeds(self):
         self.write_plan()
