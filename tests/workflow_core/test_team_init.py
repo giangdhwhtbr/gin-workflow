@@ -652,4 +652,23 @@ class TestTeamAllRepos(unittest.TestCase):
         self.assertEqual(custom_pr_tpl, (root / "web/shop/.github/pull_request_template.md").read_text())
 
 
+class TestAgentGuide(unittest.TestCase):
+    PAGE = Path(__file__).resolve().parents[2] / "docs/guides/agent-members.md"
 
+    def test_agent_guide_config_loads_without_warnings(self):
+        import re
+        import yaml
+        from workflow_core.schemas import validate_config_schema
+        from workflow_core.team import validate_team
+        fence = re.search(r"```yaml\n(.*?)```", self.PAGE.read_text(), re.DOTALL)
+        self.assertIsNotNone(fence)
+        config = yaml.safe_load(fence.group(1))
+        validate_config_schema({"schema_version": "2.11", **config})
+        self.assertEqual([], validate_team(config["team"]))
+        team = load_team(config)
+        self.assertTrue(any(member.agent for member in team.members.values()))
+        self.assertEqual([], agent_gate_warnings(team))
+
+    def test_agent_guide_address_matches_the_page(self):
+        self.assertTrue(AGENT_GUIDE.endswith("guides/agent-members/"))
+        self.assertTrue(self.PAGE.is_file())

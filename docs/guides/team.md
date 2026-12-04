@@ -42,7 +42,7 @@ team:
 
 ## Approval policies
 
-A gate policy has four forms; `requirement_confirmed` also takes a [map per kind](#policy-per-epic-kind). A role list needs approval from one member holding a listed role. `{all: [roles], any: [roles]}` needs every `all` role and one `any` role, and needs gin-workflow 3.1 or later. `plan_approved: area_lead` needs the lead of each area the plan touches. `host` makes a merged pull request in this repository or a `workspace.repos` repository the proof: gin checks no approver, so the host's branch protection (required reviews, code owners, required status checks) must enforce approvals. Keys and checks are in [config](../reference/config.md#team).
+A gate policy has four forms; `requirement_confirmed` also takes a [map per kind](#policy-per-epic-kind). A role list needs approval from one member holding a listed role. `{all: [roles], any: [roles]}` needs every `all` role and one `any` role, and needs gin-workflow 3.1 or later. `plan_approved: area_lead` needs the lead of each area the plan touches. `host` makes a merged pull request in this repository or a `workspace.repos` repository the proof: gin checks no approver, so the host's branch protection (required reviews, code owners, required status checks) must enforce approvals. Keys and checks are in [config](../reference/config.md#team). To add an agent account that cannot approve the gates people keep, see [Agents as team members](agent-members.md).
 
 ```yaml
   approvals:

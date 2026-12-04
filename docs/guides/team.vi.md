@@ -42,7 +42,7 @@ team:
 
 ## Chính sách phê duyệt { #approval-policies }
 
-Chính sách của một cổng có bốn dạng. Danh sách role cần một thành viên giữ một role trong danh sách duyệt. `{all: [roles], any: [roles]}` cần mọi role `all` và một role `any`, và cần gin-workflow 3.1 trở lên. `plan_approved: area_lead` cần lead của từng area mà plan chạm tới. `host` coi một pull request đã merge trong repository này hoặc một repository của `workspace.repos` là bằng chứng: gin không kiểm tra người duyệt, nên branch protection của host (bắt buộc review, code owner, status check) phải thực thi việc duyệt. Khóa và các check nằm trong [config](../reference/config.md#team). Riêng `requirement_confirmed` còn nhận [một map theo loại epic](#policy-per-epic-kind).
+Chính sách của một cổng có bốn dạng. Danh sách role cần một thành viên giữ một role trong danh sách duyệt. `{all: [roles], any: [roles]}` cần mọi role `all` và một role `any`, và cần gin-workflow 3.1 trở lên. `plan_approved: area_lead` cần lead của từng area mà plan chạm tới. `host` coi một pull request đã merge trong repository này hoặc một repository của `workspace.repos` là bằng chứng: gin không kiểm tra người duyệt, nên branch protection của host (bắt buộc review, code owner, status check) phải thực thi việc duyệt. Khóa và các check nằm trong [config](../reference/config.md#team). Muốn thêm tài khoản agent không duyệt được các cổng của con người, xem [Agent là thành viên nhóm](agent-members.md). Riêng `requirement_confirmed` còn nhận [một map theo loại epic](#policy-per-epic-kind).
 
 ```yaml
   approvals:

@@ -72,6 +72,7 @@ plugins:
             Use cases: Tình huống sử dụng
             Team mode: Chế độ nhóm
             Team git agreement: Thoả thuận git của team
+            Agents as team members: Agent là thành viên nhóm
             Workspace: Không gian làm việc
             Leaving gin: Rời gin
             Using AI effectively: Dùng AI hiệu quả
@@ -116,6 +117,7 @@ nav:
       - Use cases: guides/use-cases.md
       - Team mode: guides/team.md
       - Team git agreement: guides/git-flow.md
+      - Agents as team members: guides/agent-members.md
       - Workspace: guides/workspace.md
       - Using AI effectively: guides/ai-strategy.md
       - Working with Claude Code: guides/claude-workflow.md
