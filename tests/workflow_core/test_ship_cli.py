@@ -261,6 +261,39 @@ class TestBranchReview(ShipCheckCase):
         self.assertEqual(1, code, out)
         self.assertEqual(before, snapshot())
 
+    def test_branch_review_matches_by_commit_not_workflow(self):
+        self.self_checked()
+        self.event("review.completed", {"task_id": None, "scope": "branch", "mode": "independent", "spec": "approved",
+                                        "code": "approved", "cycle": 1, "actor": "rev",
+                                        "head": git(self.root, "rev-parse", "feat/login")}, workflow="other-wf")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: approved at", out)
+
+    def test_branch_review_fails_when_the_feature_branch_is_missing(self):
+        self.self_checked()
+        with mock.patch.object(ship, "_feature", return_value="feat/gone"):
+            code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("feature branch feat/gone does not exist", out)
+
+    def test_branch_review_route_follows_the_harness(self):
+        self.self_checked()
+        for config, expected, absent in (
+                ("# unset\n", "--implementer <provider> --model <model> --json", "--effort"),
+                ("harness: claude\n", "--implementer claude --model haiku --effort low --json", None),
+                ("harness: antigravity\n", "--implementer antigravity --model provider_default --json", "--effort")):
+            with self.subTest(config=config):
+                self.write_config(config)
+                self.commit("chore: config")
+                self.branch_event(head="1" * 40)
+                code, payload = self.check_json()
+                self.assertEqual(1, code, payload)
+                step = self.step(payload, "branch review")
+                self.assertIn(expected, step["next"])
+                if absent:
+                    self.assertNotIn(absent, step["next"])
+
     def test_branch_review_in_the_json_output(self):
         code, payload = self.check_json()
         self.assertEqual(0, code, payload)

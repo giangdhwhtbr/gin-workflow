@@ -20,8 +20,8 @@ import sys
 from typing import Any, Callable, Mapping, Sequence
 
 from . import specs, tasks, team_beads, team_host, team_pending, verification, workspace
-from .checkout import Worktree, main_checkout, worktrees
 from .catalog import catalog_for
+from .checkout import Worktree, main_checkout, worktrees
 from .configuration import ConfigValidationError
 from .events import EventPersistenceError, WorkflowEventStore
 from .executables import tool
@@ -29,7 +29,7 @@ from .hooks import status_report
 from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
-from .reviewer import is_approved, reviews
+from .reviewer import REVIEW_COMPLETED, is_approved, reviews
 from .team import (_fence_line, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane,
                    plan_tracks, team_for_repo, valid_lane)
 from .workspace import Workspace
@@ -655,14 +655,20 @@ def branch_review(context: Context) -> StepResult:
     if not tracks:
         return StepResult("branch review", "ok", "not needed: no track was self-checked")
     feature = _feature(context)
-    tip = _git(context.worktree, "rev-parse", feature).stdout.strip()
     detail = f"needed: {', '.join(tracks)} self-checked"
+    parsed = _git(context.worktree, "rev-parse", "--verify", "--quiet", f"{feature}^{{commit}}")
+    if parsed.returncode:
+        return StepResult("branch review", "failed", detail, cause=f"feature branch {feature} does not exist",
+                          next="check out the feature branch, then run gin ship check again")
+    tip = parsed.stdout.strip()
     if unmerged := track_branches(context):
         return StepResult("branch review", "failed", detail,
                           cause=f"track branches are not merged into {feature}: {', '.join(unmerged)}",
                           next=f"merge each into {feature} (git merge --no-edit <branch>), then run gin ship check "
                                "again")
-    held = reviews(events, None, context.workflow_id)
+    # Matched by commit, not by workflow id: the commit names the reviewed content.
+    held = [event for event in events if event.event_type == REVIEW_COMPLETED
+            and (event.payload or {}).get("scope") == "branch"]
     at_tip = [event for event in held if (event.payload or {}).get("head") == tip]
     if approved := next((event for event in at_tip if is_approved(event)), None):
         return StepResult("branch review", "ok", f"approved at {tip} by {(approved.payload or {}).get('actor')}")
@@ -2061,8 +2067,8 @@ SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE
                                             "keep": (keep,), "discard": DISCARD_STEPS, "close": CLOSE_STEPS}
 # Steps that change nothing.
 CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "lane plan",
-                         "branch review", "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
-                         "handoff", "ship policy", "repositories merged", "lane"))
+                         "branch review", "pending", "pull request", "options", "clean tree", "branch", "keep",
+                         "discard", "host", "handoff", "ship policy", "repositories merged", "lane"))
 
 
 def applied(results: Sequence[StepResult], parts: bool = False) -> list[str]:
