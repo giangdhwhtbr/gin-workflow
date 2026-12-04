@@ -386,6 +386,7 @@ class RecordTests(ReviewLogCase):
                           "--actor", ACTOR], None),
             "no target": (list(ok), None),
             "both targets": (["--task-id", "t-1", "--branch", *ok], None),
+            "branch without workflow": (["--branch", *ok], None),
             "branch self check": (["--branch", "--workflow-id", "wf", "--mode", "self_check", "--spec", "approved",
                                    "--code", "approved", "--actor", ACTOR], None),
         }
@@ -396,6 +397,7 @@ class RecordTests(ReviewLogCase):
                 self.assertEqual(2, code)
                 self.assertEqual("", out)
                 self.assertEqual([], self.events())
+                self.assertFalse((self.root / ".agent-workflow/runtime").exists())
         self.shown = ([], "bd not found")
         self.assertIn("tracker unavailable: bd not found", self.track()[2])
         self.shown = ([], "Error: issue t-1 not found")
@@ -441,7 +443,7 @@ class RecordTests(ReviewLogCase):
         self.log.write_text("not json\n")
         code, _, err = self.track()
         self.assertEqual(2, code)
-        self.assertIn("cannot write", err)
+        self.assertIn("cannot read", err)
 
 
 class CycleTests(ReviewLogCase):

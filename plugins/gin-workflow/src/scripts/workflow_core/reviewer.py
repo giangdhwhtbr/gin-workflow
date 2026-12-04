@@ -253,16 +253,18 @@ def record(
     head = _git_head(cwd)
     epic = _track_epic(root, task_id) if task_id is not None else None
     branch = workspace.branch(cwd) if task_id is None and workflow_id is None else None
+    workflow = workflow_id
+    if workflow is None:  # resolved before the store is opened, so a refusal creates nothing
+        known = _read_events(root)
+        if task_id is not None:
+            workflow = _ready_workflow(known, lambda payload: payload.get("epic") == epic) or epic
+        else:
+            workflow = branch and _ready_workflow(known, lambda payload: _evidence_branch(payload) == branch)
+            if not workflow:
+                raise ReviewerError("cannot find the workflow of this branch; pass --workflow-id <id>")
     try:
         store = lifecycle_cli._get_event_store(root)
         with store.transaction() as tx:
-            workflow = workflow_id
-            if workflow is None and task_id is not None:
-                workflow = _ready_workflow(tx.events, lambda payload: payload.get("epic") == epic) or epic
-            elif workflow is None:
-                workflow = branch and _ready_workflow(tx.events, lambda payload: _evidence_branch(payload) == branch)
-                if not workflow:
-                    raise ReviewerError("cannot find the workflow of this branch; pass --workflow-id <id>")
             cycle = cycles_used(tx.events, task_id, workflow) + 1
             event = WorkflowEvent.create(
                 event_type=REVIEW_COMPLETED, workflow_id=workflow, task_id=task_id, actor=actor,
