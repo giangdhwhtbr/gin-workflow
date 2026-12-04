@@ -21,6 +21,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from . import specs, tasks, team_beads, team_host, team_pending, verification, workspace
 from .checkout import Worktree, main_checkout, worktrees
+from .catalog import catalog_for
 from .configuration import ConfigValidationError
 from .events import EventPersistenceError, WorkflowEventStore
 from .executables import tool
@@ -28,6 +29,7 @@ from .hooks import status_report
 from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
+from .reviewer import is_approved, reviews
 from .team import (_fence_line, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane,
                    plan_tracks, team_for_repo, valid_lane)
 from .workspace import Workspace
@@ -641,6 +643,45 @@ def lane_plan(context: Context) -> StepResult:
                           next="fix the lane plan (a question marked for the lane needs its Decision:), then run "
                                "gin ship check again")
     return StepResult("lane plan", "ok", f"gin team check-plan {', '.join(plans)} found nothing")
+
+
+def branch_review(context: Context) -> StepResult:
+    """Closed tracks that were only self-checked need one approved branch review at the tip of the feature branch."""
+    if context.team is not None:
+        return StepResult("branch review", "ok", "team mode: a person reviews the pull request of the lane")
+    events = _events(_home(context))
+    tracks = [track for track in _closed_tracks(context)
+              if any((event.payload or {}).get("mode") == "self_check" for event in reviews(events, track))]
+    if not tracks:
+        return StepResult("branch review", "ok", "not needed: no track was self-checked")
+    feature = _feature(context)
+    tip = _git(context.worktree, "rev-parse", feature).stdout.strip()
+    detail = f"needed: {', '.join(tracks)} self-checked"
+    if unmerged := track_branches(context):
+        return StepResult("branch review", "failed", detail,
+                          cause=f"track branches are not merged into {feature}: {', '.join(unmerged)}",
+                          next=f"merge each into {feature} (git merge --no-edit <branch>), then run gin ship check "
+                               "again")
+    held = reviews(events, None, context.workflow_id)
+    at_tip = [event for event in held if (event.payload or {}).get("head") == tip]
+    if approved := next((event for event in at_tip if is_approved(event)), None):
+        return StepResult("branch review", "ok", f"approved at {tip} by {(approved.payload or {}).get('actor')}")
+    if at_tip:
+        cause = f"the branch review at {tip} requested changes"
+    elif held:
+        cause = f"the last branch review is at {(held[-1].payload or {}).get('head')}, and the branch has moved"
+    else:
+        cause = f"no branch review at {tip}"
+    config = specs.load_config(context.worktree)
+    harness = str(config.get("harness") or "")
+    catalog = catalog_for(config, harness) if harness else None
+    route = (f"gin reviewer --base {context.base} --implementer {harness or '<provider>'} --model "
+             f"{catalog.models[0] if catalog else '<model>'}" + (" --effort low" if catalog and catalog.efforts else "")
+             + " --json")
+    return StepResult("branch review", "failed", detail, cause=cause,
+                      next=f'review {context.base}...{feature} with gin:code-reviewer at the route of "{route}", then '
+                           f"gin reviewer record --branch --mode independent --spec <verdict> --code <verdict> "
+                           f"--actor <actor_id> --workflow-id {context.workflow_id}, then run gin ship check again")
 
 
 def _track_worktrees(context: Context, feature: str = "") -> list[tuple[int, Worktree]]:
@@ -1987,8 +2028,8 @@ def ship_policy(context: Context) -> StepResult:
                       next="choose the pr or keep option")
 
 
-CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan, pending,
-                                 pull_request, options)
+CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan,
+                                 branch_review, pending, pull_request, options)
 # A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only. `gate` always
 # runs: open tracks stop a merge even when the base already holds the feature branch.
 MERGE_STEPS: tuple[Step, ...] = (clean_tree, branch, gate, *map(before_merge, (
@@ -2020,7 +2061,7 @@ SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE
                                             "keep": (keep,), "discard": DISCARD_STEPS, "close": CLOSE_STEPS}
 # Steps that change nothing.
 CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "lane plan",
-                         "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
+                         "branch review", "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
                          "handoff", "ship policy", "repositories merged", "lane"))
 
 
