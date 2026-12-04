@@ -28,7 +28,7 @@ Cổng không có chính sách thì không kiểm tra người duyệt. gin ghi 
 
 ## Một tài khoản host cho mỗi agent { #one-host-account-per-agent }
 
-Cấp cho mỗi agent một tài khoản riêng trên host, rồi thêm vào `team.members` với tài khoản đó làm `login` và `agent: true`. Trên `codecommit`, thành viên dùng `aws_identity` thay cho `login`. Các khóa của member nằm trong [config](../reference/config.md#team).
+Cấp cho mỗi agent một tài khoản riêng trên host, rồi thêm vào `team.members` với tài khoản đó làm `login` và `agent: true`. Trên `codecommit`, thành viên còn cần `aws_identity`, và `login` vẫn bắt buộc. Các khóa của member nằm trong [config](../reference/config.md#team).
 
 gin không đọc token nào. Session của agent dùng phiên đăng nhập riêng của CLI host: `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, hoặc `aws configure` hay `aws sso login`. Đừng dùng chung tài khoản của một người cho agent, vì khi đó host không phân biệt được ai đã duyệt. gin từ chối hai thành viên có cùng `login`.
 
@@ -46,7 +46,7 @@ Không dùng `--global`, nếu không mọi session trên máy đó sẽ hành �
 
 ## Chính sách cho mọi cổng { #a-policy-for-every-gate }
 
-Viết chính sách cho `requirement_confirmed`, `plan_approved` và `ship`, và nêu những role mà con người giữ. Config ở trên làm đúng điều này. Chính sách cũng có thể là `host`, khi đó việc duyệt do branch protection của host đảm nhiệm ([chính sách phê duyệt](team.md#approval-policies)).
+Viết chính sách cho `requirement_confirmed`, `plan_approved` và `ship`, và nêu những role mà con người giữ. Config ở trên làm đúng điều này. Chính sách cũng có thể là `host`, khi đó việc duyệt do branch protection của host đảm nhiệm. Với `host`, mọi thành viên, kể cả agent, đều có thể waive `requirement_confirmed` và `plan_approved`, và doctor không cảnh báo. Với hai cổng dành cho con người, hãy nêu role ([quy tắc waive](team.md#approval-policies)).
 
 Khi `team.members` có agent, `gin setup doctor` thêm một cảnh báo vào danh sách việc cần làm trong hai trường hợp, và không làm hỏng kiểm tra nào:
 
@@ -55,7 +55,7 @@ Khi `team.members` có agent, `gin setup doctor` thêm một cảnh báo vào da
 
 Cảnh báo không phủ trường hợp một danh sách role mà cả người lẫn agent cùng giữ, ví dụ `[lead, bot]`. Ở đó agent có thể tự duyệt một mình. Đừng đưa tài khoản agent vào các role của `requirement_confirmed` và `ship`.
 
-`gin team pending --format json` liệt kê các role mà mỗi pull request đang chờ còn cần, trong `missing_roles`, xem [đầu ra JSON](../reference/json.md#gin-team-pending-format-json).
+`gin team pending --format json` liệt kê các role mà mỗi pull request đang chờ còn cần, trong `missing_roles`. Xem [đầu ra JSON](../reference/json.md#gin-team-pending-format-json).
 
 ## Các cổng hợp với agent { #gates-that-suit-an-agent }
 
@@ -85,4 +85,4 @@ Hãy chạy lane trong một session Claude Code trên máy do team của bạn 
 - Một scheduled task chạy như một cloud session trên hạ tầng do Anthropic quản lý. Nó clone mỗi repository được chọn từ default branch ở đầu mỗi lần chạy, và dùng các skill được commit trong thư mục `.claude/` của repository. Xem [routines](https://code.claude.com/docs/en/routines).
 - Plugin cài trên máy của một thành viên, ở phạm vi user hoặc local, không có trong cloud session. Tài liệu mô tả cách thêm plugin vào tài khoản claude.ai để plugin dùng được ở đó, và gin chưa được thử theo cách này. Xem [cài plugin](https://code.claude.com/docs/en/plugins/install).
 - Công cụ không được cài sẵn, như CLI `gin`, mặc định không có mặt. Tài liệu bảo cài các công cụ đó bằng setup script của cloud environment, và gin chưa được cài theo cách này. Xem [cloud environments](https://code.claude.com/docs/en/cloud-environments).
-- Scheduled task clone từ GitHub. Team có repository trên host khác không dùng được scheduled task do Anthropic lưu trữ cho repository đó.
+- Scheduled task clone từ GitHub. Tài liệu Claude Code nói scheduled task cần quyền truy cập GitHub để clone repository, nên team dùng host khác không nên trông cậy vào chúng.

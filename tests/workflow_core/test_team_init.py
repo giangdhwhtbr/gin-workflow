@@ -6,10 +6,13 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -656,14 +659,13 @@ class TestAgentGuide(unittest.TestCase):
     PAGE = Path(__file__).resolve().parents[2] / "docs/guides/agent-members.md"
 
     def test_agent_guide_config_loads_without_warnings(self):
-        import re
-        import yaml
+        from workflow_core.configuration import SUPPORTED_WORKFLOW_VERSION
         from workflow_core.schemas import validate_config_schema
         from workflow_core.team import validate_team
         fence = re.search(r"```yaml\n(.*?)```", self.PAGE.read_text(), re.DOTALL)
         self.assertIsNotNone(fence)
         config = yaml.safe_load(fence.group(1))
-        validate_config_schema({"schema_version": "2.11", **config})
+        validate_config_schema({"schema_version": SUPPORTED_WORKFLOW_VERSION, **config})
         self.assertEqual([], validate_team(config["team"]))
         team = load_team(config)
         self.assertTrue(any(member.agent for member in team.members.values()))

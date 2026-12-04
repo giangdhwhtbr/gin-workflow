@@ -28,7 +28,7 @@ A gate without a policy has no approver check. gin records it on the git email o
 
 ## One host account per agent
 
-Give each agent its own account on your host, and add it to `team.members` with that account as `login` and `agent: true`. On `codecommit` the member carries `aws_identity` instead. The member keys are in [config](../reference/config.md#team).
+Give each agent its own account on your host, and add it to `team.members` with that account as `login` and `agent: true`. On `codecommit` the member also needs `aws_identity`, and `login` stays required. The member keys are in [config](../reference/config.md#team).
 
 gin reads no token. The agent's session uses its own login of the host CLI: `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, or `aws configure` or `aws sso login`. Do not share a person's login with an agent, because the host then cannot tell who approved. gin refuses two members with the same `login`.
 
@@ -46,7 +46,7 @@ Do not pass `--global`, or every session on that machine acts as the agent. Git 
 
 ## A policy for every gate
 
-Write a policy for `requirement_confirmed`, `plan_approved`, and `ship`, and name roles that people hold. The config above does this. A policy may also be `host`, which leaves approval to the host's branch protection ([approval policies](team.md#approval-policies)).
+Write a policy for `requirement_confirmed`, `plan_approved`, and `ship`, and name roles that people hold. The config above does this. A policy may also be `host`, which leaves approval to the host's branch protection. Under `host` any member, an agent included, may waive `requirement_confirmed` and `plan_approved`, and doctor does not warn. For the two gates meant for people, name roles ([waiver rule](team.md#approval-policies)).
 
 When an agent is in `team.members`, `gin setup doctor` adds a warning to its actions in two cases, and fails no check:
 
@@ -55,7 +55,7 @@ When an agent is in `team.members`, `gin setup doctor` adds a warning to its act
 
 The warning does not cover a role list that a person and an agent both hold, such as `[lead, bot]`. The agent can approve alone there. Keep agent accounts out of the roles of `requirement_confirmed` and `ship`.
 
-`gin team pending --format json` lists the roles each waiting pull request still needs as `missing_roles`, see [JSON output](../reference/json.md#gin-team-pending-format-json).
+`gin team pending --format json` lists the roles each waiting pull request still needs as `missing_roles`. See [JSON output](../reference/json.md#gin-team-pending-format-json).
 
 ## Gates that suit an agent
 
@@ -85,4 +85,4 @@ Run a lane in a Claude Code session on a machine your team controls. gin has not
 - A scheduled task runs as a cloud session on infrastructure Anthropic manages. It clones each selected repository from the default branch at the start of every run and uses the skills committed to the repository's `.claude/` directory. See [routines](https://code.claude.com/docs/en/routines).
 - A plugin installed on a member's machine, at user or local scope, is not available in a cloud session. The documentation describes adding a plugin to the claude.ai account to make it available there, and gin has not been tried that way. See [installing plugins](https://code.claude.com/docs/en/plugins/install).
 - A tool that is not pre-installed, such as the `gin` CLI, is not there by default. The documentation says to install such tools with the setup script of the cloud environment, and gin has not been installed that way. See [cloud environments](https://code.claude.com/docs/en/cloud-environments).
-- Scheduled tasks clone from GitHub. A team whose repository is on another host cannot use an Anthropic-hosted scheduled task for it.
+- Scheduled tasks clone from GitHub. The Claude Code documentation says scheduled tasks need GitHub access to clone repositories, so a team on another host should not plan on one.
