@@ -114,4 +114,6 @@ The `lean` rule pack's ideas come from [ponytail](https://github.com/dietrichgeb
 
 The lifecycle skills (discuss, plan, debugging, worktrees, review response, parallel agents) started as forks of [superpowers](https://github.com/obra/superpowers) (MIT).
 
+The SDD layout (living specs per capability, change folders with spec deltas, archive at ship) takes its model from [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT).
+
 The documentation style rules come from [technical-writer](https://github.com/riekelt/technical-writer) (MIT).
