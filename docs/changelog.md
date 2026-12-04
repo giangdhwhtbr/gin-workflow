@@ -12,6 +12,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Added
 
+- Each row of `gin team pending --format json` has `missing_roles`: the role ids, and the area under `area_lead`, of each approval still needed. `missing` is unchanged. See [`gin team`](reference/cli.md#gin-team).
 - Team members take an optional `agent: true` key. `gin team whoami --format json` reports it as `agent`, and `gin setup doctor` warns, without failing a check, when an agent could record `requirement_confirmed` or `ship` unchecked. See [`team`](reference/config.md#team).
 - `gin orchestrate --plan <plan>` turns an approved plan into the epic, the track beads, their dependencies, the routes, the worktrees, and the `orchestration_ready` gate in one call. A second run creates only what is missing. See [`gin orchestrate`](reference/cli.md#gin-orchestrate).
 - `gin prime` prints a state card of the workflow. It shows the stage, gates, spec and plan, ready tracks, open questions, review cycles, the next command, other open workflows, and the Beads memories. The card stays under 9,500 characters. In team mode it adds the member, the claimed lane, and the waiting pull requests. See [`gin prime`](reference/cli.md#gin-prime).

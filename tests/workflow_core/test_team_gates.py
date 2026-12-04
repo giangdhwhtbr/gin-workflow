@@ -20,7 +20,7 @@ from team_fixtures import run_cli as run_cli_subprocess, run_cli_in_process as r
 from workflow_core.configuration import ConfigValidationError, resolve_effective_config, validate_portable_config  # noqa: E402
 from workflow_core.epic_kind import KINDS  # noqa: E402
 from workflow_core.team import (  # noqa: E402
-    can_waive, check_lane_plan, check_plan, check_plan_repos, gate_roles, has_policy, load_team, plan_lanes, plan_tracks, policy_for, repo_slug,
+    can_waive, check_approval, check_lane_plan, check_plan, check_plan_repos, gate_roles, has_policy, load_team, plan_lanes, plan_tracks, policy_for, repo_slug,
     verify_gate)
 from workflow_core.workspace import Workspace, repos_from  # noqa: E402
 from workflow_core.team_host import fetch_pr  # noqa: E402
@@ -1274,6 +1274,35 @@ class TestObjectPolicies(GateCase):
         result = self.record("plan-approved")
         self.assertEqual(1, result.returncode)
         self.assertIn("missing approval from be_lead for area backend", result.stderr)
+
+    def approval(self, author: str, *approvers: str, roles: list[dict] | None = None) -> list[str]:
+        """Reasons of the ship gate for a PR by `author`, approved by `approvers`; `roles` collects `missing_roles`."""
+        self.ship_pr(author, *approvers)
+        team = load_team(yaml.safe_load((self.root / ".agent-workflow/config.yaml").read_text()))
+        with mock.patch("workflow_core.team_host.tool", return_value=str(self.bin / "gh")):
+            pr = fetch_pr(PR, "github", self.root)
+        return check_approval("ship", pr, team, root=self.root, before_merge=True, missing_roles=roles)
+
+    def test_skipped_sole_holder_role_adds_no_missing_role(self):
+        self.use_policy("{all: [qe], any: [be_lead]}")
+        roles: list[dict] = []
+        self.assertEqual(["missing approval from one of be_lead"], self.approval("dung-qe", "chi-fe", roles=roles))
+        self.assertEqual([{"roles": ["be_lead"], "area": None}], roles)
+
+    def test_role_without_another_holder_adds_no_missing_role(self):
+        self.use_policy("{all: [qe]}")
+        roles: list[dict] = []
+        self.assertEqual(["qe has no holder other than the author; add a holder or an `any` role"],
+                         self.approval("dung-qe", "binh-dev", roles=roles))
+        self.assertEqual([], roles)
+
+    def test_check_approval_without_the_list_is_unchanged(self):
+        self.use_policy("{all: [qe], any: [be_lead]}")
+        reasons = ["missing approval from qe", "missing approval from one of be_lead"]
+        self.assertEqual(reasons, self.approval("an-ba"))
+        roles: list[dict] = []
+        self.assertEqual(reasons, self.approval("an-ba", roles=roles))
+        self.assertEqual([{"roles": ["qe"], "area": None}, {"roles": ["be_lead"], "area": None}], roles)
 
     def test_object_policy_unknown_key_is_refused(self):
         raw = yaml.safe_load(TEAM.format(host="github"))["team"]
