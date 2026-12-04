@@ -125,7 +125,7 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `forecast.overflow_days` | số nguyên | Số ngày làm việc quá deadline; 0 khi không có deadline. |
 | `forecast.open_epics` | số nguyên | Số epic `roadmap` đang mở. |
 | `forecast.unestimated` | số nguyên | Số epic đang mở chưa có ước lượng. |
-| `forecast.error` | chuỗi hoặc null | Lý do dự báo dừng sớm; ngược lại là null. |
+| `forecast.error` | chuỗi hoặc null | Lý do dự báo dừng sớm, hoặc lý do không đọc được file roadmap (file không đọc được hoặc `Deadline:` sai định dạng); ngược lại là null. |
 | `forecast.milestones` | mảng của object | Các milestone đang mở theo thứ tự nối tiếp. |
 | `forecast.milestones[].id` | chuỗi | Id bead của milestone. |
 | `forecast.milestones[].start` | chuỗi (ngày) hoặc null | Ngày các epic của nó được xếp từ đó; null khi không có epic `roadmap` đang mở. |

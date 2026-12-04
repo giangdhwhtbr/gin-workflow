@@ -125,7 +125,7 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `forecast.overflow_days` | integer | Working days past the deadline; 0 without a deadline. |
 | `forecast.open_epics` | integer | Open `roadmap` epics. |
 | `forecast.unestimated` | integer | Open epics without an estimate. |
-| `forecast.error` | string or null | Why the forecast stopped early; else null. |
+| `forecast.error` | string or null | Why the forecast stopped early, or why the roadmap file could not be read (unreadable file or malformed `Deadline:`); else null. |
 | `forecast.milestones` | array of objects | The open milestones in chain order. |
 | `forecast.milestones[].id` | string | The milestone bead id. |
 | `forecast.milestones[].start` | string (date) or null | The day its epics are placed from; null without an open `roadmap` epic. |

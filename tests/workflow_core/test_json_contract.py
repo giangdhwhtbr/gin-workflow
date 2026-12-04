@@ -122,7 +122,7 @@ def team_payloads() -> list[list[dict]]:
                                                 "stdout": gh_pr(state="OPEN", head=head, reviews=reviews)}])
             checks.append(loads(run_cli(root, "team", "check", PR, "--gate", "ship", "--format", "json", env=env)))
         whoami = [loads(run_cli(root, "team", "whoami", "--format", "json"))]
-    case = test_team_pending.PendingCase("pending")
+    case = test_team_pending.PendingCase("pending")  # any existing method name will do; no test method runs
     case.setUp()
     try:
         pending = pending_payloads(case)
@@ -185,9 +185,14 @@ class JsonContractTests(unittest.TestCase):
         outputs = {"gin state --format json": state_payloads(), "gin team check --format json": checks,
                    "gin team whoami --format json": whoami, "gin team pending --format json": pending}
         rows = documented(PAGE)
+        needs_bd = ("gin milestone list --json", "gin milestone show --json", "gin team ready --format json")
         if shutil.which("bd"):
             outputs.update(milestone_payloads())
             outputs["gin team ready --format json"] = ready_payloads()
+        else:
+            for command in needs_bd:
+                with self.subTest(command):
+                    self.skipTest("bd is not installed")
         for command, payloads in outputs.items():
             with self.subTest(command):
                 unprinted, undocumented = differences(rows.get(command, set()), payloads)
