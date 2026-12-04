@@ -480,7 +480,8 @@ Exit codes: `run` 0 pass, 2 tracked changes, otherwise the failing command's exi
 ## `gin reviewer`
 
 ```
-gin reviewer --base SHA --implementer PROVIDER --model MODEL [--effort EFFORT] [--worktree DIR] [--repository DIR] [--json]
+gin reviewer --base SHA --implementer PROVIDER --model MODEL [--effort EFFORT] [--worktree DIR] [--repository DIR] [--task-id ID] [--json]
+gin reviewer record (--task-id ID | --branch) --mode MODE --spec VERDICT --code VERDICT --actor ID [--workflow-id ID] [--worktree DIR] [--repository DIR]
 ```
 
 Called by the `review` skill to pick the reviewer; you do not need to run it. `--model` and `--effort` are the implementer's final route, including any escalation, in the implementer's [catalog](config.md#models); a value outside that catalog exits 2. A diff since `--base` that changes anything but documentation (`*.md` or `docs/`, excluding `skills/`) raises the weakest model of a multi-model catalog to the next one. `reason` then reads `non-docs files changed`. `--worktree DIR` runs the diff since `--base` in that git worktree instead of the gin root; configuration still comes from the gin root.
@@ -489,7 +490,15 @@ Called by the `review` skill to pick the reviewer; you do not need to run it. `-
 
 The reviewer runs on the main harness. It keeps the route when the main harness is the implementer; otherwise it gets the route mapped from the implementer's catalog: the model at the same relative position in the main harness's catalog, and the same effort when that catalog lists it, otherwise the effort at the same relative position. `actor_id` is `reviewer:<harness>`, or `reviewer:<harness>:session-<id>` (a fresh session) when the harness is also the implementer. Always prints the route document `{"model", "effort", "reason", "mode", "warnings", "routes": [{"provider", "model", "effort", "actor_id"}]}`; `--json` changes nothing. `--tier` was removed in 2.9 and exits 2 as an unknown option.
 
-Exit codes: 0 routes printed; 2 bad `--base`, an invalid config, an unknown harness, a model or effort outside the catalog, a `--worktree` that is not a directory, or an unknown option.
+`--task-id ID` adds `"cycle"` to the document: the number of the next review of that track. The cycle counts the `review.completed` events of the track since its last approved review, plus one. An id without events gets cycle 1, and the call asks the tracker nothing. When the track has already used `project.max_cycles` cycles, the call prints `error: <ID> has used <n> of <max> review cycles (routing.review.max_cycles); ask the user how to continue` and exits 2. Without `--task-id` the document has no `cycle` key and no cap applies. The call only reads the event log and never creates it.
+
+`gin reviewer record` appends one `review.completed` event to `.agent-workflow/runtime/events.jsonl` in the main checkout and prints `{"status": "recorded", "event_id", "workflow_id", "task_id", "scope", "mode", "spec", "code", "cycle", "head"}`. `--task-id` records the review of a track (`scope: track`), and `--branch` records the review of the whole branch (`scope: branch`, `task_id: null`); exactly one is required. `--mode` is `self_check` or `independent`, and `--spec` and `--code` are `approved` or `changes_requested`. The payload also holds `actor` and `head`, the `git rev-parse HEAD` of `--worktree` or of the repository. The cycle is computed and written in one locked step and applies no cap. A review where `spec` and `code` are both `approved` ends a run of cycles, so the next review of that track or branch is cycle 1 again.
+
+The workflow id of a track event is `--workflow-id`, else the workflow of the latest `orchestration.ready` event for the bead's parent epic (the bead itself when it has no parent), else that epic id. The workflow id of a branch event is `--workflow-id`, else the workflow of the latest `orchestration.ready` event whose evidence names the current branch. A branch with no such event exits 2 and asks for `--workflow-id`. The log is local to the machine, so a workflow continued elsewhere starts at cycle 1.
+
+`record` refuses with exit 2 and writes nothing for a task id the tracker does not know, an unavailable tracker, a value outside the lists above, a missing or doubled `--task-id`/`--branch`, a `--worktree` that is not a directory, and an unreadable log or failed `git rev-parse`. `--branch --mode self_check` is refused because an agent does a branch review. `--mode self_check` is also refused in team mode (`self_check is not allowed in team mode`) and with `project.review_ledger` on (`self_check is not allowed with the review ledger`).
+
+Exit codes: 0 routes printed or event recorded; 2 bad `--base`, an invalid config, an unknown harness, a model or effort outside the catalog, a `--worktree` that is not a directory, an unreadable event log, a track at its cycle cap, a refusal of `record`, or an unknown option.
 
 ## `gin routes`
 

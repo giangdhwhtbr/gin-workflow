@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import json
 from pathlib import Path, PurePosixPath
 import subprocess
@@ -12,14 +12,18 @@ import uuid
 from typing import Any
 
 from .catalog import Catalog, DEFAULT_CATALOGS, catalog_for, map_route, route_diagnostics, tier_of
+from .checkout import main_checkout
 from .configuration import ConfigValidationError, load_effective_config
-from .models import EffectiveConfig
+from .events import WorkflowEvent, WorkflowEventStore
+from .models import EffectiveConfig, WorkflowCoreError
 from .project import project_settings
 from .team import load_team
-from . import workspace
+from . import lifecycle_cli, tasks, workspace
 
 
 MODES = ("self_check", "independent")
+VERDICTS = ("approved", "changes_requested")
+REVIEW_COMPLETED = "review.completed"
 
 
 class ReviewerError(Exception):
@@ -63,6 +67,40 @@ def review_mode(
     return "independent"
 
 
+def is_approved(event: WorkflowEvent) -> bool:
+    payload = event.payload or {}
+    return payload.get("spec") == "approved" and payload.get("code") == "approved"
+
+
+def reviews(events: Iterable[WorkflowEvent], task_id: str | None, workflow_id: str | None = None) -> list[WorkflowEvent]:
+    """The `review.completed` events of one track in log order, or the branch-scope events of one workflow."""
+    found = [event for event in events if event.event_type == REVIEW_COMPLETED]
+    if task_id is not None:
+        return [event for event in found if event.task_id == task_id]
+    return [event for event in found if (event.payload or {}).get("scope") == "branch" and event.workflow_id == workflow_id]
+
+
+def cycles_used(events: Iterable[WorkflowEvent], task_id: str | None, workflow_id: str | None = None) -> int:
+    """Reviews since the last approved one; an approved review ends a run of cycles."""
+    used = 0
+    for event in reviews(events, task_id, workflow_id):
+        used = 0 if is_approved(event) else used + 1
+    return used
+
+
+def _events_path(root: Path) -> Path:
+    return main_checkout(root) / ".agent-workflow" / "runtime" / "events.jsonl"
+
+
+def _read_events(root: Path) -> list[WorkflowEvent]:
+    """The log of the main checkout; a missing log holds no event and is not created."""
+    path = _events_path(root)
+    try:
+        return WorkflowEventStore(path).read_all() if path.exists() else []
+    except (WorkflowCoreError, OSError) as error:
+        raise ReviewerError(f"cannot read {path}: {error}") from error
+
+
 def route(
     root: Path,
     base: str,
@@ -72,6 +110,7 @@ def route(
     implementer: str,
     config: EffectiveConfig,
     worktree: Path | None = None,
+    task_id: str | None = None,
 ) -> dict[str, Any]:
     if worktree is not None and not worktree.is_dir():
         raise ReviewerError(f"--worktree {worktree} is not a directory")
@@ -96,6 +135,17 @@ def route(
     diagnostics = route_diagnostics(catalog, model, effort)
     if diagnostics:
         raise ReviewerError("; ".join(diagnostics))
+
+    cycle = None
+    if task_id is not None:
+        used = cycles_used(_read_events(root), task_id)
+        limit = project_settings(config_dict).max_cycles
+        if used >= limit:
+            raise ReviewerError(
+                f"{task_id} has used {used} of {limit} review cycles (routing.review.max_cycles); "
+                "ask the user how to continue"
+            )
+        cycle = used + 1
 
     changed = diff.stdout.splitlines()
     mode = review_mode(
@@ -126,7 +176,7 @@ def route(
             "actor_id": actor_id,
         }
     ]
-    return {
+    document = {
         "model": model,
         "effort": effort,
         "reason": reason,
@@ -134,9 +184,131 @@ def route(
         "warnings": warnings,
         "routes": routes,
     }
+    if cycle is not None:
+        document["cycle"] = cycle
+    return document
+
+
+def _git_head(cwd: Path) -> str:
+    try:
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise ReviewerError(f"git rev-parse HEAD failed: {error}") from error
+    if done.returncode != 0:
+        raise ReviewerError(f"git rev-parse HEAD failed: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def _track_epic(root: Path, task_id: str) -> str:
+    """The epic of a track: the bead's parent, the bead itself when it has none."""
+    shown, cause = tasks.query_result(root, ["show", task_id])
+    if cause and ("not found" not in cause or cause == "bd not found"):
+        raise ReviewerError(f"tracker unavailable: {cause}")
+    record = shown[0] if isinstance(shown, list) and len(shown) == 1 else shown
+    if cause or not isinstance(record, Mapping):
+        raise ReviewerError(f"unknown task {task_id}")
+    return str(record.get("parent") or task_id)
+
+
+def _ready_workflow(events: Iterable[WorkflowEvent], matches) -> str | None:
+    """The workflow of the latest `orchestration.ready` event whose payload `matches`."""
+    return next((event.workflow_id for event in reversed(list(events))
+                 if event.event_type == "orchestration.ready" and isinstance(event.payload, Mapping)
+                 and matches(event.payload)), None)
+
+
+def _evidence_branch(payload: Mapping[str, Any]) -> str:
+    parts = str(payload.get("evidence", "")).split(";")
+    return parts[2].strip() if len(parts) == 3 else ""
+
+
+def record(
+    root: Path,
+    *,
+    task_id: str | None,
+    mode: str,
+    spec: str,
+    code: str,
+    actor: str,
+    workflow_id: str | None = None,
+    worktree: Path | None = None,
+) -> dict[str, Any]:
+    """Append one `review.completed` event with the next cycle of the track (`task_id`) or of the branch."""
+    if mode not in MODES or spec not in VERDICTS or code not in VERDICTS:
+        raise ReviewerError("mode, spec, or code is not a known value")
+    if worktree is not None and not worktree.is_dir():
+        raise ReviewerError(f"--worktree {worktree} is not a directory")
+    try:
+        config = load_effective_config(root).to_dict()
+    except (OSError, ConfigValidationError) as error:
+        raise ReviewerError(str(error)) from error
+    if mode == "self_check":
+        if task_id is None:
+            raise ReviewerError("a branch review is done by an agent; self_check is not allowed")
+        if load_team(config) is not None:
+            raise ReviewerError("self_check is not allowed in team mode")
+        if project_settings(config).review_ledger:
+            raise ReviewerError("self_check is not allowed with the review ledger")
+    cwd = worktree or root
+    head = _git_head(cwd)
+    epic = _track_epic(root, task_id) if task_id is not None else None
+    branch = workspace.branch(cwd) if task_id is None and workflow_id is None else None
+    try:
+        store = lifecycle_cli._get_event_store(root)
+        with store.transaction() as tx:
+            workflow = workflow_id
+            if workflow is None and task_id is not None:
+                workflow = _ready_workflow(tx.events, lambda payload: payload.get("epic") == epic) or epic
+            elif workflow is None:
+                workflow = branch and _ready_workflow(tx.events, lambda payload: _evidence_branch(payload) == branch)
+                if not workflow:
+                    raise ReviewerError("cannot find the workflow of this branch; pass --workflow-id <id>")
+            cycle = cycles_used(tx.events, task_id, workflow) + 1
+            event = WorkflowEvent.create(
+                event_type=REVIEW_COMPLETED, workflow_id=workflow, task_id=task_id, actor=actor,
+                payload={"task_id": task_id, "scope": "track" if task_id else "branch", "mode": mode,
+                         "spec": spec, "code": code, "cycle": cycle, "actor": actor, "head": head},
+                idempotency_key=f"{task_id or 'branch'}:{REVIEW_COMPLETED}:{cycle}:{head}")
+            tx.append(event)
+    except (WorkflowCoreError, OSError, ValueError) as error:
+        raise ReviewerError(f"cannot write {_events_path(root)}: {error}") from error
+    return {"status": "recorded", "event_id": event.event_id, "workflow_id": workflow, "task_id": task_id,
+            "scope": "track" if task_id else "branch", "mode": mode, "spec": spec, "code": code,
+            "cycle": cycle, "head": head}
+
+
+def _record_main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="gin reviewer record")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--task-id")
+    target.add_argument("--branch", action="store_true")
+    parser.add_argument("--mode", required=True, choices=MODES)
+    parser.add_argument("--spec", required=True, choices=VERDICTS)
+    parser.add_argument("--code", required=True, choices=VERDICTS)
+    parser.add_argument("--actor", required=True)
+    parser.add_argument("--workflow-id", default=None)
+    parser.add_argument("--repository", type=Path, default=None)
+    parser.add_argument("--worktree", type=Path, default=None)
+    try:
+        args = parser.parse_args(list(argv))
+    except SystemExit as error:
+        return error.code if isinstance(error.code, int) else 2
+    root = workspace.repository_root(args.repository).resolve()
+    try:
+        result = record(root, task_id=args.task_id, mode=args.mode, spec=args.spec, code=args.code,
+                        actor=args.actor, workflow_id=args.workflow_id,
+                        worktree=args.worktree.resolve() if args.worktree else None)
+    except ReviewerError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    print(json.dumps(result))
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    if arguments[:1] == ["record"]:
+        return _record_main(arguments[1:])
     parser = argparse.ArgumentParser(prog="gin reviewer")
     parser.add_argument("--base", required=True)
     parser.add_argument("--implementer", required=True)
@@ -144,10 +316,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--effort", default=None)
     parser.add_argument("--repository", type=Path, default=None)
     parser.add_argument("--worktree", type=Path, default=None)
+    parser.add_argument("--task-id", default=None)
     parser.add_argument("--json", action="store_true")
 
     try:
-        args = parser.parse_args(list(argv) if argv is not None else sys.argv[1:])
+        args = parser.parse_args(arguments)
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
     args.repository = workspace.repository_root(args.repository)
@@ -167,6 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             implementer=args.implementer,
             config=config,
             worktree=args.worktree.resolve() if args.worktree else None,
+            task_id=args.task_id,
         )
     except ReviewerError as error:
         print(f"error: {error}", file=sys.stderr)
