@@ -86,6 +86,7 @@ plugins:
             Windows: Windows
             Skills: Skill
             CLI: CLI
+            JSON output: Đầu ra JSON
             Configuration: Cấu hình
             Troubleshooting: Xử lý sự cố
             Changelog: Nhật ký thay đổi
@@ -130,6 +131,7 @@ nav:
   - Reference:
       - Skills: reference/skills.md
       - CLI: reference/cli.md
+      - JSON output: reference/json.md
       - Configuration: reference/config.md
       - Troubleshooting: reference/troubleshooting.md
   - Changelog: changelog.md

@@ -12,6 +12,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Added
 
+- [JSON output](reference/json.md) lists the keys of `gin state`, `gin milestone list` and `show`, and `gin team check`, `pending`, `whoami`, and `ready`, and states that keys are added and never renamed or removed. A test compares the page with the real output.
 - Each row of `gin team pending --format json` has `missing_roles`: the role ids, and the area under `area_lead`, of each approval still needed. `missing` is unchanged. See [`gin team`](reference/cli.md#gin-team).
 - Team members take an optional `agent: true` key. `gin team whoami --format json` reports it as `agent`, and `gin setup doctor` warns, without failing a check, when an agent could record `requirement_confirmed` or `ship` unchecked. See [`team`](reference/config.md#team).
 - `gin orchestrate --plan <plan>` turns an approved plan into the epic, the track beads, their dependencies, the routes, the worktrees, and the `orchestration_ready` gate in one call. A second run creates only what is missing. See [`gin orchestrate`](reference/cli.md#gin-orchestrate).
