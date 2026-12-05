@@ -118,6 +118,10 @@ class TeamBase(unittest.TestCase):
         git(self.root, "remote", "set-url", "origin", str(self.base / "origin.git"))
         self.bin = self.base / "bin"
         fake_cli(self.bin, "gh", [{"argv": ["pr", "list"], "stdout": []}])
+        local = self.root / ".agent-workflow/executables.local.yaml"  # setup init records the real gh
+        if local.is_file():
+            local.write_text("".join(line for line in local.read_text(encoding="utf-8").splitlines(keepends=True)
+                                     if not line.strip().startswith("gh:")), encoding="utf-8")
         claude = self.base / "claude-config"
         claude.mkdir()
         environment = {key: value for key, value in os.environ.items() if key != "CLAUDE_CODE_DISABLE_WORKFLOWS"}
@@ -321,6 +325,53 @@ class PrepareTests(TeamBase):
         self.assertEqual((1, None), (code, payload))
         self.assertIn("claimed by em@corp.com until 2999-01-01T00:00:00Z", err)
 
+    def host_down(self) -> None:
+        fake_cli(self.bin, "gh", [{"argv": ["pr", "list"], "stderr": "network down", "exit": 1}])
+
+    def hold(self, *numbers: int) -> None:
+        store = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl")
+        for number in numbers:
+            bead = self.ids[number]
+            store.append(WorkflowEvent.create(
+                event_type="execute.held", workflow_id=WORKFLOW, task_id=bead,
+                payload={"task_id": bead, "state": "failed", "cause": "tests fail"},
+                idempotency_key=f"{bead}:failed:tests fail"))
+
+    def test_host_that_cannot_be_asked_is_a_warning_in_reason(self):
+        self.claim(1)
+        self.host_down()
+        payload = self.ready()
+        self.assertEqual({1, 2, 3}, set(self.numbers(payload)))
+        self.assertIn("warning: cannot ask the host whether other lanes merged", payload["reason"])
+        code, out, _ = self.run_cli("prepare", "--workflow-id", WORKFLOW)
+        self.assertEqual(0, code)
+        self.assertIn("warning: cannot ask the host whether other lanes merged", out)
+
+    def test_host_warning_stays_in_the_nothing_ready_reason(self):
+        self.claim(1)
+        self.hold(1, 2, 3)
+        self.host_down()
+        code, payload, err = self.prepare()
+        self.assertEqual((0, "nothing_ready"), (code, (payload or {}).get("status")), err)
+        self.assertTrue(payload["reason"].startswith("open tracks wait on dependencies; warning: cannot ask the host"),
+                        payload["reason"])
+
+    def test_claim_note_is_a_warning_in_reason(self):
+        note = "feat/demo-api has commits after its merged pull request; merge origin/main into it"
+        claim = team_beads.claim
+        self.claim(1)
+        with mock.patch.object(team_beads, "claim", side_effect=lambda *args: {**claim(*args), "note": note}):
+            payload = self.ready()
+        self.assertEqual(f"warning: {note}", payload["reason"])  # once, though each of three tracks is claimed
+
+    def test_lane_option_without_an_open_track_exits_2(self):
+        self.claim(1)
+        before = self.snapshot()
+        code, payload, err = self.prepare("--lane", "docs")
+        self.assertEqual((2, None), (code, payload))
+        self.assertIn(f"lane docs has no open track in epic {self.epic}", err)
+        self.assertEqual(before, self.snapshot())
+
 
 class CloseTests(TeamBase):
     """US-5: `close` names the push of the lane branch, opens no pull request, and syncs Beads when shared."""
@@ -361,6 +412,22 @@ class CloseTests(TeamBase):
             code, result = self.close(self.entry(1, commits=(sha,)))
         self.assertEqual((0, "closed"), (code, result["tracks"][0]["action"]), result)
         self.assertEqual(["closed"], seen)
+
+    def test_failed_sync_still_names_the_push_and_exits_1(self):
+        sha = self.commit(self.worktree, "services/auth/login.py")
+        self.approve(1, sha)
+        self.config("  beads_sync: {remote: x}\n")
+        with mock.patch.object(team_beads, "sync", side_effect=team_beads.SyncConflict("bd dolt push: conflict")):
+            code, result = self.close(self.entry(1, commits=(sha,)))
+        self.assertEqual((1, "closed"), (code, result["tracks"][0]["action"]), result)
+        self.assertEqual("feat/demo-api", result["push"]["branch"])
+        self.assertIn("bd dolt push: conflict", result["warning"])
+        self.assertIn("run gin team sync", result["warning"])
+        self.assertEqual("closed", self.show(1)["status"])
+
+    def test_close_without_beads_sync_has_no_warning(self):
+        code, result = self.close(self.entry(1, "failed", cause="tests fail"))
+        self.assertEqual((0, None), (code, result["warning"]))
 
 
 if __name__ == "__main__":

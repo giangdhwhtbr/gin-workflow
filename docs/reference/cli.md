@@ -609,12 +609,14 @@ Otherwise it is `independent`.
 The reviewer route is the route `gin reviewer` gives for the planned files.
 For a `self_check` track it is computed as if one non-docs file changed, so a low model is raised to the next one.
 
-In team mode `prepare` runs one lane of the member whose git `user.email` is in `team.members`; anyone else exits 1.
+In team mode `prepare` runs one lane of the member whose git `user.email` is in `team.members`.
+When the epic has an open track, a git `user.email` outside `team.members` exits 1.
 The lane is `--lane NAME`, else the one lane of the epic in which the member holds an unexpired claim on an open track.
 Without such a lane it exits 1 with `no claimed lane in epic <epic>: run gin team ready, then gin team claim <bead>` and writes nothing.
 With two or more such lanes it exits 2 and names them and `--lane`.
 It first closes the `external:` placeholders whose lane or track merged, as `gin team deps` does.
 A host that cannot be asked is a warning in `reason`.
+So is a note of the claim about the lane branch, such as commits made after its merged pull request.
 The candidates are the lane's tracks that `gin team ready` lists for the member, and the lane's `in_progress` tracks the member holds.
 A track behind an open `external:` placeholder is left with `open_dependency`.
 Each selected track is claimed as `gin team claim <id>` claims it, which renews the lane's lease and gives the lane worktree and branch.
@@ -628,7 +630,7 @@ Every selected track is reviewed `independent` with reason `null`, and `parallel
 | Key | Value |
 |---|---|
 | `status` | `ready`, `nothing_ready`, or `in_session` |
-| `reason` | why, for `nothing_ready` and `in_session`; in team mode also the warning of a host that cannot be asked; else `null` |
+| `reason` | why, for `nothing_ready` and `in_session`; in team mode also the warnings about the host and the lane branch; else `null` |
 | `workflow_id`, `epic` | the workflow and its epic |
 | `parallel` | `true` only when the plan sets `workers.mode: parallel`, team mode is off, and every selected track has a worktree of its own |
 | `team` | in team mode `member`, `lane`, `branch`, and `worktree` of the lane run; else `null` |
@@ -652,7 +654,7 @@ Each `tracks` item holds these keys:
 
 With nothing to select, `status` is `nothing_ready` and `tracks` is `[]`.
 The `reason` is then `every track of epic <epic> is closed`, `open tracks wait on dependencies`, or `only tracks that need a person are left`.
-Without `--json`, it prints one line per selected track and per left track.
+Without `--json`, it prints one line per selected track and per left track, and with `status: ready` a line with a `reason` that is not `null`.
 
 Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
 In team mode it also exits 1 when git `user.email` is not in `team.members` or the member has no claimed lane.
@@ -703,7 +705,8 @@ A comment that cannot be posted, and any entry on the markdown backend, is a war
 
 In team mode, when this call closed at least one bead, `push` holds the lane's `worktree` and `branch` and the `command` `git -C <worktree> push -u origin <branch>`.
 `close` itself pushes nothing and opens no pull request.
-With `team.beads_sync` set, it then shares the beads as `gin team sync` does; a failed sync exits 1 after the closes and names `gin team sync`.
+With `team.beads_sync` set, it then shares the beads as `gin team sync` does.
+A failed sync is put in `warning` with `run gin team sync`, and `close` still prints the result, `push` included, and exits 1.
 
 `--json` prints one object.
 
@@ -713,10 +716,11 @@ With `team.beads_sync` set, it then shares the beads as `gin team sync` does; a 
 | `workflow_id`, `epic` | the workflow and its epic |
 | `tracks` | one item per track of the summary, with `id`, `state`, `action`, and `detail` |
 | `push` | in team mode the push of the lane branch when this call closed at least one bead; else `null` |
+| `warning` | in team mode why the beads were closed but not shared; else `null` |
 | `next` | `gin execute prepare --workflow-id <id> --json` when this call closed at least one bead, else `none` |
 
 `action` is `closed`, `already_closed`, `question_posted`, `left_in_progress`, or `refused`.
-Without `--json`, `close` prints one line per track, `<id>: <action> (<detail>)`.
+Without `--json`, `close` prints one line per track, `<id>: <action> (<detail>)`, and a last line `warning: <warning>` when `warning` is set.
 
 Exit codes: 0 when every track of the summary was handled as its state requires; 1 when it refused at least one `approved` track, or when the beads sync failed; 2 when the results file is missing, is not JSON, or fails validation, when `run_file` is missing, when the summary names another workflow or epic, names a track twice, or names a track that `run_file` does not hold, when the workflow id is unsafe, or when the tracker or the event log is unavailable. On exit 2 nothing is written.
 

@@ -247,8 +247,10 @@ def _external_waiting(root: Path) -> frozenset[str]:
     return frozenset(str(row["id"]) for row in rows or [] if _EXTERNAL.match(str(row.get("title") or "")))
 
 
-def _claim_lane(root: Path, team: TeamConfig, member: Member, bead: str) -> tuple[Path, str, list[dict[str, Any]]]:
-    """Claim the track, which renews the lane's lease; its lane worktree, branch, and missing `external:` merges."""
+def _claim_lane(root: Path, team: TeamConfig, member: Member,
+                bead: str) -> tuple[Path, str, list[dict[str, Any]], str | None]:
+    """Claim the track, which renews the lane's lease; its lane worktree, branch, missing `external:` merges, and the
+    claim's note about the lane branch."""
     try:
         made = team_beads.claim(root, team, member, bead)
         if not made.get("worktree"):
@@ -257,7 +259,7 @@ def _claim_lane(root: Path, team: TeamConfig, member: Member, bead: str) -> tupl
         missing = team_beads.deps_for(root, bead, cwd=worktree)["missing"]
     except (team_beads.SyncConflict, TeamError) as error:
         raise PrepareError(str(error), 1) from error
-    return worktree, str(made["branch"]), missing
+    return worktree, str(made["branch"]), missing, made.get("note")
 
 
 def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[dict[str, Any], int]:
@@ -298,6 +300,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     if not open_tracks:
         return {**result, "status": "nothing_ready", "reason": f"every track of epic {epic} is closed"}, 0
     late: set[str] = set()
+    warnings: list[str] = []  # team mode: what the host or the lane branch could not settle
     if team is None:
         try:
             ready = set(orchestrate._ready(root, epic))
@@ -312,7 +315,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         try:
             team_beads.deps(root, team)  # closes the placeholders of other lanes that merged
         except team_host.HostUnavailable as error:
-            result["reason"] = f"warning: cannot ask the host whether other lanes merged: {error}"
+            warnings.append(f"cannot ask the host whether other lanes merged: {error}")
         except TeamError as error:
             raise PrepareError(f"tracker unavailable: {error}", 1) from error
         open_tracks, held, late = unattended(beads, waiting=_external_waiting(root))
@@ -344,8 +347,11 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             selected.append((bead, track, answers, cycle))
     places: dict[str, tuple[Path, str]] = {}
     if team is not None:
+        # the claim runs before the read-only steps below, because the lane worktree and deps_for come from it
         for item in list(selected):
-            worktree, branch, missing = _claim_lane(root, team, member, item[0])
+            worktree, branch, missing, note = _claim_lane(root, team, member, item[0])
+            if note and note not in warnings:
+                warnings.append(note)
             if missing:  # a merge of another lane is not in the lane worktree yet
                 selected.remove(item)
                 left = _left(item[0], item[1], "open_dependency", epic)
@@ -353,11 +359,12 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             else:
                 places[item[0]] = (worktree, branch)
                 result["team"] = {"member": member.email, "lane": lane, "branch": branch, "worktree": str(worktree)}
+    warning = "; ".join(f"warning: {text}" for text in warnings) or None
     if not selected:
         waits = any(item["reason"] == "open_dependency" for item in result["left"])
         why = "open tracks wait on dependencies" if waits else "only tracks that need a person are left"
-        warning = result["reason"]
         return {**result, "status": "nothing_ready", "reason": f"{why}; {warning}" if warning else why}, 0
+    result["reason"] = warning
 
     located = workspace.locate(root)
     cache: dict[str, tuple[PlanDoc, str]] = {}
@@ -592,14 +599,15 @@ def _handle(root: Path, workflow_id: str, epic: str, entry: Mapping[str, Any], t
     return action, "; ".join(filter(None, [detail, *(f"warning: {text}" for text in warnings)]))
 
 
-def _sync_lane(root: Path) -> None:
-    """Share the closes through `bd dolt` when `team.beads_sync` is set."""
+def _sync_lane(root: Path) -> str | None:
+    """Share the closes through `bd dolt` when `team.beads_sync` is set; why they are not shared, else None."""
     try:
         team = load_team(resolve_effective_config(main_checkout(root), write=False).config.to_dict())
         if team is not None and team.beads_remote:
             team_beads.sync(root)
     except (ConfigValidationError, team_beads.SyncConflict, TeamError) as error:
-        raise PrepareError(f"the beads are closed but not shared: {error}; run gin team sync", 1) from error
+        return f"the beads are closed but not shared: {error}; run gin team sync"
+    return None
 
 
 def close(root: Path, workflow_id: str, results: Path) -> tuple[dict[str, Any], int]:
@@ -631,15 +639,16 @@ def close(root: Path, workflow_id: str, results: Path) -> tuple[dict[str, Any], 
         out.append({"id": entry["id"], "state": entry["state"], "action": action, "detail": detail})
     refused = any(item["action"] == "refused" for item in out)
     opened = any(item["action"] == "closed" for item in out)
-    push = None
+    push, warning = None, None
     if lane is not None:
-        _sync_lane(root)
+        warning = _sync_lane(root)
         if opened:  # the skill runs the push; nothing here asks the host or opens a pull request
             push = {"worktree": lane["worktree"], "branch": lane["branch"],
                     "command": f"git -C {lane['worktree']} push -u origin {lane['branch']}"}
     result = {"status": "refused" if refused else "ok", "workflow_id": workflow_id, "epic": epic, "tracks": out,
-              "push": push, "next": f"gin execute prepare --workflow-id {workflow_id} --json" if opened else "none"}
-    return result, 1 if refused else 0
+              "push": push, "warning": warning,
+              "next": f"gin execute prepare --workflow-id {workflow_id} --json" if opened else "none"}
+    return result, 1 if refused or warning else 0
 
 
 def _lines(result: Mapping[str, Any]) -> list[str]:
@@ -648,11 +657,13 @@ def _lines(result: Mapping[str, Any]) -> list[str]:
     else:
         found = [f"{track['id']}: selected, Track {track['number']}, review {track['review']['mode']}, "
                  f"{track['worktree']}" for track in result["tracks"]]
+        found += [result["reason"]] if result["reason"] else []
     return found + [f"{item['id']}: left, {item['reason']}; next: {item['next']}" for item in result["left"]]
 
 
 def _close_lines(result: Mapping[str, Any]) -> list[str]:
-    return [f"{item['id']}: {item['action']} ({item['detail']})" for item in result["tracks"]]
+    found = [f"{item['id']}: {item['action']} ({item['detail']})" for item in result["tracks"]]
+    return found + ([f"warning: {result['warning']}"] if result["warning"] else [])
 
 
 def main(argv: Sequence[str]) -> int:
