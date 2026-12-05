@@ -736,24 +736,25 @@ def _ready(root: Path, epic: str) -> list[str]:
     blocker is closed when that project has a closed `provides:<capability>` bead."""
     children = _children(root, epic)
     status = {str(child["id"]): child.get("status") for child in children}
-
-    def closed(bead: str) -> bool:
-        if bead not in status and bead.startswith("external:"):  # external:<project>:<capability>, as task ready
-            executable = tool("bd", root)
-            status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
-        if bead not in status:
-            try:
-                shown = _tracker(root, ["show", bead])
-            except OrchestrateError:
-                shown = None  # a blocker that cannot be read is open
-            record = shown[0] if isinstance(shown, list) and shown else shown
-            status[bead] = record.get("status") if isinstance(record, Mapping) else None
-        return status[bead] == "closed"
-
     return [str(child["id"]) for child in tracks_of(children) if child.get("status") == "open"
             and lane_bead(str(child.get("description") or "")) is None and all(
-                closed(str(dep.get("depends_on_id"))) for dep in child.get("dependencies") or []
+                _blocker_closed(root, str(dep.get("depends_on_id")), status) for dep in child.get("dependencies") or []
                 if dep.get("type", "blocks") == "blocks")]
+
+
+def _blocker_closed(root: Path, bead: str, status: dict[str, Any]) -> bool:
+    """Whether a blocker is closed; `status` maps the epic's children to their status and caches each blocker read."""
+    if bead not in status and bead.startswith("external:"):  # external:<project>:<capability>, as task ready
+        executable = tool("bd", root)
+        status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
+    if bead not in status:
+        try:
+            shown = _tracker(root, ["show", bead])
+        except OrchestrateError:
+            shown = None  # a blocker that cannot be read is open
+        record = shown[0] if isinstance(shown, list) and shown else shown
+        status[bead] = record.get("status") if isinstance(record, Mapping) else None
+    return status[bead] == "closed"
 
 
 def _goal(root: Path, workflow_id: str) -> str:

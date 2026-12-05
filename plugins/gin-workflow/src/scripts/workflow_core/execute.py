@@ -2,9 +2,9 @@
 workflow run on Claude Code.
 
 `prepare` decides first whether the run stays in the session (another harness, the review ledger, team mode,
-workflows disabled, or a standalone bead) and then writes nothing. Otherwise it selects the ready and `in_progress` tracks in dependency
-order, leaves out each track that waits on a person or on another track, resolves each track's route, review mode,
-reviewer route, and worktree, claims the open ones, and writes the run file."""
+workflows disabled, or a standalone bead) and then writes nothing. Otherwise it selects the ready and `in_progress`
+tracks in dependency order, leaves out each track that waits on a person or on another track, resolves each track's
+route, review mode, reviewer route, and worktree, claims the open ones, and writes the run file."""
 
 from __future__ import annotations
 
@@ -16,14 +16,13 @@ import sys
 import uuid
 from typing import Any, Mapping, Sequence
 
-from . import orchestrate, routes, tasks, workspace, worktrees
+from . import orchestrate, routes, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
 from .atomic import atomic_write_text
 from .catalog import catalog_for
 from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import WorkflowEvent
-from .executables import tool
 from .goal import HUMAN_GATE, unattended
 from .lifecycle_cli import _epic_record, _recorded_epic
 from .plan_reader import PlanDoc, read_plan, track_text
@@ -186,22 +185,6 @@ def _review(cfg: Mapping[str, Any], review: str, model: str | None, effort: str 
             "actor": f"reviewer:{HARNESS}:session-{uuid.uuid4().hex[:8]}"}
 
 
-def _closed(root: Path, bead: str, status: dict[str, Any]) -> bool:
-    """Whether a blocker is closed, by the rule `orchestrate._ready` uses: a bead outside the epic is read with one
-    `show`, and `external:<project>:<capability>` is closed once that project has shipped the capability."""
-    if bead not in status and bead.startswith("external:"):
-        executable = tool("bd", root)
-        status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
-    if bead not in status:
-        try:
-            shown = orchestrate._tracker(root, ["show", bead])
-        except orchestrate.OrchestrateError:
-            shown = None  # a blocker that cannot be read is open
-        record = shown[0] if isinstance(shown, list) and shown else shown
-        status[bead] = record.get("status") if isinstance(record, Mapping) else None
-    return status[bead] == "closed"
-
-
 def _left(bead: str, track: Mapping[str, Any], reason: str, epic: str, after: Sequence[str] = ()) -> dict[str, str]:
     if reason == "open_dependency":
         step = f"runs after {', '.join(after)}" if after else f"/gin:execute {bead}"
@@ -267,7 +250,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             gate = "human_gate" if HUMAN_GATE in (track.get("labels") or []) else "depends_on_human_gate"
             result["left"].append(_left(bead, track, gate, epic))
         elif track.get("status") != "in_progress" and bead not in ready:
-            after = [dep for dep in _blocks(track) if not _closed(root, dep, status)]
+            after = [dep for dep in _blocks(track) if not orchestrate._blocker_closed(root, dep, status)]
             result["left"].append(_left(bead, track, "open_dependency", epic, after))
         elif asked:
             result["left"].append(_left(bead, track, "question", epic))
