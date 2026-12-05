@@ -4,7 +4,11 @@ workflow run on Claude Code.
 `prepare` decides first whether the run stays in the session (another harness, the review ledger, team mode,
 workflows disabled, or a standalone bead) and then writes nothing. Otherwise it selects the ready and `in_progress`
 tracks in dependency order, leaves out each track that waits on a person or on another track, resolves each track's
-route, review mode, reviewer route, and worktree, claims the open ones, and writes the run file."""
+route, review mode, reviewer route, and worktree, claims the open ones, and writes the run file.
+
+`close` checks the summary of that run against the run file, git, and the review events, then closes each approved
+track on evidence, posts questions and learnings on the epic, and records each held track. It reads every input before
+it writes anything."""
 
 from __future__ import annotations
 
@@ -16,13 +20,14 @@ import sys
 import uuid
 from typing import Any, Mapping, Sequence
 
-from . import orchestrate, routes, workspace, worktrees
+from . import close_guard, orchestrate, routes, tasks, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
 from .atomic import atomic_write_text
 from .catalog import catalog_for
 from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
-from .events import WorkflowEvent
+from .events import EventPersistenceError, WorkflowEvent, WorkflowEventStore
+from .execute_schemas import validate_summary
 from .goal import HUMAN_GATE, unattended
 from .lifecycle_cli import _epic_record, _recorded_epic
 from .plan_reader import PlanDoc, read_plan, track_text
@@ -103,8 +108,8 @@ def _held(events: Sequence[WorkflowEvent], workflow_id: str, task_id: str) -> st
     return state if state in HELD_STATES else None
 
 
-def _answers(comments: Sequence[Any], task_id: str) -> tuple[list[dict[str, str]], bool]:
-    """The track's answered questions from the epic comments, and whether its latest question is unanswered."""
+def _thread(comments: Sequence[Any], task_id: str) -> tuple[list[dict[str, str]], str | None]:
+    """The track's answered questions from the epic comments, and its latest question when unanswered."""
     asked, answered = f"[gin question] {task_id}:", f"[gin answer] {task_id}:"
     pending: str | None = None
     found: list[dict[str, str]] = []
@@ -115,6 +120,12 @@ def _answers(comments: Sequence[Any], task_id: str) -> tuple[list[dict[str, str]
         elif text.startswith(answered):
             found.append({"question": pending or "", "answer": text[len(answered):].strip()})
             pending = None
+    return found, pending
+
+
+def _answers(comments: Sequence[Any], task_id: str) -> tuple[list[dict[str, str]], bool]:
+    """The track's answered questions, and whether its latest question is unanswered."""
+    found, pending = _thread(comments, task_id)
     return found, pending is not None
 
 
@@ -316,6 +327,219 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     return result, 0
 
 
+def _is_ancestor(path: Path, commit: str, tip: str) -> bool:
+    return orchestrate._git(path, "merge-base", "--is-ancestor", commit, tip).returncode == 0
+
+
+def _review_event(events: Sequence[WorkflowEvent], workflow_id: str, task_id: str) -> Mapping[str, Any] | None:
+    """The payload of the workflow's latest track-scope `review.completed` event of the track."""
+    # simplified: reads the events as _cycles_used does; the upgrade path is reviewer.py of gin-workflow-review-by-risk
+    found = None
+    for event in events:
+        payload = event.payload or {}
+        if (event.event_type == REVIEW_COMPLETED and event.workflow_id == workflow_id
+                and (event.task_id or payload.get("task_id")) == task_id and payload.get("scope") == "track"):
+            found = payload
+    return found
+
+
+def _refusal(path: Path, branch: str, commits: Sequence[str], review: Mapping[str, Any] | None,
+             docs_only: bool) -> str | None:
+    """Why an `approved` track may not close: a commit missing from its branch, or no approving review of them."""
+    if not commits:
+        return "no commit listed"
+    for commit in commits:
+        if not _is_ancestor(path, commit, branch):
+            return f"commit {commit} is not on {branch}"
+    if review is None or review.get("spec") != "approved" or review.get("code") != "approved":
+        return "no approved review recorded"
+    head = str(review.get("head") or "")
+    for commit in commits:
+        if not head or not _is_ancestor(path, commit, head):
+            return f"commit {commit} is newer than the approved review"
+    if review.get("mode") == "self_check" and docs_only:
+        for commit in commits:
+            shown = orchestrate._git(path, "show", "--name-only", "--format=", commit)
+            if shown.returncode or not all(is_docs(name) for name in shown.stdout.splitlines()):
+                return "self check recorded on a diff with non-docs files"
+    return None
+
+
+def _reason(entry: Mapping[str, Any], review: Mapping[str, Any]) -> str:
+    passed = [test["command"] for test in entry["tests"] if test.get("status") == "passed"]
+    actor = "self_check" if review.get("mode") == "self_check" else review.get("actor")
+    tests = f"tests {len(passed)} passed" + (f": {', '.join(passed)}" if passed else "")
+    return (f"commits {', '.join(entry['commits'])}; {tests}; spec approved, code approved; "
+            f"cycle {review.get('cycle')}; reviewer {actor}")
+
+
+def _close_bead(root: Path, bead: str, reason: str) -> str | None:
+    """Close the bead through the close guard of `gin task close`; why it did not close, else None."""
+    try:
+        argv, error = close_guard.check(root, ["close", bead, "--reason", reason], workspace.ledger_root(root))
+        if error:
+            return error
+        _tracker(root, argv)
+    except (ConfigValidationError, PrepareError) as error:
+        return f"cannot close {bead}: {error}"
+    return None
+
+
+def _post(root: Path, epic: str, text: str, seen: set[str], markdown: bool) -> str | None:
+    """Comment on the epic unless the same text is there; the warning when it cannot, else None."""
+    if markdown:
+        return f"markdown backend has no comments: {text}"
+    if text in seen:
+        return None
+    try:
+        _tracker(root, ["comments", "add", epic, text])
+    except PrepareError as error:
+        return f"not posted: {error}"
+    seen.add(text)
+    return None
+
+
+def _learn(root: Path, epic: str, bead: str, entries: Sequence[Mapping[str, Any]], seen: set[str],
+           markdown: bool) -> list[str]:
+    warnings = []
+    for entry in entries:
+        fact = str(entry.get("fact") or "").strip()
+        if not fact:
+            warnings.append("learn entry without fact is not posted")
+            continue
+        text = f"[gin learn] execute {bead}: {fact.rstrip('.')}. Evidence: {str(entry.get('evidence') or '').strip()}"
+        warning = _post(root, epic, text, seen, markdown)
+        if warning:
+            warnings.append(warning)
+    return warnings
+
+
+def _hold(root: Path, workflow_id: str, bead: str, state: str, cause: str) -> None:
+    store = WorkflowEventStore(main_checkout(root) / ".agent-workflow/runtime/events.jsonl")
+    try:
+        store.append(WorkflowEvent.create(
+            event_type=HELD, workflow_id=workflow_id, task_id=bead,
+            payload={"task_id": bead, "state": state, "cause": cause}, idempotency_key=f"{bead}:{state}:{cause}"))
+    except (EventPersistenceError, OSError) as error:
+        raise PrepareError(f"cannot write the event log: {error}", 1) from error
+
+
+def _cause(entry: Mapping[str, Any]) -> str:
+    if entry["state"] == "changes_requested":
+        return f"review cycle cap reached: {', '.join(finding['id'] for finding in entry['open_findings'])}"
+    return str((entry["cause"] if entry["state"] == "failed" else entry["blocker"]) or "no cause given")
+
+
+def _read_json(path: Path, what: str) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise PrepareError(f"cannot read {what} {path}: {error}", 2) from error
+    except ValueError as error:
+        raise PrepareError(f"{what} {path} is not JSON: {error}", 2) from error
+
+
+def _preflight(root: Path, workflow_id: str,
+               results: Path) -> tuple[Mapping[str, Any], dict[str, Mapping[str, Any]], dict[str, bool]]:
+    """Read and check every input without writing: the summary, the run file's tracks, and which beads are closed."""
+    checkout = main_checkout(root)
+    # `prepare` prints `results_file` relative to the main checkout
+    summary = _read_json(results if results.is_absolute() or results.exists() else checkout / results, "results file")
+    try:
+        validate_summary(summary)
+    except ValueError as error:
+        raise PrepareError(f"invalid summary: {error}", 2) from error
+    run = _read_json(checkout / f"{RUNTIME}/{workflow_id}.run.json", "run file")
+    if not isinstance(run, Mapping):
+        raise PrepareError("run file is not an object", 2)
+    tracks = {str(item.get("id")): item for item in run.get("tracks") or [] if isinstance(item, Mapping)}
+    if summary["workflow_id"] != workflow_id:
+        raise PrepareError(f"summary is for workflow {summary['workflow_id']}, not {workflow_id}", 2)
+    if summary["epic"] != run.get("epic"):
+        raise PrepareError(f"summary epic {summary['epic']} is not the epic of the run file", 2)
+    ids = [entry["id"] for entry in summary["tracks"]]
+    if len(set(ids)) != len(ids):
+        raise PrepareError("summary names a track twice", 2)
+    for bead in ids:
+        if bead not in tracks:
+            raise PrepareError(f"summary names {bead}, which the run file does not hold", 2)
+    closed = {}
+    for bead in ids:
+        try:
+            shown = orchestrate._tracker(root, ["show", bead])
+        except orchestrate.OrchestrateError as error:
+            raise PrepareError(f"tracker unavailable: {error}", 2) from error
+        record = shown[0] if isinstance(shown, list) and shown else shown
+        closed[bead] = isinstance(record, Mapping) and record.get("status") == "closed"
+    return summary, tracks, closed
+
+
+def _handle(root: Path, workflow_id: str, epic: str, entry: Mapping[str, Any], track: Mapping[str, Any],
+            events: Sequence[WorkflowEvent], comments: Sequence[Any], seen: set[str],
+            markdown: bool) -> tuple[str, str]:
+    """The action taken on one open track of the summary, and its detail."""
+    bead, state = entry["id"], entry["state"]
+    action, detail = "left_in_progress", ""
+    if state == "approved":
+        review = _review_event(events, workflow_id, bead)
+        docs_only = (track.get("review") or {}).get("reason") == "docs_only"
+        why = _refusal(Path(track["worktree"]), str(track["branch"]), entry["commits"], review, docs_only)
+        if why is None:
+            detail = _reason(entry, review or {})
+            why = _close_bead(root, bead, detail)
+        action, detail = ("closed", detail) if why is None else ("refused", why)
+    elif state == "needs_clarification":
+        question = str(entry["question"] or "").strip()
+        if not question:
+            detail = "needs_clarification without a question"
+        elif markdown:
+            detail = f"question: {question}"
+        elif _thread(comments, bead)[1] == question:
+            detail = "the question is already open"
+        else:
+            warning = _post(root, epic, f"[gin question] {bead}: {question}", set(), markdown)
+            action, detail = ("left_in_progress", warning) if warning else ("question_posted", question)
+    else:
+        detail = _cause(entry)
+        _hold(root, workflow_id, bead, state, detail)
+    warnings = _learn(root, epic, bead, entry["learn"], seen, markdown)
+    return action, "; ".join(filter(None, [detail, *(f"warning: {text}" for text in warnings)]))
+
+
+def close(root: Path, workflow_id: str, results: Path) -> tuple[dict[str, Any], int]:
+    """Handle each track of the summary as its state requires. Every input is read before anything is written."""
+    if not _SAFE_WORKFLOW_ID.fullmatch(workflow_id):
+        raise PrepareError(f"unsafe path characters in workflow id '{workflow_id}'", 2)
+    summary, tracks, closed = _preflight(root, workflow_id, results)
+    epic = summary["epic"]
+    try:
+        markdown = tasks.backend(root) == "markdown"
+        events = orchestrate._events(root)
+    except (ConfigValidationError, orchestrate.OrchestrateError) as error:
+        raise PrepareError(f"tracker unavailable: {error}", 2) from error
+    comments: Sequence[Any] = []
+    if not markdown:
+        record, cause = _epic_record(root, epic, comments=True)
+        if cause:
+            raise PrepareError(f"tracker unavailable: {cause}", 2)
+        comments = (record or {}).get("comments") or []
+    seen = {str(comment.get("text") or "").strip() for comment in comments if isinstance(comment, Mapping)}
+
+    out: list[dict[str, str]] = []
+    for entry in summary["tracks"]:
+        if closed[entry["id"]]:
+            action, detail = "already_closed", "the bead is already closed"
+        else:
+            action, detail = _handle(root, workflow_id, epic, entry, tracks[entry["id"]], events, comments, seen,
+                                     markdown)
+        out.append({"id": entry["id"], "state": entry["state"], "action": action, "detail": detail})
+    refused = any(item["action"] == "refused" for item in out)
+    opened = any(item["action"] == "closed" for item in out)
+    result = {"status": "refused" if refused else "ok", "workflow_id": workflow_id, "epic": epic, "tracks": out,
+              "push": None, "next": f"gin execute prepare --workflow-id {workflow_id} --json" if opened else "none"}
+    return result, 1 if refused else 0
+
+
 def _lines(result: Mapping[str, Any]) -> list[str]:
     if result["status"] != "ready":
         found = [f"{result['status']}: {result['reason']}"]
@@ -323,6 +547,10 @@ def _lines(result: Mapping[str, Any]) -> list[str]:
         found = [f"{track['id']}: selected, Track {track['number']}, review {track['review']['mode']}, "
                  f"{track['worktree']}" for track in result["tracks"]]
     return found + [f"{item['id']}: left, {item['reason']}; next: {item['next']}" for item in result["left"]]
+
+
+def _close_lines(result: Mapping[str, Any]) -> list[str]:
+    return [f"{item['id']}: {item['action']} ({item['detail']})" for item in result["tracks"]]
 
 
 def main(argv: Sequence[str]) -> int:
@@ -333,12 +561,21 @@ def main(argv: Sequence[str]) -> int:
     prepare_parser.add_argument("--json", action="store_true")
     prepare_parser.add_argument("--lane")
     prepare_parser.add_argument("--repository", type=Path, default=None)
+    close_parser = commands.add_parser("close")
+    close_parser.add_argument("--workflow-id", required=True)
+    close_parser.add_argument("--results", type=Path, required=True)
+    close_parser.add_argument("--json", action="store_true")
+    close_parser.add_argument("--repository", type=Path, default=None)
     try:
         args = parser.parse_args(list(argv))
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
     try:
         root = workspace.repository_root(args.repository)
+        if args.command == "close":
+            result, code = close(root, args.workflow_id, args.results)
+            print(json.dumps(result, indent=2) if args.json else "\n".join(_close_lines(result)))
+            return code
         result, code = prepare(root, args.workflow_id, lane=args.lane)
     except workspace.WorkspaceError as error:
         print(f"error: {error}", file=sys.stderr)

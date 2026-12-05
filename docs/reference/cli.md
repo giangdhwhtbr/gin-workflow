@@ -551,6 +551,7 @@ Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is un
 
 ```
 gin execute prepare --workflow-id ID [--json] [--lane NAME] [--repository PATH]
+gin execute close --workflow-id ID --results FILE [--json] [--repository PATH]
 ```
 
 `prepare` selects the tracks of the epic recorded by `orchestration-ready` that one Claude Code workflow run can finish, and claims them.
@@ -628,6 +629,64 @@ The `reason` is then `every track of epic <epic> is closed`, `open tracks wait o
 Without `--json`, it prints one line per selected track and per left track.
 
 Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+
+### `gin execute close`
+
+`close` reads the summary that one workflow run returned, in `--results` (the `results_file` of `prepare`), and handles each track as its state requires.
+It reads the branch, worktree, planned files, and review reason of each track from `run_file`, because the summary carries no path.
+A relative `--results` path is read from the current folder when the file is there, else from the main checkout.
+Before it writes anything, it reads the summary, `run_file`, the event log, and the tracker.
+The summary must match the output schema of the execute workflow, name this workflow and its epic, and name each track once.
+Each track must be in `run_file`.
+
+A bead that is already closed is reported as `already_closed` and skipped before any check, so a second call with the same summary writes nothing.
+For every other track the state decides:
+
+| State | What `close` does |
+|---|---|
+| `approved` | closes the bead when both checks below hold, else refuses |
+| `needs_clarification` | posts `[gin question] <id>: <question>` on the epic, unless the same question is still open; the bead stays `in_progress` |
+| `changes_requested`, `failed`, `blocked` | the bead stays `in_progress`; `detail` is `review cycle cap reached: <finding ids>`, the summary's `cause`, or its `blocker` |
+
+On the markdown backend a question is not posted as a comment.
+It is returned in `detail` and printed in the text output.
+
+An `approved` track is closed only when both checks hold.
+The first check is git, in the repository of the track's worktree.
+The summary must list at least one commit, and each commit must be an ancestor of the track's branch.
+The refusal is `no commit listed` or `commit <sha> is not on <branch>`.
+The second check is the review.
+The latest `review.completed` event of the workflow for this track with `scope: track` must have `spec` and `code` both `approved`.
+Each listed commit must be an ancestor of, or equal to, the `head` of that event.
+When the event is a `self_check` and the track's `review.reason` in `run_file` is `docs_only`, every file of the listed commits must also be documentation.
+The refusal is `no approved review recorded`, `commit <sha> is newer than the approved review`, or `self check recorded on a diff with non-docs files`.
+
+A refused track stays `in_progress`, and the other tracks of the summary are still handled.
+The bead is closed as `gin task close` closes it, so the review ledger guard applies; a guard refusal is a refusal of the track.
+The close reason is `commits <sha, ...>; tests <n> passed: <commands>; spec approved, code approved; cycle <n>; reviewer <actor>`.
+The cycle and the actor come from the review event, not from the summary, and a self check has `self_check` in place of the actor.
+
+For a track in `changes_requested`, `failed`, or `blocked`, `close` appends one `execute.held` event with the payload `task_id`, `state`, and `cause`, and the `idempotency_key` `<id>:<state>:<cause>`.
+The next `prepare` leaves that track out with the reason of its state, so the same hold is never recorded twice.
+
+Each `learn` entry of every open track is posted on the epic as `[gin learn] execute <id>: <fact>. Evidence: <evidence>`.
+An entry without a `fact` is not posted, and a text already on the epic is not posted again.
+A comment that cannot be posted, and any entry on the markdown backend, is a warning at the end of `detail`.
+
+`--json` prints one object.
+
+| Key | Value |
+|---|---|
+| `status` | `ok`, or `refused` when at least one `approved` track was refused |
+| `workflow_id`, `epic` | the workflow and its epic |
+| `tracks` | one item per track of the summary, with `id`, `state`, `action`, and `detail` |
+| `push` | `null` |
+| `next` | `gin execute prepare --workflow-id <id> --json` when this call closed at least one bead, else `none` |
+
+`action` is `closed`, `already_closed`, `question_posted`, `left_in_progress`, or `refused`.
+Without `--json`, `close` prints one line per track, `<id>: <action> (<detail>)`.
+
+Exit codes: 0 when every track of the summary was handled as its state requires; 1 when it refused at least one `approved` track; 2 when the results file is missing, is not JSON, or fails validation, when `run_file` is missing, when the summary names another workflow or epic, names a track twice, or names a track that `run_file` does not hold, when the workflow id is unsafe, or when the tracker or the event log is unavailable. On exit 2 nothing is written.
 
 ## `gin commit`
 
