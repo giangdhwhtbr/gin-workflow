@@ -284,7 +284,7 @@ def doctor_report(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> di
         "beads_remote": f"run `bd dolt remote add origin {team.beads_remote}` and `gin team sync`",
     }
     report: dict[str, Any] = {"checks": checks, "actions": [fixes[name] for name, ok in checks.items() if not ok]}
-    notes = host.doctor_notes() + single_holder_notes(team)
+    notes = host.doctor_notes() + [text for ok, text in extra.values() if ok and text] + single_holder_notes(team)
     if notes:
         report["note"] = "; ".join(notes)
     return report

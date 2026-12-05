@@ -200,9 +200,9 @@ class Gitea:
             instance = found[0]
         login = f"gt auth login --host {instance}"
         status = _ran([executable, "auth", "status", "--host", instance], root)
-        checks["host_login"] = (bool(status and status.returncode == 0), login)
-        if not checks["host_login"][0]:
-            return checks
+        if not (status and status.returncode == 0):
+            return {**checks, "host_login": (False, login)}
+        checks["host_login"] = (True, "")
         answer = _ran([executable, "api", "--host", instance, "version"], root)
         try:
             version = json.loads(answer.stdout)["version"] if answer and answer.returncode == 0 else ""
@@ -211,9 +211,13 @@ class Gitea:
         major = re.match(r"\d+", version if isinstance(version, str) else "")
         if not major:
             checks["server_version"] = (False, f"could not read the Gitea version of {instance}; check the instance URL and run `{login}`")
+        elif int(major.group()) == 1:                   # Gitea 1.27 was followed by 28.0: a note, gt mostly works on 1.x
+            checks["server_version"] = (True, f"{instance} runs Gitea {version}, a release before Gitea {_MIN_SERVER}, "
+                                              "the oldest gt documents; upgrade the instance if a gt call fails")
+        elif int(major.group()) < _MIN_SERVER:
+            checks["server_version"] = (False, f"{instance} runs Gitea {version}; gt needs Gitea {_MIN_SERVER} or later: upgrade the instance")
         else:
-            checks["server_version"] = (int(major.group()) >= _MIN_SERVER,
-                                        f"{instance} runs Gitea {version}; gt needs Gitea {_MIN_SERVER} or later: upgrade the instance")
+            checks["server_version"] = (True, "")
         return checks
 
     def doctor_notes(self) -> list[str]:

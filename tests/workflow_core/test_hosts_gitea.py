@@ -286,7 +286,7 @@ class TestDoctor(GiteaCase):
                           "host_login": (False, f"gt auth login --host {BASE}")}, checks)
 
     def test_server_older_than_gitea_28_fails_and_28_passes(self):
-        for version, ok in (("27.1.0", False), ("1.22.0", False), ("28.0.0", True), ("29.0.0+dev-160-g55186ca39b", True)):
+        for version, ok in (("27.1.0", False), ("28.0.0", True), ("29.0.0+dev-160-g55186ca39b", True)):
             with self.subTest(version):
                 self.gitea_gt(version=version)
                 checks = self.checks()
@@ -294,6 +294,22 @@ class TestDoctor(GiteaCase):
                                                     checks["server_version"][0]))
                 if not ok:
                     self.assertIn(f"{BASE} runs Gitea {version}", checks["server_version"][1])
+
+    def test_a_gitea_1_x_server_passes_with_a_note(self):
+        for version in ("1.27.3", "1.22.0"):
+            with self.subTest(version):
+                self.gitea_gt(version=version)
+                ok, note = self.checks()["server_version"]
+                self.assertTrue(ok)
+                self.assertIn(f"{BASE} runs Gitea {version}, a release before Gitea 28", note)
+
+    def test_setup_doctor_shows_the_gitea_1_x_note_and_no_action(self):
+        self.gitea_gt(version="1.27.3")
+        result = run_cli(self.root, "setup", "doctor", "--format", "json", env=self.env)
+        detail = json.loads(result.stdout)["checks_details"]["team"]
+        self.assertTrue(detail["checks"]["server_version"], detail)
+        self.assertIn(f"{BASE} runs Gitea 1.27.3", detail["note"])
+        self.assertFalse(any("Gitea" in action for action in detail["actions"]), detail["actions"])
 
     def test_an_unreadable_server_version_fails_with_a_fix(self):
         self.gt([{"argv": ["--version"], "stdout": VERSION}, {"argv": ["auth", "status"], "exit": 0},

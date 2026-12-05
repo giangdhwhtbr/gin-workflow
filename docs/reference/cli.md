@@ -329,7 +329,7 @@ Opt-in team mode, active when the configuration has a `team:` section.
 
 Exit codes: 0 ok; 1 findings, rejection, or sync conflict; 2 usage, configuration, or host error.
 
-`gin setup doctor` checks the host CLI and its login for every host (`host_cli`, with the fix `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, or `aws configure` or `aws sso login`). On `gitea` it also checks that `gt` is Gitea's CLI (`gitea_cli`), that it is logged in to the instance of `origin` (`host_login`), and that the instance runs Gitea 28 or later (`server_version`). On `codecommit` it adds a note that CodeCommit does not enforce code owners and an approval rule template is needed ([guide](../guides/team.md#aws-codecommit)).
+`gin setup doctor` checks the host CLI and its login for every host (`host_cli`, with the fix `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, or `aws configure` or `aws sso login`). On `gitea` it also checks that `gt` is Gitea's CLI (`gitea_cli`), that it is logged in to the instance of `origin` (`host_login`), and that the instance runs Gitea 28 or later (`server_version`; Gitea 1.x passes with a note). On `codecommit` it adds a note that CodeCommit does not enforce code owners and an approval rule template is needed ([guide](../guides/team.md#aws-codecommit)).
 
 ## `gin milestone`
 

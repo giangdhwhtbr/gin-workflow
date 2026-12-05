@@ -150,7 +150,7 @@ For an instance behind an access proxy, `gt auth login` also takes `--header` an
 
 - `gt` on `PATH` is Gitea's CLI. Graphite also names its CLI `gt`, and the check tells them apart by the output of `gt --version`.
 - `gt` is logged in to the instance of `origin`. An https remote names the instance. For an SSH remote, gin looks for the logged-in instance with the same host name; with several matches, log in to one only or use an https remote.
-- The instance runs Gitea 28 or later.
+- The instance runs Gitea 28 or later, the oldest release `gt` documents. Gitea 1.x, the release line before 28, passes with a note instead of failing.
 
 Two limits apply. gin identifies a Gitea repository by host, owner, and repository name, so do not run two Gitea instances on one host with the same repository paths. `gin team deps` and `gin specs trace` scan the newest 500 pull requests and at most 100 search hits.
 

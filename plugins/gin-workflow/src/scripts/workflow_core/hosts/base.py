@@ -34,5 +34,5 @@ class HostAdapter(Protocol):
     def merged_with_text(self, text: str, cwd: Path) -> list[PrInfo]: ...
     def pr_for_branch(self, branch: str, cwd: Path) -> PrInfo | None: ...   # newest PR of any state
     def repo_id(self, location: str, *, pr: bool = False) -> str: ...      # remote or PR URL -> comparable id
-    def doctor_checks(self, root: Path) -> dict[str, tuple[bool, str]]: ...  # extra check name -> (ok, fix)
+    def doctor_checks(self, root: Path) -> dict[str, tuple[bool, str]]: ...  # extra check name -> (ok, fix); a passing check's text is a note
     def doctor_notes(self) -> list[str]: ...
