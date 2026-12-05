@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from team_fixtures import init_beads  # noqa: E402
 from test_orchestrate import PLAN_PATH, git, make_template  # noqa: E402
 from workflow_core import execute, lifecycle_cli, orchestrate  # noqa: E402
+from workflow_core.configuration import require_yaml  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
 
@@ -147,6 +148,15 @@ class Base(unittest.TestCase):
         git(self.root, "worktree", "add", "-q", "-b", f"feat/demo-t{number}", str(path), "feat/demo")
         return path
 
+    def route(self, number: int, model: str, effort: str) -> None:
+        """Give track `number` another resolved route in the assignment manifest."""
+        yaml, path = require_yaml(), self.root / f".agent-workflow/runtime/assignments/{WORKFLOW}.yaml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for item in [*data["assignments"], data["tracks"][self.ids[number]]]:
+            if item.get("task_id", self.ids[number]) == self.ids[number]:
+                item["resolved"] = {**item["resolved"], "model": model, "effort": effort}
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
     def config(self, text: str) -> None:
         with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as config:
             config.write(text)
@@ -255,6 +265,15 @@ class Shared:
         review = self.by_number(self.ready())[3]["review"]
         self.assertEqual(("sonnet", "low"), (review["model"], review["effort"]))
 
+    def test_independent_track_gets_the_raised_reviewer_route(self):
+        self.route(1, "haiku", "medium")
+        tracks = self.by_number(self.ready())
+        self.assertEqual({"model": "haiku", "effort": "medium"},
+                         {key: tracks[1]["developer"][key] for key in ("model", "effort")})
+        review = tracks[1]["review"]
+        self.assertEqual(("independent", None, "sonnet", "medium"),
+                         (review["mode"], review["reason"], review["model"], review["effort"]))
+
     def test_self_check_track_carries_the_raised_reviewer_route(self):
         review = self.by_number(self.ready())[2]["review"]
         self.assertEqual(("sonnet", "medium"), (review["model"], review["effort"]))
@@ -314,6 +333,41 @@ class Shared:
         self.config("  run_at: track\n")
         entry = self.by_number(self.ready())[1]
         self.assertEqual(("track", ["python3 -m pytest", "ruff check ."]), (entry["run_at"], entry["validation"]))
+
+    def test_open_dependency_names_only_open_blockers(self):
+        outside = self.tracker("create", "Outside", "--type", "task")
+        outside = (outside[0] if isinstance(outside, list) else outside)["id"]
+        self.tracker("close", outside, "--reason", "done")
+        self.tracker("dep", "add", self.ids[6], outside)
+        item = self.left(self.ready())[self.ids[6]]
+        self.assertEqual(("open_dependency", f"runs after {self.ids[1]}"), (item["reason"], item["next"]))
+
+    def test_open_dependency_without_an_open_blocker_names_gin_execute(self):
+        self.close(1)
+        self.tracker("update", self.ids[6], "--status", "deferred")
+        item = self.left(self.ready())[self.ids[6]]
+        self.assertEqual(("open_dependency", f"/gin:execute {self.ids[6]}"), (item["reason"], item["next"]))
+
+    def test_standalone_bead_runs_in_the_session(self):
+        bead = self.tracker("create", "Solo fix", "--type", "task")
+        bead = (bead[0] if isinstance(bead, list) else bead)["id"]
+        self.assertEqual(0, self.quiet_record(bead))
+        shown = self.tracker("show", bead)
+        status = (shown[0] if isinstance(shown, list) else shown)["status"]  # the gate starts the bead on Beads
+        before = len(self.all_events())
+        code, out, err = self.run_cli("--json", "--workflow-id", "solo")
+        payload = json.loads(out)
+        self.assertEqual((0, "in_session", "a standalone bead runs in the session", [], []),
+                         (code, payload["status"], payload["reason"], payload["tracks"], payload["left"]))
+        shown = self.tracker("show", bead)
+        self.assertEqual(status, (shown[0] if isinstance(shown, list) else shown)["status"])
+        self.assertEqual(before, len(self.all_events()))
+        self.assertFalse((self.root / payload["run_file"]).exists())
+
+    def quiet_record(self, bead: str) -> int:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return lifecycle_cli.main(["record", "orchestration-ready", "--workflow-id", "solo", "--epic", bead,
+                                       "--evidence", bead, "--actor", "t@t", "--repository", str(self.root)])
 
     def test_held_track_is_left_for_the_in_session_loop(self):
         for number, state in ((1, "failed"), (2, "blocked"), (3, "changes_requested")):
@@ -443,12 +497,10 @@ class Shared:
             return json.loads(out.getvalue())
 
         before_state, before_check = state(), check()
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_DISABLE_WORKFLOWS": "1"}):
-            self.prepare()
+        self.ready()
         self.assertEqual((before_state, before_check), (state(), check()))
-        self.assertEqual(["status", "workflow_id", "epic", "tracks", "dependencies_added", "manifest", "worktrees",
-                          "branch", "gate", "diagnostics", "warnings", "goal", "next"],
-                         list(orchestrate._empty(WORKFLOW)))
+        self.assertEqual(["branch", "dependencies_added", "diagnostics", "epic", "gate", "goal", "manifest", "next",
+                          "status", "tracks", "warnings", "workflow_id", "worktrees"], list(before_check))
 
 
 class MarkdownTests(Shared, Base):

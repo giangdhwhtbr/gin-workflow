@@ -1,8 +1,8 @@
 """`gin execute prepare`: select and claim the epic's tracks that need no person, and print the input of one
 workflow run on Claude Code.
 
-`prepare` decides first whether the run stays in the session (another harness, the review ledger, team mode, or
-workflows disabled) and then writes nothing. Otherwise it selects the ready and `in_progress` tracks in dependency
+`prepare` decides first whether the run stays in the session (another harness, the review ledger, team mode,
+workflows disabled, or a standalone bead) and then writes nothing. Otherwise it selects the ready and `in_progress` tracks in dependency
 order, leaves out each track that waits on a person or on another track, resolves each track's route, review mode,
 reviewer route, and worktree, claims the open ones, and writes the run file."""
 
@@ -16,13 +16,14 @@ import sys
 import uuid
 from typing import Any, Mapping, Sequence
 
-from . import orchestrate, routes, workspace, worktrees
+from . import orchestrate, routes, tasks, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
 from .atomic import atomic_write_text
 from .catalog import catalog_for
 from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import WorkflowEvent
+from .executables import tool
 from .goal import HUMAN_GATE, unattended
 from .lifecycle_cli import _epic_record, _recorded_epic
 from .plan_reader import PlanDoc, read_plan, track_text
@@ -185,9 +186,25 @@ def _review(cfg: Mapping[str, Any], review: str, model: str | None, effort: str 
             "actor": f"reviewer:{HARNESS}:session-{uuid.uuid4().hex[:8]}"}
 
 
+def _closed(root: Path, bead: str, status: dict[str, Any]) -> bool:
+    """Whether a blocker is closed, by the rule `orchestrate._ready` uses: a bead outside the epic is read with one
+    `show`, and `external:<project>:<capability>` is closed once that project has shipped the capability."""
+    if bead not in status and bead.startswith("external:"):
+        executable = tool("bd", root)
+        status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
+    if bead not in status:
+        try:
+            shown = orchestrate._tracker(root, ["show", bead])
+        except orchestrate.OrchestrateError:
+            shown = None  # a blocker that cannot be read is open
+        record = shown[0] if isinstance(shown, list) and shown else shown
+        status[bead] = record.get("status") if isinstance(record, Mapping) else None
+    return status[bead] == "closed"
+
+
 def _left(bead: str, track: Mapping[str, Any], reason: str, epic: str, after: Sequence[str] = ()) -> dict[str, str]:
     if reason == "open_dependency":
-        step = f"runs after {', '.join(after)}"
+        step = f"runs after {', '.join(after)}" if after else f"/gin:execute {bead}"
     elif reason == "question":
         step = f'answer with gin task comment {epic} "[gin answer] {bead}: ..."'
     else:
@@ -225,26 +242,22 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     if reason:
         return {**result, "status": "in_session", "reason": reason}, 0
 
-    beads = tracks_of(list(_tracker(root, ["list", "--parent", epic, "--all", "--limit", "0"])))
-    standalone = not beads
-    if standalone:
-        shown = _tracker(root, ["show", epic])
-        beads = [dict(shown[0] if isinstance(shown, list) else shown, dependencies=[])]
+    children = list(_tracker(root, ["list", "--parent", epic, "--all", "--limit", "0"]))
+    beads = tracks_of(children)
+    if not beads:  # a standalone bead has no plan track and no route in a manifest
+        return {**result, "status": "in_session", "reason": "a standalone bead runs in the session"}, 0
     open_tracks, held, _ = unattended(beads)
     if not open_tracks:
         return {**result, "status": "nothing_ready", "reason": f"every track of epic {epic} is closed"}, 0
-    if standalone:  # simplified: a standalone bead's blockers outside the epic are not read
-        ready = {epic} if beads[0].get("status") == "open" else set()
-    else:
-        try:
-            ready = set(orchestrate._ready(root, epic))
-        except orchestrate.OrchestrateError as error:
-            raise PrepareError(str(error), 1) from error
+    try:
+        ready = set(orchestrate._ready(root, epic))
+    except orchestrate.OrchestrateError as error:
+        raise PrepareError(str(error), 1) from error
     record, cause = _epic_record(root, epic, comments=True)
     if cause:
         raise PrepareError(f"tracker unavailable: {cause}", 1)
     comments = (record or {}).get("comments") or []
-    closed = {str(bead["id"]) for bead in beads if bead.get("status") == "closed"}
+    status = {str(child["id"]): child.get("status") for child in children}
 
     selected: list[tuple[str, Mapping[str, Any], list[dict[str, str]], int]] = []
     for bead, track in open_tracks.items():
@@ -254,7 +267,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             gate = "human_gate" if HUMAN_GATE in (track.get("labels") or []) else "depends_on_human_gate"
             result["left"].append(_left(bead, track, gate, epic))
         elif track.get("status") != "in_progress" and bead not in ready:
-            after = [dep for dep in _blocks(track) if dep not in closed]
+            after = [dep for dep in _blocks(track) if not _closed(root, dep, status)]
             result["left"].append(_left(bead, track, "open_dependency", epic, after))
         elif asked:
             result["left"].append(_left(bead, track, "question", epic))
@@ -294,6 +307,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             "developer": None, "review": None, "max_cycles": settings.max_cycles,
             "validation": list(settings.verify_commands.values()) if settings.run_at == "track" else [],
             "run_at": settings.run_at, "answers": answers, "_cycle": cycle})
+    # simplified: a later track without a route exits 2 after the earlier tracks' route.dispatched events were appended
     for entry in result["tracks"]:
         route, code = routes.dispatch(root, workflow_id, entry["id"])
         if code:

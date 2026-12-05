@@ -563,10 +563,10 @@ It also happens in team mode, or when `CLAUDE_CODE_DISABLE_WORKFLOWS` is set to 
 The last case is `"disableWorkflows": true` in one of three files.
 These are `settings.json` under `$CLAUDE_CONFIG_DIR` (default `~/.claude`), and `.claude/settings.json` and `.claude/settings.local.json` of the main checkout.
 A settings file that cannot be read is skipped.
+A standalone bead, recorded as its own epic, also runs in the session, with the reason `a standalone bead runs in the session`.
 
 A track is a candidate when it is `in_progress`, or when it is open and every bead that blocks it is closed.
 Prep beads, lane beads, and `external:` placeholders are never tracks.
-A standalone bead is its own single track.
 The selected tracks come in dependency order.
 Each open track that is not selected goes to `left` with a `reason` and a `next` step:
 
@@ -574,7 +574,7 @@ Each open track that is not selected goes to `left` with a `reason` and a `next`
 |---|---|---|
 | `human_gate` | it is labelled `human-gate` | `/gin:execute <id>` |
 | `depends_on_human_gate` | it depends on such a track | `/gin:execute <id>` |
-| `open_dependency` | a bead that blocks it is still open | `runs after <ids>` |
+| `open_dependency` | a bead that blocks it is still open, or the track is neither `open` nor `in_progress` | `runs after <ids>` with the open blockers; `/gin:execute <id>` when none is open |
 | `question` | its latest `[gin question] <id>:` epic comment has no newer `[gin answer] <id>:` comment | `answer with gin task comment <epic> "[gin answer] <id>: ..."` |
 | `review_cap` | its next review cycle would pass `routing.review.max_cycles` | `/gin:execute <id>` |
 | `failed`, `blocked`, `changes_requested` | its latest `execute.held` event in the workflow names that state | `/gin:execute <id>` |
@@ -627,7 +627,7 @@ With nothing to select, `status` is `nothing_ready` and `tracks` is `[]`.
 The `reason` is then `every track of epic <epic> is closed`, `open tracks wait on dependencies`, or `only tracks that need a person are left`.
 Without `--json`, it prints one line per selected track and per left track.
 
-Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, a claim is refused, or a track without a worktree has no feature branch; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
 
 ## `gin commit`
 
