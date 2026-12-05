@@ -311,6 +311,28 @@ class TestDoctor(GiteaCase):
         self.assertIn(f"{BASE} runs Gitea 1.27.3", detail["note"])
         self.assertFalse(any("Gitea" in action for action in detail["actions"]), detail["actions"])
 
+    def team_doctor(self) -> dict:
+        result = run_cli(self.root, "setup", "doctor", "--format", "json", env=self.env)
+        return json.loads(result.stdout)["checks_details"]["team"]
+
+    def test_host_cli_checks_only_the_origin_instance(self):
+        self.gt([{"argv": ["--version"], "stdout": VERSION},
+                 {"argv": ["auth", "status"], "exit": 1,
+                  "stderr": "Error: 1 of 2 credentials cannot authenticate; set GITEA_INSTANCE_URL"},
+                 {"argv": ["auth", "status", "--host", BASE]},
+                 {"argv": ["api", "--host", BASE, "version"], "stdout": {"version": "28.0.0"}}])
+        detail = self.team_doctor()
+        self.assertTrue(detail["checks"]["host_cli"], detail)
+        self.assertNotIn(["gt", "auth", "status"], calls(self.bin))
+
+    def test_a_failing_sign_in_with_gt_installed_names_the_check_not_an_install(self):
+        self.gitea_gt(login=False)
+        detail = self.team_doctor()
+        self.assertFalse(detail["checks"]["host_cli"])
+        fix = next(action for action in detail["actions"] if "fails" in action)
+        self.assertTrue(fix.startswith(f"`gt auth status --host {BASE}` fails: run it to see why"), fix)
+        self.assertFalse(any(action.startswith("install gt") for action in detail["actions"]), detail["actions"])
+
     def test_an_unreadable_server_version_fails_with_a_fix(self):
         self.gt([{"argv": ["--version"], "stdout": VERSION}, {"argv": ["auth", "status"], "exit": 0},
                  {"argv": ["api"], "stdout": "<html>"}])

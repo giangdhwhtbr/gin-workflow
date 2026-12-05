@@ -89,7 +89,9 @@ class Gitea:
     ci_unsupported: str = ""
 
     def auth_check_argv(self, root: Path) -> list[str]:
-        return [self.executable, "auth", "status"]
+        """Scoped to the instance of an http(s) origin: unscoped, one broken credential of any other instance (a
+        `GITEA_TOKEN` without `GITEA_INSTANCE_URL`) fails the command."""
+        return [self.executable, "auth", "status", *self._origin(root)[0]]
 
     def _gt(self, argv: list[str], cwd: Path, instance: str = _INSTANCE) -> Any:
         try:

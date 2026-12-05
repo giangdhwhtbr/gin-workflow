@@ -253,9 +253,10 @@ def doctor_report(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> di
 
     host = adapter(team.host)
     extra = host.doctor_checks(root)
+    sign_in = host.auth_check_argv(root)
     checks: dict[str, bool] = {
         "member": current_member(root, team) is not None,
-        "host_cli": _ok(host.auth_check_argv(root), root),
+        "host_cli": _ok(sign_in, root),
         **{name: ok for name, (ok, _) in extra.items()},
         "codeowners": not codeowners_drift(root, team, config),
         "gate_policy": not gate_policy_gap(team),
@@ -274,7 +275,8 @@ def doctor_report(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> di
                 ["git", "ls-remote", "--heads", team.beads_remote[4:]], root)
     fixes = {
         "member": "add your git user.email to team.members, or fix `git config user.email`",
-        "host_cli": f"install {host.executable} and run `{host.login_fix}`",
+        "host_cli": (f"`{' '.join(sign_in)}` fails: run it to see why; when it is not logged in, run `{host.login_fix}`"
+                     if tool(host.executable, root) else f"install {host.executable} and run `{host.login_fix}`"),
         **{name: fix for name, (_, fix) in extra.items()},
         "codeowners": "run `gin team init` and commit the result",
         "gate_policy": "set team.approvals.<gate> to a role list or area_lead "
