@@ -32,6 +32,7 @@ class Member:
     roles: tuple[str, ...]
     login: str
     aws_identity: str = ""
+    agent: bool = False
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,8 @@ def load_team(config: Mapping[str, Any]) -> TeamConfig | None:
     if not isinstance(raw, Mapping):
         return None
     members = {str(email).strip().lower(): Member(str(email).strip().lower(), tuple(spec.get("roles", ())),
-                                                 str(spec.get("login", "")), str(spec.get("aws_identity", "")))
+                                                 str(spec.get("login", "")), str(spec.get("aws_identity", "")),
+                                                 spec.get("agent") is True)
                for email, spec in (raw.get("members") or {}).items()}
     areas = {name: Area(name, tuple(spec.get("paths", ())), str(spec.get("lead", "")), tuple(spec.get("roles", ())))
              for name, spec in (raw.get("areas") or {}).items()}
@@ -719,12 +721,14 @@ def resolve_artifact(pr: Any, root: Path, gate: str, selected: str | None) -> st
 def check_approval(gate: str, pr: Any, team: TeamConfig, *, root: Path, artifact: str = "",
                    local_head: str = "", expected_repo: str = "", accepted: Sequence[str] = (),
                    notes: list[str] | None = None, kind: str | None = None, before_merge: bool = False,
-                   artifact_text: str | None = None) -> list[str]:
+                   artifact_text: str | None = None,
+                   missing_roles: list[dict[str, Any]] | None = None) -> list[str]:
     """Reasons the PR does not satisfy the gate's policy for the epic `kind` (empty = pass); skipped sole-holder
     roles are appended to `notes` when given. `before_merge` drops the merged requirement for an open PR;
     `artifact_text` is the artifact's content, read instead of `root/artifact` (a plan only on the PR branch).
     A `HOST` policy checks no approver, author, or head commit. Under `area_lead` the areas are those of the
-    plan's tracks and of its declared lanes."""
+    plan's tracks and of its declared lanes. When `missing_roles` is a list, each missing approval also appends
+    `{"roles": [...], "area": <area or None>}` to it."""
     policy = policy_for(team, "ship" if gate == "shipped" else gate, kind)
     reasons: list[str] = []
     host = adapter(team.host)
@@ -776,6 +780,8 @@ def check_approval(gate: str, pr: Any, team: TeamConfig, *, root: Path, artifact
                                      f"approved by {others[0]}")
                 else:
                     reasons.append(f"missing approval from {area.lead} for area {name}")
+                    if missing_roles is not None:
+                        missing_roles.append({"roles": [area.lead], "area": name})
     elif isinstance(policy, Mapping):
         required, optional = policy_parts(policy)
         for role in required:
@@ -788,10 +794,16 @@ def check_approval(gate: str, pr: Any, team: TeamConfig, *, root: Path, artifact
                     notes.append(f"{role} skipped: the author is its only holder")
                 continue
             reasons.append(f"missing approval from {role}")
+            if missing_roles is not None:
+                missing_roles.append({"roles": [role], "area": None})
         if optional and not held & set(optional):
             reasons.append(f"missing approval from one of {', '.join(optional)}")
+            if missing_roles is not None:
+                missing_roles.append({"roles": list(optional), "area": None})
     elif policy and not held & set(policy):
         reasons.append(f"missing approval from one of {', '.join(policy)}")
+        if missing_roles is not None:
+            missing_roles.append({"roles": list(policy), "area": None})
     return reasons
 
 
@@ -882,12 +894,13 @@ def _head(root: Path) -> str:
 def verify_gate(root: Path, team: TeamConfig, gate: str, url: str, *, plan: str | None = None,
                 spec: str | None = None, notes: list[str] | None = None,
                 workflow_id: str | None = None, before_merge: bool = False,
-                artifact_text: str | None = None) -> tuple[Any, str, list[str], str | None]:
+                artifact_text: str | None = None,
+                missing_roles: list[dict[str, Any]] | None = None) -> tuple[Any, str, list[str], str | None]:
     """Fetch the PR/MR and return it, the approved artifact, the reasons it fails the gate, and the epic kind whose
     policy applied: for requirement_confirmed, `epic_kind.lookup` of `workflow_id` and the resolved spec (a kind
     mismatch is the one reason), else None. HostUnavailable propagates; skipped sole-holder roles are appended to
     `notes` when given. `before_merge` checks an open PR: no merged requirement and, for ship, no local-HEAD
-    comparison; `artifact_text` is passed to `check_approval`."""
+    comparison; `artifact_text` and `missing_roles` are passed to `check_approval`."""
     from .team_host import fetch_pr
 
     if not url.startswith(("https://", "http://")):
@@ -903,7 +916,7 @@ def verify_gate(root: Path, team: TeamConfig, gate: str, url: str, *, plan: str 
     head = _head(head_dir) if gate == "ship" and not before_merge and policy_for(team, gate) != HOST else ""
     reasons = check_approval(gate, pr, team, root=Path(root), artifact=artifact, local_head=head,
                              expected_repo=expected, accepted=accepted, notes=notes, kind=kind,
-                             before_merge=before_merge, artifact_text=artifact_text)
+                             before_merge=before_merge, artifact_text=artifact_text, missing_roles=missing_roles)
     return pr, artifact, reasons, kind
 
 

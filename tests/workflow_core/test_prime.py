@@ -465,13 +465,47 @@ class BeadsLinesTests(PrimeCase):
             self.prime("--workflow-id", "wf-1")
         self.assertEqual(["comments", "list", "memories"], calls[-3:])
 
-    def test_review_cycles_only_with_the_review_ledger(self):
+    def test_review_cycles_come_from_the_ledger_when_it_is_on(self):
         self.add("orchestration.ready", "wf-1", {"epic": "ep-1", "evidence": "plan.md"})
-        with mock.patch.object(prime, "review_cycles", return_value=["t-1 1/2"]):
-            self.assertNotIn("Review cycles:", self.run_with("--workflow-id", "wf-1"))
-            (self.root / ".agent-workflow/config.yaml").write_text(
-                "schema_version: '2.3'\nproject:\n  review_ledger: true\n", encoding="utf-8")
+        (self.root / ".agent-workflow/config.yaml").write_text(
+            "schema_version: '2.3'\nproject:\n  review_ledger: true\n", encoding="utf-8")
+        with mock.patch.object(prime, "review_cycles", return_value=["t-1 1/2"]), \
+                mock.patch.object(prime, "recorded_cycles") as recorded:
             self.assertIn("Review cycles: t-1 1/2", self.run_with("--workflow-id", "wf-1"))
+        recorded.assert_not_called()
+
+    def review(self, bead, verdict):
+        WorkflowEventStore(self.log).append(WorkflowEvent.create(
+            event_type="review.completed", workflow_id="wf-1", task_id=bead,
+            payload={"task_id": bead, "scope": "track", "spec": verdict, "code": verdict},
+            idempotency_key=f"{bead}:{verdict}:{len(self.log.read_text().splitlines()) if self.log.exists() else 0}"))
+
+    def cards(self):
+        self.add("orchestration.ready", "wf-1", {"epic": "ep-1", "evidence": "plan.md"})
+        return self.run_with("--workflow-id", "wf-1", list=[{"id": "t-1"}])
+
+    def test_review_cycles_come_from_the_events(self):
+        self.review("t-1", "changes_requested")
+        self.review("t-1", "changes_requested")
+        self.assertIn("Review cycles: t-1 2/2", self.cards())
+
+    def test_review_cycles_reset_after_an_approved_review(self):
+        self.review("t-1", "changes_requested")
+        self.review("t-1", "approved")
+        self.review("t-1", "changes_requested")
+        self.assertIn("Review cycles: t-1 1/2", self.cards())
+
+    def test_no_review_cycles_line_without_events(self):
+        self.assertNotIn("Review cycles:", self.cards())
+
+    def test_review_cycles_in_team_mode(self):
+        from tests.workflow_core.team_fixtures import TEAM
+        (self.root / ".agent-workflow/config.yaml").write_text(
+            "schema_version: '2.7'\n" + TEAM.format(host="github"), encoding="utf-8")
+        self.review("t-1", "changes_requested")
+        with mock.patch("workflow_core.team.require_member"), mock.patch("workflow_core.team_beads.ready", return_value=[]), \
+                mock.patch("workflow_core.team_pending.pending", return_value=[]):
+            self.assertIn("Review cycles: t-1 1/2", self.cards())
 
     def test_a_markdown_project_has_no_memories_section(self):
         out = self.prime("--workflow-id", "wf-1")[1]

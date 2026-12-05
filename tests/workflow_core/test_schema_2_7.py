@@ -43,6 +43,17 @@ class TestSchema27(unittest.TestCase):
         self.assertEqual("a@corp.com", team.member("a@CORP.com").email)
         self.assertIsNone(load_team({}))
 
+    def test_member_agent_is_optional_and_boolean(self):
+        member = {"roles": ["dev"], "login": "a"}
+        self.assertFalse(load_team({"team": {"members": {"a@b.c": member}}}).member("a@b.c").agent)
+        agent = {"team": {"members": {"a@b.c": {**member, "agent": True}}}}
+        validate_portable_config({"schema_version": "2.7", **agent})
+        self.assertTrue(load_team(agent).member("a@b.c").agent)
+        for bad in ("yes-please", 1):
+            with self.subTest(bad=bad), self.assertRaises(ConfigValidationError):
+                validate_portable_config({"schema_version": "2.7",
+                                          "team": {"members": {"a@b.c": {**member, "agent": bad}}}})
+
     def test_schema_rejects_malformed_team(self):
         for bad in ({"members": {}}, {"members": {"not-an-email": {"roles": ["x"], "login": "x"}}},
                     {"members": {"a@b.c": {"roles": [], "login": "a"}}}, {**RAW, "host": "bitbucket"},
@@ -182,6 +193,16 @@ class TestTeamIdentityAndSolo(unittest.TestCase):
         self.assertEqual({"email": "an@corp.com", "roles": ["ba"], "areas": [], "technical": False}, me)
         self.assertFalse(json.loads(run_cli(self.root, "team", "whoami", "--format", "json").stdout)["technical"])
         self.assertIn("technical: no", run_cli(self.root, "team", "whoami").stdout)
+
+    def test_whoami_json_holds_agent(self):
+        team = TEAM.format(host="github").replace("login: dung-qe}", "login: dung-qe, agent: true}")
+        make_team_repo(self.root, email="dung@corp.com", team=team)
+        payload = json.loads(run_cli(self.root, "team", "whoami", "--format", "json").stdout)
+        self.assertTrue(payload["agent"])
+        self.assertTrue({"email", "login", "roles", "areas", "technical"} <= set(payload))
+        make_team_repo(Path(self.tmp.name) / "person", team=team)
+        self.assertFalse(json.loads(run_cli(Path(self.tmp.name) / "person", "team", "whoami",
+                                            "--format", "json").stdout)["agent"])
 
     def test_whoami_reports_a_technical_member(self):
         make_team_repo(self.root)

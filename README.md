@@ -13,8 +13,8 @@ Read it on the [documentation site](https://giangdhwhtbr.github.io/gin-workflow/
 | [Architecture](docs/concepts/architecture.md) | how the pieces fit, with flow diagrams |
 | Concepts | [lifecycle and gates](docs/concepts/lifecycle.md), [state model](docs/concepts/state-model.md), [providers and routing](docs/concepts/providers.md) |
 | [Team roles](docs/roles.md) | who owns what in a team, and what each role reads |
-| Guides | [use cases](docs/guides/use-cases.md), [using AI effectively](docs/guides/ai-strategy.md), [working with Claude Code](docs/guides/claude-workflow.md), [customizing templates](docs/guides/customizing-templates.md), [recommended tools](docs/guides/recommended-tools.md), [Windows](docs/guides/windows.md), [rule packs](docs/guides/rules.md), [SDD living specs](docs/guides/sdd.md), [team mode](docs/guides/team.md), [team git agreement](docs/guides/git-flow.md), [workspace](docs/guides/workspace.md), [QA add-on](docs/guides/qa.md), [business analyst](docs/guides/ba.md), [upgrading](docs/guides/upgrading.md), [leaving gin](docs/guides/leaving-gin.md) |
-| Reference | [skills](docs/reference/skills.md), [CLI](docs/reference/cli.md), [configuration](docs/reference/config.md), [troubleshooting](docs/reference/troubleshooting.md) |
+| Guides | [use cases](docs/guides/use-cases.md), [using AI effectively](docs/guides/ai-strategy.md), [working with Claude Code](docs/guides/claude-workflow.md), [customizing templates](docs/guides/customizing-templates.md), [recommended tools](docs/guides/recommended-tools.md), [Windows](docs/guides/windows.md), [rule packs](docs/guides/rules.md), [SDD living specs](docs/guides/sdd.md), [team mode](docs/guides/team.md), [team git agreement](docs/guides/git-flow.md), [agents as team members](docs/guides/agent-members.md), [workspace](docs/guides/workspace.md), [QA add-on](docs/guides/qa.md), [business analyst](docs/guides/ba.md), [upgrading](docs/guides/upgrading.md), [leaving gin](docs/guides/leaving-gin.md) |
+| Reference | [skills](docs/reference/skills.md), [CLI](docs/reference/cli.md), [JSON output](docs/reference/json.md), [configuration](docs/reference/config.md), [troubleshooting](docs/reference/troubleshooting.md) |
 | [Contributing](docs/contributing.md) | build, test, release |
 | [Changelog](docs/changelog.md) | what changed in each release |
 
@@ -113,5 +113,7 @@ All skills, including the support skills and the `gin-qa` add-on: [skills refere
 The `lean` rule pack's ideas come from [ponytail](https://github.com/dietrichgebert/ponytail) (MIT).
 
 The lifecycle skills (discuss, plan, debugging, worktrees, review response, parallel agents) started as forks of [superpowers](https://github.com/obra/superpowers) (MIT).
+
+The SDD layout (living specs per capability, change folders with spec deltas, archive at ship) takes its model from [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT).
 
 The documentation style rules come from [technical-writer](https://github.com/riekelt/technical-writer) (MIT).

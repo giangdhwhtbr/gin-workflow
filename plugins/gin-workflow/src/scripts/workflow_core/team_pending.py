@@ -121,7 +121,7 @@ def branch_documents(root: Path, branch: str, files: Sequence[str]) -> dict[str,
 def pending(root: Path, team: TeamConfig, *, workflow_id: str | None = None,
             milestone: str | None = None) -> list[dict[str, Any]]:
     """One row per open pull request of a candidate branch: gate rows carry as `missing` the reasons the gate's
-    policy gives before merge, with the branch's spec or plan text as the artifact, and the note `approvals: host` under
+    policy gives before merge and as `missing_roles` the roles to ask, with the branch's spec or plan text as the artifact, and the note `approvals: host` under
     a `host` policy; quick rows are ship rows without an epic (no gate when ship has no policy); track rows only their
     approvers.
     A host failure before any host call has succeeded raises; after that, a failed lookup gives its row `error`."""
@@ -135,7 +135,7 @@ def pending(root: Path, team: TeamConfig, *, workflow_id: str | None = None,
             continue
         gate = None if kind == "quick" and not team_core.has_policy("ship", team) else _GATES[kind]
         row: dict[str, Any] = {"gate": gate, "branch": branch, "url": "", "author": "", "epic": epic,
-                               "approvals": [], "missing": [], "notes": []}
+                               "approvals": [], "missing": [], "missing_roles": [], "notes": []}
         try:
             found = team_host.pr_for_branch(team.host, branch, root)
             reached = True
@@ -154,7 +154,7 @@ def pending(root: Path, team: TeamConfig, *, workflow_id: str | None = None,
             if row["gate"]:
                 _, _, row["missing"], epic_kind = team_core.verify_gate(
                     root, team, row["gate"], found.url, notes=row["notes"], workflow_id=row["epic"], before_merge=True,
-                    artifact_text=text)
+                    artifact_text=text, missing_roles=row["missing_roles"])
                 if team_core.policy_for(team, row["gate"], epic_kind) == team_core.HOST:
                     row["notes"].append("approvals: host")
         except (HostUnavailable, TeamError) as error:
