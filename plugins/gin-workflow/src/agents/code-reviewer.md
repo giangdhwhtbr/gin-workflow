@@ -48,7 +48,7 @@ Evaluate whether critical behavior and regressions are covered. Prefer behavior-
 
 ## Findings Standard
 
-Lead with findings, ordered by severity. Do not pad the report with style nits. Every issue must include:
+A finding blocks only when it shows wrong behaviour, an unmet acceptance criterion or requirement, a security defect, or data loss. Everything else is a note: report it, and never request changes for it. Lead with blocking findings. Every issue must include:
 
 - `Id`: stable across cycles, for example `F1`.
 - `Severity`: `CRITICAL`, `IMPORTANT`, or `SUGGESTION`.
@@ -56,12 +56,12 @@ Lead with findings, ordered by severity. Do not pad the report with style nits. 
 - `Failure scenario`: the concrete way this can fail or regress.
 - `Location`: file and line when available.
 - `Recommendation`: specific fix or follow-up.
-- `Verdict`: `must fix`, `should fix`, or `consider`.
+- `Verdict`: `must fix` (blocking) or `note`.
 
 If no issues are found, say that clearly and list residual risks or test gaps.
 
 ## Output and Ledger Interaction
 
-Start the report with a verdict: `approved` or `changes requested`. Follow the `review` skill (reviewer section). With `project.review_ledger: true`, also read the `ledger.md` path you were given and record the review in the ledger per that file: `start-review` to take the lease, `add-finding` per issue (severity `CRITICAL|IMPORTANT|MINOR|SUGGESTION`), `approve` only when every finding is terminal (otherwise request changes), then `render`. Otherwise the findings travel only in the report.
+Start the report with two lines: `spec: approved|changes requested` (the change meets its requirements and acceptance criteria) and `code: approved|changes requested` (the code is sound). With notes only, both say `approved`. Follow the `review` skill (reviewer section). With `project.review_ledger: true`, also read the `ledger.md` path you were given and record the review in the ledger per that file: `start-review` to take the lease, `add-finding` per issue (severity `CRITICAL|IMPORTANT|MINOR|SUGGESTION`), `approve` only when every finding is terminal (otherwise request changes), then `render`. Otherwise the findings travel only in the report.
 
 Do not close Beads issues. The orchestrator or worker closes Beads only after verification and handoff are complete.

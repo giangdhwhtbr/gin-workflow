@@ -18,6 +18,8 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `/gin:setup` offers `autoCompactWindow: 200000` for Claude Code.
 - `session.bound` events carry `cwd`, the git top level the command ran in.
 - `gin ship` runs the steps of the `ship` stage with `check`, `merge`, `pr`, `keep`, `discard`, and `close`. See [`gin ship`](reference/cli.md#gin-ship).
+- `gin reviewer record` records a review as a `review.completed` event. `gin reviewer` prints a `mode` and, with `--task-id`, the next `cycle`. See [`gin reviewer`](reference/cli.md#gin-reviewer).
+- `gin ship check` gains the `branch review` step: a branch with a self-checked track needs one recorded review of the branch tip before it ships.
 
 ### Changed
 
@@ -32,6 +34,10 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Changed
 
+- A review blocks only on wrong behaviour, an unmet acceptance criterion or requirement, a security defect, or data loss. Everything else is a note and starts no new cycle.
+- The reviewer's report starts with two lines, `spec:` and `code:`, each `approved` or `changes requested`.
+- A track that changes only documentation, and a track on the weakest model at effort `low`, get a self check instead of a reviewer outside team mode and without the review ledger.
+- Without the review ledger, the state card shows `Review cycles:` from the recorded reviews.
 - Outside team mode there are four typed stages: discuss, plan, execute, ship. The plan stage runs `gin orchestrate` after you approve the plan. In team mode `/gin:orchestrate` stays a typed stage and runs the same command.
 
 ### Fixed
