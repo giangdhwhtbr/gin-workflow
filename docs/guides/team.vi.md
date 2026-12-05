@@ -146,7 +146,7 @@ Với instance nằm sau access proxy, `gt auth login` còn nhận `--header` v�
 
 - `gt` trên `PATH` là CLI của Gitea. Graphite cũng đặt tên CLI là `gt`, và kiểm tra phân biệt hai CLI qua output của `gt --version`.
 - `gt` đã đăng nhập vào instance của `origin`. Remote https cho biết instance. Với remote SSH, gin tìm instance đã đăng nhập có cùng tên host; nếu có nhiều kết quả, chỉ đăng nhập một instance hoặc dùng remote https.
-- Instance chạy Gitea 28 trở lên.
+- Instance chạy Gitea 28 trở lên, bản cũ nhất mà `gt` ghi trong tài liệu. Gitea 1.x, dòng phát hành trước 28, vẫn qua kiểm tra nhưng kèm một note.
 
 Có hai giới hạn. gin nhận diện repository Gitea theo host, owner và tên repository, nên không chạy hai instance Gitea trên cùng một host với cùng path repository. `gin team deps` và `gin specs trace` quét 500 pull request mới nhất và tối đa 100 kết quả tìm kiếm.
 
