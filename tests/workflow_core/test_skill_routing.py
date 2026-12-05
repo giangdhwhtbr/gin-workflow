@@ -47,6 +47,9 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertTrue(line_with(text, "push", "command", "open no pull request"))
         self.assertTrue(line_with(text, "warning", "still run the push", "gin team sync"))
 
+    def test_workflow_path_stops_on_a_refused_track(self):
+        self.assertTrue(line_with(read("skills/execute/workflow.md"), "`refused`", "ends the loop", "`/gin:execute <id>`"))
+
     def test_workflow_path_repeats_until_nothing_is_ready(self):
         text = read("skills/execute/workflow.md")
         self.assertIn("Repeat steps 1 to 4", text)
