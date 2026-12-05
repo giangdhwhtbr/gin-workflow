@@ -74,6 +74,7 @@ try {
     $claudeDryRun = Invoke-Installer @{ Platform = 'claude'; DryRun = $true }
     Assert-Contains $claudeDryRun 'Skipping the gin launcher: the Claude Code plugin runs gin from its bin/'
     Assert-True (-not $claudeDryRun.Contains('would install gin launcher', [StringComparison]::Ordinal)) 'A Claude-only install planned a launcher'
+    Assert-Exists (Join-Path $Root 'plugins/gin-workflow/dist/claude-code/workflows/run-tracks.js')
 
     $qaDryRun = Invoke-Installer @{ Platform = 'codex'; Plugin = 'gin-qa'; DryRun = $true }
     Assert-Contains $qaDryRun "would install gin-qa launcher version $ReleaseVersion"
