@@ -37,7 +37,7 @@ Dispatch each track using this loop:
 Read [delegation policy](references/delegation-policy.md) and [result contract](references/result-contract.md) before dispatching.
 
 ## 4. Complete
-1. Request review (the `review` skill) as its implementer and wait for its outcome.
-2. Once tests and review pass, close the track bead with `gin task close <id> --reason "<evidence>"` naming the reviewer (or `self_check`), cycle count, and finding count; this unblocks dependents and needs no PR or merge.
+1. Request review (the `review` skill) as its implementer and wait for its outcome. When `gin reviewer` returns `mode: self_check`, run no reviewer agent: do the self check and record it with `gin reviewer record`.
+2. Once tests and review pass, close the track bead with `gin task close <id> --reason "<evidence>"` naming the `spec` and `code` verdicts, the reviewer (or `self_check`), cycle count, and finding count; this unblocks dependents and needs no PR or merge.
 3. Commit any remaining changes (the brief's Git). Never report "waiting for PR merge" without a real PR link. Unless the brief's mode rules say otherwise, the track's branch is merged at ship and not pushed, so the suite runs once.
 4. Return `implementation_complete`. Do not invoke `ship`.

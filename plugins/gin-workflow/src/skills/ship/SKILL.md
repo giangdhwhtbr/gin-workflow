@@ -16,7 +16,7 @@ Check → confirm reviews → reconcile knowledge → present options → run th
 ## Steps
 
 1. Run `gin ship check --workflow-id <id>` once. Show each `warn` line and a failure as printed, and stop on a failure. A `skipped` `qa` step means: tell the user the QA check was skipped (the `qa-track` skill, Ship check, covers a failed one).
-2. Confirm that each track's review is approved or waived; the CLI cannot read this with `project.review_ledger` off. Send a track that is neither back to `/gin:review`.
+2. Confirm that each track's review is approved or waived; the CLI cannot read this with `project.review_ledger` off. Send a track that is neither back to `/gin:review`. When the `branch review` step fails, do step 3 first, then follow its `next:` line: `gin:code-reviewer` reviews the branch diff as the `review` skill's reviewer, and `gin reviewer record --branch` records its two verdicts. On `changes requested`, reopen the track that owns the finding (`gin task reopen`) and fix it there.
 3. Before the options, reconcile knowledge per `learn` and commit the records on the feature branch; a commit after approval may touch only `.planning/specs/`, `.planning/reviews/`, and `.planning/knowledge/`.
 4. Present exactly the options that `gin ship check` printed under `options`, without extra explanation:
    - Named branch: `1. Merge back to <base> locally` · `2. Push and create a Pull Request` · `3. Keep the branch as-is` · `4. Discard this work`

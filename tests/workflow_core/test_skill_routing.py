@@ -462,8 +462,42 @@ class LeanLifecycleSkillTests(unittest.TestCase):
             with self.subTest(path=rel):
                 self.assertIn("`project.review_ledger: true`", read(rel))
         reviewer = read("agents/code-reviewer.md")
-        self.assertIn("`approved` or `changes requested`", reviewer)
+        self.assertIn("`spec: approved|changes requested`", reviewer)
         self.assertIn("`Id`", reviewer)
+
+    def test_reviewer_brief_names_the_blocking_classes(self):
+        brief = read("agents/code-reviewer.md")
+        self.assertTrue(line_with(brief, "wrong behaviour", "acceptance criterion or requirement",
+                                  "security defect", "data loss", "Everything else is a note"))
+
+    def test_reviewer_report_starts_with_two_verdict_lines(self):
+        for rel in ("agents/code-reviewer.md", "skills/review/SKILL.md"):
+            with self.subTest(path=rel):
+                text = read(rel)
+                self.assertIn("`spec: approved|changes requested`", text)
+                self.assertIn("`code: approved|changes requested`", text)
+        self.assertTrue(line_with(read("agents/code-reviewer.md"), "With notes only", "both say `approved`"))
+
+    def test_notes_never_start_a_cycle(self):
+        self.assertTrue(line_with(read("skills/review/SKILL.md"), "record each note", "without a new cycle"))
+        self.assertTrue(line_with(read("skills/review-response/SKILL.md"), "note", "never starts another cycle"))
+
+    def test_review_skill_records_each_review(self):
+        self.assertTrue(line_with(read("skills/review/SKILL.md"), "gin reviewer record --task-id", "--spec",
+                                  "--code", "approved when both"))
+
+    def test_self_check_mode_runs_no_reviewer(self):
+        self.assertTrue(line_with(read("skills/review/SKILL.md"), "mode: self_check", "spawn no reviewer"))
+        self.assertTrue(line_with(read("skills/execute/SKILL.md"), "mode: self_check", "no reviewer agent",
+                                  "gin reviewer record"))
+
+    def test_close_reason_names_both_verdicts(self):
+        self.assertTrue(line_with(read("skills/execute/SKILL.md"), "gin task close", "`spec` and `code` verdicts",
+                                  "self_check", "cycle count"))
+
+    def test_ship_skill_sends_a_failed_branch_review_to_the_reviewer(self):
+        self.assertTrue(line_with(read("skills/ship/SKILL.md"), "branch review", "gin:code-reviewer",
+                                  "gin reviewer record --branch", "step 3 first"))
 
     def test_execute_follows_worktree_ledger_and_run_at(self):
         execute = read("skills/execute/SKILL.md")

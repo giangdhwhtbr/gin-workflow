@@ -12,7 +12,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `plan` | Biến spec đã xác nhận thành plan triển khai với các track đã định tuyến | `plan_approved`, rồi `orchestration_ready` ngoài team mode |
 | `orchestrate` | Chỉ ở team mode: chạy `gin orchestrate` để phản chiếu plan thành các track Beads, xác định các provider route, và chuẩn bị workspace cô lập. Ngoài team mode, `plan` chạy lệnh này | `orchestration_ready` |
 | `execute` | Triển khai và kiểm chứng một track sẵn sàng, trong một subagent native hoặc ngay trong session | track được đóng |
-| `review` | Yêu cầu hoặc thực hiện review cho một bead (độc lập hoặc tự kiểm tra), kèm review ledger tùy chọn | review được duyệt |
+| `review` | Yêu cầu hoặc thực hiện review cho một bead (độc lập, hoặc tự kiểm tra theo mức rủi ro), trả về hai verdict `spec` và `code`, kèm review ledger tùy chọn | review được duyệt |
 | `ship` | Chạy `gin ship check`, đưa ra các lựa chọn merge, PR, giữ hoặc bỏ, và chạy lệnh `gin ship` được chọn; sau khi pull request được merge, `gin ship close` đóng việc ([các bước](cli.md#gin-ship)) | `shipped` |
 
 ## gin: điểm vào và trạng thái { #gin-entry-points-and-status }
