@@ -573,7 +573,7 @@ It reads the epic only from that event, so a missing epic also means the `orches
 Before it writes anything, it checks whether the run stays in the session.
 It then prints `in_session` with a `reason` and changes nothing.
 That happens when the main harness is not `claude` or when `project.review_ledger` is true.
-It also happens in team mode, or when `CLAUDE_CODE_DISABLE_WORKFLOWS` is set to a value other than empty or `0`.
+It also happens when `CLAUDE_CODE_DISABLE_WORKFLOWS` is set to a value other than empty or `0`.
 The last case is `"disableWorkflows": true` in one of three files.
 These are `settings.json` under `$CLAUDE_CONFIG_DIR` (default `~/.claude`), and `.claude/settings.json` and `.claude/settings.local.json` of the main checkout.
 A settings file that cannot be read is skipped.
@@ -609,16 +609,29 @@ Otherwise it is `independent`.
 The reviewer route is the route `gin reviewer` gives for the planned files.
 For a `self_check` track it is computed as if one non-docs file changed, so a low model is raised to the next one.
 
+In team mode `prepare` runs one lane of the member whose git `user.email` is in `team.members`; anyone else exits 1.
+The lane is `--lane NAME`, else the one lane of the epic in which the member holds an unexpired claim on an open track.
+Without such a lane it exits 1 with `no claimed lane in epic <epic>: run gin team ready, then gin team claim <bead>` and writes nothing.
+With two or more such lanes it exits 2 and names them and `--lane`.
+It first closes the `external:` placeholders whose lane or track merged, as `gin team deps` does.
+A host that cannot be asked is a warning in `reason`.
+The candidates are the lane's tracks that `gin team ready` lists for the member, and the lane's `in_progress` tracks the member holds.
+A track behind an open `external:` placeholder is left with `open_dependency`.
+Each selected track is claimed as `gin team claim <id>` claims it, which renews the lane's lease and gives the lane worktree and branch.
+A refused claim exits 1.
+When `gin team deps --bead <id>` would report a missing merge for a track, the track is left with `open_dependency` and that reason as `next`.
+Every selected track is reviewed `independent` with reason `null`, and `parallel` is `false`, because the tracks of a lane share one worktree.
+
 `--json` prints one object, and with `status: ready` the same object is written to `run_file` in the main checkout.
 `prepare` then removes a `results_file` left from an earlier run.
 
 | Key | Value |
 |---|---|
 | `status` | `ready`, `nothing_ready`, or `in_session` |
-| `reason` | why, for `nothing_ready` and `in_session`; else `null` |
+| `reason` | why, for `nothing_ready` and `in_session`; in team mode also the warning of a host that cannot be asked; else `null` |
 | `workflow_id`, `epic` | the workflow and its epic |
-| `parallel` | `true` only when the plan sets `workers.mode: parallel` and every selected track has a worktree of its own |
-| `team` | `null` |
+| `parallel` | `true` only when the plan sets `workers.mode: parallel`, team mode is off, and every selected track has a worktree of its own |
+| `team` | in team mode `member`, `lane`, `branch`, and `worktree` of the lane run; else `null` |
 | `run_file`, `results_file` | `.agent-workflow/runtime/execute/<id>.run.json` and `.results.json`, relative to the main checkout |
 | `tracks` | the selected tracks |
 | `left` | the open tracks not selected, each with `id`, `title`, `reason`, and `next` |
@@ -642,6 +655,8 @@ The `reason` is then `every track of epic <epic> is closed`, `open tracks wait o
 Without `--json`, it prints one line per selected track and per left track.
 
 Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+In team mode it also exits 1 when git `user.email` is not in `team.members` or the member has no claimed lane.
+It exits 2 when the member holds two claimed lanes without `--lane`, or when `--lane` names a lane with no open track.
 
 ### `gin execute close`
 
@@ -686,6 +701,10 @@ Each `learn` entry of every open track is posted on the epic as `[gin learn] exe
 An entry without a `fact` is not posted, and a text already on the epic is not posted again.
 A comment that cannot be posted, and any entry on the markdown backend, is a warning at the end of `detail`.
 
+In team mode, when this call closed at least one bead, `push` holds the lane's `worktree` and `branch` and the `command` `git -C <worktree> push -u origin <branch>`.
+`close` itself pushes nothing and opens no pull request.
+With `team.beads_sync` set, it then shares the beads as `gin team sync` does; a failed sync exits 1 after the closes and names `gin team sync`.
+
 `--json` prints one object.
 
 | Key | Value |
@@ -693,13 +712,13 @@ A comment that cannot be posted, and any entry on the markdown backend, is a war
 | `status` | `ok`, or `refused` when at least one `approved` track was refused |
 | `workflow_id`, `epic` | the workflow and its epic |
 | `tracks` | one item per track of the summary, with `id`, `state`, `action`, and `detail` |
-| `push` | `null` |
+| `push` | in team mode the push of the lane branch when this call closed at least one bead; else `null` |
 | `next` | `gin execute prepare --workflow-id <id> --json` when this call closed at least one bead, else `none` |
 
 `action` is `closed`, `already_closed`, `question_posted`, `left_in_progress`, or `refused`.
 Without `--json`, `close` prints one line per track, `<id>: <action> (<detail>)`.
 
-Exit codes: 0 when every track of the summary was handled as its state requires; 1 when it refused at least one `approved` track; 2 when the results file is missing, is not JSON, or fails validation, when `run_file` is missing, when the summary names another workflow or epic, names a track twice, or names a track that `run_file` does not hold, when the workflow id is unsafe, or when the tracker or the event log is unavailable. On exit 2 nothing is written.
+Exit codes: 0 when every track of the summary was handled as its state requires; 1 when it refused at least one `approved` track, or when the beads sync failed; 2 when the results file is missing, is not JSON, or fails validation, when `run_file` is missing, when the summary names another workflow or epic, names a track twice, or names a track that `run_file` does not hold, when the workflow id is unsafe, or when the tracker or the event log is unavailable. On exit 2 nothing is written.
 
 ## `gin commit`
 

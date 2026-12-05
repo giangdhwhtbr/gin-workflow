@@ -1,10 +1,11 @@
 """`gin execute prepare`: select and claim the epic's tracks that need no person, and print the input of one
 workflow run on Claude Code.
 
-`prepare` decides first whether the run stays in the session (another harness, the review ledger, team mode,
-workflows disabled, or a standalone bead) and then writes nothing. Otherwise it selects the ready and `in_progress`
-tracks in dependency order, leaves out each track that waits on a person or on another track, resolves each track's
-route, review mode, reviewer route, and worktree, claims the open ones, and writes the run file.
+`prepare` decides first whether the run stays in the session (another harness, the review ledger, workflows
+disabled, or a standalone bead) and then writes nothing. Otherwise it selects the ready and `in_progress` tracks in
+dependency order, leaves out each track that waits on a person or on another track, resolves each track's route,
+review mode, reviewer route, and worktree, claims the open ones, and writes the run file. In team mode it takes only
+the tracks of the lane the member claimed, in the lane worktree.
 
 `close` checks the summary of that run against the run file, git, and the review events, then closes each approved
 track on evidence, posts questions and learnings on the epic, and records each held track. It reads every input before
@@ -20,7 +21,7 @@ import sys
 import uuid
 from typing import Any, Mapping, Sequence
 
-from . import close_guard, orchestrate, routes, tasks, workspace, worktrees
+from . import close_guard, orchestrate, routes, tasks, team_beads, team_host, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
 from .atomic import atomic_write_text
 from .catalog import catalog_for
@@ -28,7 +29,7 @@ from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import EventPersistenceError, WorkflowEvent, WorkflowEventStore
 from .execute_schemas import validate_summary
-from .goal import HUMAN_GATE, unattended
+from .goal import _EXTERNAL, HUMAN_GATE, unattended
 from .lifecycle_cli import _epic_record, _recorded_epic
 from .plan_reader import PlanDoc, read_plan, track_text
 from .prep import tracks_of
@@ -36,7 +37,7 @@ from .project import project_settings
 from .project_detect import detect_project
 from .provider_config import PROVIDER_DEFAULT
 from .reviewer import is_docs, review_route
-from .team import load_team
+from .team import Member, TeamConfig, TeamError, load_team, require_member
 from .team_pending import lane_bead, track_lane
 
 RUNTIME = ".agent-workflow/runtime/execute"
@@ -77,14 +78,11 @@ def _workflows_off(checkout: Path) -> str | None:
     return None
 
 
-def _in_session(checkout: Path, harness: str, ledger: bool, team: bool) -> str | None:
+def _in_session(checkout: Path, harness: str, ledger: bool) -> str | None:
     if harness != HARNESS:
         return f"the main harness is {harness or 'unknown'}, not {HARNESS}"
     if ledger:
         return "project.review_ledger is true"
-    if team:
-        # simplified: lane runs in team mode come later; until then a team member runs the in-session loop
-        return "team mode runs the in-session loop"
     return _workflows_off(checkout)
 
 
@@ -173,10 +171,13 @@ def _worktree(root: Path, task_id: str) -> tuple[Path, str, bool]:
 
 
 def _review(cfg: Mapping[str, Any], review: str, model: str | None, effort: str | None,
-            files: Sequence[str]) -> dict[str, Any]:
-    """Review mode and reviewer route before the diff exists, from the plan's files."""
+            files: Sequence[str], team: bool) -> dict[str, Any]:
+    """Review mode and reviewer route before the diff exists, from the plan's files; every track of a lane run is
+    reviewed by an agent."""
     catalog = catalog_for(cfg, HARNESS)
-    if review == "self_check":
+    if team:
+        mode, reason = "independent", None
+    elif review == "self_check":
         mode, reason = "self_check", "project"
     elif model == catalog.models[0] and effort == "low":
         mode, reason = "self_check", "route"
@@ -206,6 +207,59 @@ def _left(bead: str, track: Mapping[str, Any], reason: str, epic: str, after: Se
     return {"id": bead, "title": str(track.get("title") or ""), "reason": reason, "next": step}
 
 
+def _claimed_lane(children: Sequence[Mapping[str, Any]], member: Member, epic: str, lane: str | None) -> str:
+    """`lane`, else the one lane of the epic with an open track the member holds an unexpired claim on."""
+    now = team_beads.utc_now()
+    open_lanes = {name for child in tracks_of(list(children)) if child.get("status") != "closed"
+                  and lane_bead(str(child.get("description") or "")) is None
+                  and (name := team_beads.lane_of(child)) is not None}
+    if lane is not None:
+        if lane not in open_lanes:
+            raise PrepareError(f"lane {lane} has no open track in epic {epic}", 2)
+        return lane
+    claimed = sorted({team_beads.lane_of(child) for child in children if child.get("status") != "closed"
+                      and team_beads.lane_of(child) in open_lanes
+                      and (child.get("assignee") or "").lower() == member.email
+                      and team_beads.claim_of(child) and not team_beads.claim_expired(child, now)})
+    if not claimed:
+        raise PrepareError(f"no claimed lane in epic {epic}: run gin team ready, then gin team claim <bead>", 1)
+    if len(claimed) > 1:
+        raise PrepareError(f"{member.email} holds lanes {', '.join(claimed)} in epic {epic}; "
+                           "pick one with --lane NAME", 2)
+    return claimed[0]
+
+
+def _lane_candidates(root: Path, team: TeamConfig, member: Member, lane: str,
+                     open_tracks: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """The lane's tracks `gin team ready` lists for the member, and its `in_progress` tracks the member holds."""
+    try:
+        rows = team_beads.ready(root, team, member, exclude=("prep",))
+    except TeamError as error:
+        raise PrepareError(f"tracker unavailable: {error}", 1) from error
+    found = {str(row["id"]) for row in rows if row.get("lane") == lane}
+    return found | {bead for bead, track in open_tracks.items() if track.get("status") == "in_progress"
+                    and (track.get("assignee") or "").lower() == member.email}
+
+
+def _external_waiting(root: Path) -> frozenset[str]:
+    """The open `external:` placeholders: the tracks of other lanes that have not merged."""
+    rows = _tracker(root, ["list", "--status", "open", "--limit", "0"])
+    return frozenset(str(row["id"]) for row in rows or [] if _EXTERNAL.match(str(row.get("title") or "")))
+
+
+def _claim_lane(root: Path, team: TeamConfig, member: Member, bead: str) -> tuple[Path, str, list[dict[str, Any]]]:
+    """Claim the track, which renews the lane's lease; its lane worktree, branch, and missing `external:` merges."""
+    try:
+        made = team_beads.claim(root, team, member, bead)
+        if not made.get("worktree"):
+            raise PrepareError(f"no lane worktree for {bead}", 1)
+        worktree = Path(made["worktree"])
+        missing = team_beads.deps_for(root, bead, cwd=worktree)["missing"]
+    except (team_beads.SyncConflict, TeamError) as error:
+        raise PrepareError(str(error), 1) from error
+    return worktree, str(made["branch"]), missing
+
+
 def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[dict[str, Any], int]:
     if not _SAFE_WORKFLOW_ID.fullmatch(workflow_id):
         raise PrepareError(f"unsafe path characters in workflow id '{workflow_id}'", 2)
@@ -216,8 +270,8 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         raise PrepareError(f"invalid configuration: {error}", 2) from error
     cfg = config.to_dict()
     settings = project_settings(cfg)
-    team = load_team(cfg) is not None
-    if lane is not None and not team:
+    team = load_team(cfg)
+    if lane is not None and team is None:
         raise PrepareError("--lane needs team mode", 2)
     try:
         events = orchestrate._events(root)
@@ -232,7 +286,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         "run_file": f"{RUNTIME}/{workflow_id}.run.json", "results_file": f"{RUNTIME}/{workflow_id}.results.json",
         "tracks": [], "left": []}
     harness = config.harness or str(detect_project(root).get("harness") or "")
-    reason = _in_session(checkout, harness, settings.review_ledger, team)
+    reason = _in_session(checkout, harness, settings.review_ledger)
     if reason:
         return {**result, "status": "in_session", "reason": reason}, 0
 
@@ -243,10 +297,27 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     open_tracks, held, _ = unattended(beads)
     if not open_tracks:
         return {**result, "status": "nothing_ready", "reason": f"every track of epic {epic} is closed"}, 0
-    try:
-        ready = set(orchestrate._ready(root, epic))
-    except orchestrate.OrchestrateError as error:
-        raise PrepareError(str(error), 1) from error
+    late: set[str] = set()
+    if team is None:
+        try:
+            ready = set(orchestrate._ready(root, epic))
+        except orchestrate.OrchestrateError as error:
+            raise PrepareError(str(error), 1) from error
+    else:
+        try:
+            member = require_member(root, team)
+        except TeamError as error:
+            raise PrepareError(str(error), 1) from error
+        lane = _claimed_lane(children, member, epic, lane)
+        try:
+            team_beads.deps(root, team)  # closes the placeholders of other lanes that merged
+        except team_host.HostUnavailable as error:
+            result["reason"] = f"warning: cannot ask the host whether other lanes merged: {error}"
+        except TeamError as error:
+            raise PrepareError(f"tracker unavailable: {error}", 1) from error
+        open_tracks, held, late = unattended(beads, waiting=_external_waiting(root))
+        open_tracks = {bead: track for bead, track in open_tracks.items() if team_beads.lane_of(track) == lane}
+        ready = _lane_candidates(root, team, member, lane, open_tracks)
     record, cause = _epic_record(root, epic, comments=True)
     if cause:
         raise PrepareError(f"tracker unavailable: {cause}", 1)
@@ -260,7 +331,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         if bead in held:
             gate = "human_gate" if HUMAN_GATE in (track.get("labels") or []) else "depends_on_human_gate"
             result["left"].append(_left(bead, track, gate, epic))
-        elif track.get("status") != "in_progress" and bead not in ready:
+        elif bead in late or (bead not in ready and (team is not None or track.get("status") != "in_progress")):
             after = [dep for dep in _blocks(track) if not orchestrate._blocker_closed(root, dep, status)]
             result["left"].append(_left(bead, track, "open_dependency", epic, after))
         elif asked:
@@ -271,10 +342,22 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             result["left"].append(_left(bead, track, state, epic))
         else:
             selected.append((bead, track, answers, cycle))
+    places: dict[str, tuple[Path, str]] = {}
+    if team is not None:
+        for item in list(selected):
+            worktree, branch, missing = _claim_lane(root, team, member, item[0])
+            if missing:  # a merge of another lane is not in the lane worktree yet
+                selected.remove(item)
+                left = _left(item[0], item[1], "open_dependency", epic)
+                result["left"].append({**left, "next": missing[0]["reason"]})
+            else:
+                places[item[0]] = (worktree, branch)
+                result["team"] = {"member": member.email, "lane": lane, "branch": branch, "worktree": str(worktree)}
     if not selected:
         waits = any(item["reason"] == "open_dependency" for item in result["left"])
         why = "open tracks wait on dependencies" if waits else "only tracks that need a person are left"
-        return {**result, "status": "nothing_ready", "reason": why}, 0
+        warning = result["reason"]
+        return {**result, "status": "nothing_ready", "reason": f"{why}; {warning}" if warning else why}, 0
 
     located = workspace.locate(root)
     cache: dict[str, tuple[PlanDoc, str]] = {}
@@ -293,7 +376,8 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             modes.add(doc.workers_mode)
             text, files, role = track_text(body, number), list(spec.base.files), spec.provider_role
             reads = list(spec.base.reads) if located.workspace is not None else []
-        path, branch, mine = _worktree(root, bead)
+        # the tracks of a lane share its worktree, so a lane run is never parallel
+        path, branch, mine = (*places[bead], False) if team is not None else _worktree(root, bead)
         own.append(mine)
         result["tracks"].append({
             "id": bead, "number": number, "title": str(track.get("title") or ""), "plan": plan, "text": text,
@@ -308,10 +392,10 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             raise PrepareError(str(route.get("message") or route), 2)
         model = None if route["model"] == PROVIDER_DEFAULT else route["model"]
         entry["developer"] = {"model": model, "effort": route["effort"], "actor": f"developer:{HARNESS}:{entry['id']}"}
-        entry["review"] = {**_review(cfg, settings.review, model, route["effort"], entry["files"]),
+        entry["review"] = {**_review(cfg, settings.review, model, route["effort"], entry["files"], team is not None),
                            "cycle": entry.pop("_cycle")}
     for bead, track, _, _ in selected:
-        if track.get("status") == "open":
+        if team is None and track.get("status") == "open":
             try:
                 orchestrate._tracker(root, ["update", bead, "--claim"])
             except orchestrate.OrchestrateError as error:
@@ -439,9 +523,10 @@ def _read_json(path: Path, what: str) -> Any:
         raise PrepareError(f"{what} {path} is not JSON: {error}", 2) from error
 
 
-def _preflight(root: Path, workflow_id: str,
-               results: Path) -> tuple[Mapping[str, Any], dict[str, Mapping[str, Any]], dict[str, bool]]:
-    """Read and check every input without writing: the summary, the run file's tracks, and which beads are closed."""
+def _preflight(root: Path, workflow_id: str, results: Path
+               ) -> tuple[Mapping[str, Any], dict[str, Mapping[str, Any]], dict[str, bool], Mapping[str, Any] | None]:
+    """Read and check every input without writing: the summary, the run file's tracks, which beads are closed, and
+    the run file's lane in team mode."""
     checkout = main_checkout(root)
     # `prepare` prints `results_file` relative to the main checkout
     summary = _read_json(results if results.is_absolute() or results.exists() else checkout / results, "results file")
@@ -471,7 +556,8 @@ def _preflight(root: Path, workflow_id: str,
             raise PrepareError(f"tracker unavailable: {error}", 2) from error
         record = shown[0] if isinstance(shown, list) and shown else shown
         closed[bead] = isinstance(record, Mapping) and record.get("status") == "closed"
-    return summary, tracks, closed
+    lane = run.get("team")
+    return summary, tracks, closed, lane if isinstance(lane, Mapping) else None
 
 
 def _handle(root: Path, workflow_id: str, epic: str, entry: Mapping[str, Any], track: Mapping[str, Any],
@@ -506,11 +592,21 @@ def _handle(root: Path, workflow_id: str, epic: str, entry: Mapping[str, Any], t
     return action, "; ".join(filter(None, [detail, *(f"warning: {text}" for text in warnings)]))
 
 
+def _sync_lane(root: Path) -> None:
+    """Share the closes through `bd dolt` when `team.beads_sync` is set."""
+    try:
+        team = load_team(resolve_effective_config(main_checkout(root), write=False).config.to_dict())
+        if team is not None and team.beads_remote:
+            team_beads.sync(root)
+    except (ConfigValidationError, team_beads.SyncConflict, TeamError) as error:
+        raise PrepareError(f"the beads are closed but not shared: {error}; run gin team sync", 1) from error
+
+
 def close(root: Path, workflow_id: str, results: Path) -> tuple[dict[str, Any], int]:
     """Handle each track of the summary as its state requires. Every input is read before anything is written."""
     if not _SAFE_WORKFLOW_ID.fullmatch(workflow_id):
         raise PrepareError(f"unsafe path characters in workflow id '{workflow_id}'", 2)
-    summary, tracks, closed = _preflight(root, workflow_id, results)
+    summary, tracks, closed, lane = _preflight(root, workflow_id, results)
     epic = summary["epic"]
     try:
         markdown = tasks.backend(root) == "markdown"
@@ -535,8 +631,14 @@ def close(root: Path, workflow_id: str, results: Path) -> tuple[dict[str, Any], 
         out.append({"id": entry["id"], "state": entry["state"], "action": action, "detail": detail})
     refused = any(item["action"] == "refused" for item in out)
     opened = any(item["action"] == "closed" for item in out)
+    push = None
+    if lane is not None:
+        _sync_lane(root)
+        if opened:  # the skill runs the push; nothing here asks the host or opens a pull request
+            push = {"worktree": lane["worktree"], "branch": lane["branch"],
+                    "command": f"git -C {lane['worktree']} push -u origin {lane['branch']}"}
     result = {"status": "refused" if refused else "ok", "workflow_id": workflow_id, "epic": epic, "tracks": out,
-              "push": None, "next": f"gin execute prepare --workflow-id {workflow_id} --json" if opened else "none"}
+              "push": push, "next": f"gin execute prepare --workflow-id {workflow_id} --json" if opened else "none"}
     return result, 1 if refused else 0
 
 
