@@ -436,36 +436,38 @@ def _record_command(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     elif not actor:
         return {"status": "error", "message": "--actor is required"}, 2
     payload = {**base_payload, "evidence": evidence, **team_payload}
+    unsigned = None
     if args.gate == "requirement-confirmed":
-        from .signoff import requirements_of
+        from .signoff import signed_requirements
 
-        requirements = requirements_of(Path(args.repository).resolve(), args.workflow_id)
+        requirements, unsigned = signed_requirements(Path(args.repository).resolve(), args.workflow_id,
+                                                     str(team_payload.get("merge_commit") or ""))
         if requirements is not None:
             payload["requirements"] = requirements
             if team_payload:
                 team_payload = {**team_payload, "requirements": requirements}
     if args.epic:
         payload["epic"] = args.epic
-    event = WorkflowEvent.create(
-        event_type=event_type,
-        workflow_id=args.workflow_id,
-        actor=actor,
-        payload=payload,
-        idempotency_key=f"{args.workflow_id}:{args.gate}:{evidence}",
-    )
+    key = f"{args.workflow_id}:{args.gate}:{evidence}"
     try:
         with store.transaction() as tx:
             refusal = _record_refusal(Path(args.repository).resolve(), tx.events, args)
             if refusal is not None:
                 return refusal
             prior = list(tx.events)
-            appended = tx.append(event)
+            # A sign-off recorded without its requirement list is completed by a later record on the same evidence.
+            fills = "requirements" in payload and any(
+                e.idempotency_key == key and "requirements" not in (e.payload or {}) for e in prior)
+            appended = tx.append(WorkflowEvent.create(event_type=event_type, workflow_id=args.workflow_id,
+                                                      actor=actor, payload=payload,
+                                                      idempotency_key=f"{key}:requirements" if fills else key))
     except (EventPersistenceError, RuntimeError, OSError) as error:
         return {"status": "error", "message": f"{args.gate} not recorded for {args.workflow_id}: {error}"}, 1
     bind_session(store, args.workflow_id, start=getattr(args, "start", None))
-    warning = None
+    warning = unsigned
     if team is not None and appended and (team_payload or args.gate == "orchestration-ready"):
-        warning = _share_gate(Path(args.repository).resolve(), prior, args, actor, team_payload)
+        shared = _share_gate(Path(args.repository).resolve(), prior, args, actor, team_payload)
+        warning = "; ".join(w for w in (warning, shared) if w) or None
     if appended and args.epic:
         started = _start_epic(Path(args.repository).resolve(), args.epic, team)
         warning = "; ".join(w for w in (warning, started) if w) or None
