@@ -115,6 +115,23 @@ def _track_fields(text: str) -> list[dict[str, str]]:
     return sections
 
 
+def track_text(body: str, number: int) -> str:
+    """The `### Track <number>:` section of a plan, heading included, up to the next track or `## ` heading; "" when
+    absent. Headings inside fenced code belong to the section."""
+    lines: list[str] = []
+    capturing = False
+    fences: list[tuple[str, str]] = []
+    for line in body.splitlines():
+        heading = _TRACK.match(line)
+        if not _fence_line(fences, line) and (heading or line.startswith("## ")):
+            if capturing:
+                break
+            capturing = heading is not None and int(heading.group(1)) == number
+        if capturing:
+            lines.append(line)
+    return "\n".join(lines).rstrip()
+
+
 def _workers_mode(text: str) -> tuple[str, str | None]:
     """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`, and the
     diagnostic when it is neither `sequential` nor `parallel`; `""` and no diagnostic when there is no such value."""
