@@ -325,6 +325,19 @@ class TestDoctor(GiteaCase):
         self.assertTrue(detail["checks"]["host_cli"], detail)
         self.assertNotIn(["gt", "auth", "status"], calls(self.bin))
 
+    def test_an_ssh_origin_checks_the_one_matching_logged_in_instance(self):
+        git(self.root, "remote", "set-url", "origin", SSH_REMOTE)
+        rows = [{"host": BASE, "user": "me"}, {"host": "https://other.example.com", "user": "me"}]
+        self.gt([{"argv": ["--version"], "stdout": VERSION},
+                 {"argv": ["auth", "status"], "exit": 1, "stderr": "Error: 1 of 2 credentials cannot authenticate"},
+                 {"argv": ["auth", "status", "--json"], "stdout": rows, "exit": 1},
+                 {"argv": ["auth", "status", "--host", BASE]},
+                 {"argv": ["api", "--host", BASE, "version"], "stdout": {"version": "28.0.0"}}])
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(["gt", "auth", "status", "--host", BASE], adapter("gitea").auth_check_argv(self.root))
+        detail = self.team_doctor()
+        self.assertTrue(detail["checks"]["host_cli"] and detail["checks"]["host_login"], detail)
+
     def test_a_failing_sign_in_with_gt_installed_names_the_check_not_an_install(self):
         self.gitea_gt(login=False)
         detail = self.team_doctor()

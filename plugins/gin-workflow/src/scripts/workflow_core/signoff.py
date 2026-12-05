@@ -89,14 +89,16 @@ def _rows(root: Path, changes: Sequence[Path]) -> list[dict[str, str]] | None:
     return found
 
 
-def requirements_of(root: Path, workflow_id: str) -> list[dict[str, str]] | None:
-    """The delta rows of each open change of the working tree whose proposal says `Epic: <workflow_id>`, with the
-    SDD layout; None without setup, the SDD layout, or such a change."""
-    cfg = _sdd(root)
-    return None if cfg is None else _rows(root, _epic_changes(root, cfg, workflow_id))
-
-
 _COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+
+
+def _git(root: Path, *args: str) -> bytes | None:
+    """The stdout of a git command in `root`; None when it fails or takes over 30 seconds."""
+    try:
+        done = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def _changes_at(root: Path, cfg: Mapping[str, Any], commit: str, into: Path) -> bool:
@@ -105,20 +107,19 @@ def _changes_at(root: Path, cfg: Mapping[str, Any], commit: str, into: Path) -> 
     if not _COMMIT.match(commit):
         return False
     base = PurePosixPath(str(cfg["changes"]).strip("/"))
-    listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", commit, "--", base.as_posix()], cwd=root,
-                            capture_output=True, check=False)
-    if listed.returncode:
+    listed = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", base.as_posix())
+    if listed is None:
         return False
-    for path in filter(None, listed.stdout.decode("utf-8", "replace").split("\0")):
+    for path in filter(None, listed.decode("utf-8", "replace").split("\0")):
         parts = PurePosixPath(path).parts[len(base.parts):]
         if len(parts) != 2 or parts[0] == "archive" or not parts[1].endswith(".md"):
             continue
-        shown = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=root, capture_output=True, check=False)
-        if shown.returncode:
+        shown = _git(root, "show", f"{commit}:./{path}")  # ls-tree names paths from the cwd, as `./` does
+        if shown is None:
             return False
         target = into / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(shown.stdout)
+        target.write_bytes(shown)
     return True
 
 

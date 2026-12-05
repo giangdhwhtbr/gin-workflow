@@ -61,10 +61,11 @@ def _instance_of(remote: str) -> str:
 def _logged_in_instances(executable: str, host: str, cwd: Path) -> list[str]:
     """The instances `gt auth status --json` lists (one row per account) whose host name is `host`."""
     shown = _ran([executable, "auth", "status", "--json"], cwd)
-    try:
-        rows = json.loads(shown.stdout) if shown and shown.returncode == 0 else []
+    try:  # read whatever the exit code: one broken credential of another instance fails the whole command
+        rows = json.loads(shown.stdout) if shown and shown.stdout.strip() else []
     except json.JSONDecodeError:
         rows = []
+    rows = rows if isinstance(rows, list) else []
     instances = {row["host"] for row in rows if isinstance(row, dict) and isinstance(row.get("host"), str)}
     return sorted(url for url in instances if (urlparse(url).hostname or "").lower() == host)
 
@@ -89,9 +90,19 @@ class Gitea:
     ci_unsupported: str = ""
 
     def auth_check_argv(self, root: Path) -> list[str]:
-        """Scoped to the instance of an http(s) origin: unscoped, one broken credential of any other instance (a
-        `GITEA_TOKEN` without `GITEA_INSTANCE_URL`) fails the command."""
-        return [self.executable, "auth", "status", *self._origin(root)[0]]
+        """Scoped to the instance of `origin`: unscoped, one broken credential of any other instance (a `GITEA_TOKEN`
+        without `GITEA_INSTANCE_URL`) fails the command. An SSH origin takes its instance from the logged-in ones
+        with its host name, when exactly one matches."""
+        scope = self._origin(root)[0]
+        executable = tool(self.executable, root)
+        if not scope and executable:
+            try:
+                host = repo_slug(origin_url(root)).partition("/")[0]
+            except TeamError:
+                host = ""
+            found = _logged_in_instances(executable, host, root) if host else []
+            scope = ["--host", found[0]] if len(found) == 1 else []
+        return [self.executable, "auth", "status", *scope]
 
     def _gt(self, argv: list[str], cwd: Path, instance: str = _INSTANCE) -> Any:
         try:

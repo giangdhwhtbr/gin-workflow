@@ -49,7 +49,7 @@ class TestTraceAll(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         WorkflowEventStore(path).append(WorkflowEvent.create(
             event_type="requirement.confirmed", workflow_id=epic, actor="ba",
-            payload={"evidence": name, "requirements": signoff.requirements_of(self.root, epic)}))
+            payload={"evidence": name, "requirements": signoff.signed_requirements(self.root, epic)[0]}))
         return change
 
     def build(self) -> None:

@@ -1119,6 +1119,20 @@ class TestRequirementsInTheSignOff(unittest.TestCase):
         events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
         self.assertEqual(2, len([e for e in events if e.event_type == "requirement.confirmed"]))
 
+    def test_a_record_without_the_change_keeps_a_recorded_list(self):
+        change = make_change(self.root)
+        self.record(self.root, "ep-1")
+        shutil.rmtree(change)
+        self.assertEqual(["REQ-AUTH-003"], [row["id"] for row in self.record(self.root, "ep-1")["requirements"]])
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        self.assertEqual(1, len([e for e in events if e.event_type == "requirement.confirmed"]))
+
+    def test_a_missing_change_is_a_warning_in_the_result(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.record(self.root, "ep-1")
+        self.assertIn("warning: no requirement hashes recorded", err.getvalue())
+
     def test_no_list_without_a_change_or_with_the_legacy_layout(self):
         make_change(self.root)
         self.assertNotIn("requirements", self.record(self.root, "ep-2"))
