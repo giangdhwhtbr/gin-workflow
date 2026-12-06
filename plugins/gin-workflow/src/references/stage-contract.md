@@ -34,4 +34,4 @@ Load only the requirement, file scope, and validation intent. Look up symbols, t
 Commit only on a feature or worktree branch, never on `main`/`master`. `discuss` and `plan` commit on `feat/<topic>` (`<topic>` from `.planning/specs/<date>-<topic>-design.md`); SDD and team modes use their own `spec/...` branch. `quick` commits on the current feature branch, or on a new `quick/<slug>` from `main`/`master`, pushed only in team mode. `execute` pushes a lane branch only in team mode.
 
 ## Handoff
-End the last message with one line, `Next: /clear, then <command>`: the next stage's command, as the `gin prime` card shows it; `Next: /clear` if none.
+End the stage's last message with one line, `Next: /clear, then <command>`: the next stage's command, as the `gin prime` card shows it once the stage has recorded its gate, if it records one; `Next: /clear` if none. A message that waits for the user's review, confirmation, or answer is not the last message and ends without it.
