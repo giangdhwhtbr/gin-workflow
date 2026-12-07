@@ -240,6 +240,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "worktree": {"enum": ["never", "parallel", "always"]},
                 "review": {"enum": ["self_check", "independent"]},
                 "review_ledger": {"type": "boolean"},
+                "parity_proof": {"enum": ["off", "warn", "block", False]},
                 "packages": {
                     "type": "array",
                     "items": {

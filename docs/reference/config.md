@@ -82,6 +82,7 @@ Schema 2.11 removes `orchestrator`, `provider_mode`, and `routing.review.indepen
 | `worktree` | `never`, `parallel`, `always` | from rigor |
 | `review` | `self_check`, `independent` | from rigor |
 | `review_ledger` | require a review ledger | from rigor |
+| `parity_proof` | `off`, `warn`, `block`: what an unproven parity does to the `parity` step of [`gin ship check`](cli.md#gin-ship-check) (nothing, a warning, a failure); an unquoted `off` in YAML is accepted | `off` |
 
 The resolved `run_at` (from [`verify.run_at`](#verifyrun_at)) also appears under `project` in `gin state --format json`.
 

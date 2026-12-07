@@ -193,7 +193,7 @@ class TestCheckSteps(ShipCheckCase):
         names = [line.split(":")[0].split(" ", 1)[1] for line in out.splitlines() if line.split(" ")[0] in
                  ("ok", "warn", "skipped", "failed")]
         self.assertEqual(["gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa",
-                          "lane plan", "pending", "pull request", "options"], names)
+                          "parity", "lane plan", "pending", "pull request", "options"], names)
         self.assertNotIn("warn ", out)
         self.assertNotIn("failed ", out)
         self.assertIn("ok gate: implementation_complete satisfied", out)
@@ -552,6 +552,155 @@ class TestSddAndQa(ShipCheckCase):
         step = self.step(payload, "qa")
         self.assertEqual("skipped", step["status"])
         self.assertIn("QA check", step["detail"])
+
+
+CAPS = ("docs/specs/catalog/assets/2026-10-01", "docs/specs/catalog/assets/2026-11-01",
+        "docs/specs/billing/assets/2026-10-05")
+NO_SECTION = "gin-qa error: guidelines.md: no '## Parity' section; write it with /gin-qa:parity catalog\n"
+VERDICT = ["parity", "verdict"]
+
+
+def verdict(name: str, state: str, checks: tuple[tuple[str, str, str], ...] = ()) -> str:
+    return json.dumps({"capability": name, "verdict": state, "does_not_prove": [],
+                       "checks": [{"check": c, "state": s, "reason": r} for c, s, r in checks]})
+
+
+class TestParityStep(ShipCheckCase):
+    def parity_change(self, kind: str = "parity", sources: tuple[str, ...] = CAPS, mode: str = "block",
+                      archived: bool = False) -> None:
+        self.write_config(f"artifacts:\n  layout: sdd\nproject:\n  rigor: easy\n  review_ledger: false\n"
+                          f"{'  parity_proof: ' + mode + chr(10) if mode else ''}")
+        for source in sources:
+            self.write(f"{source}/description.md", "# Legacy\n\nKind: legacy\nConfirmed: 2026-10-01\n")
+        links = ", ".join(f"`{source}`" for source in sources)
+        folder = f"docs/changes/{'archive/2026-12-01-' if archived else ''}ep-catalog"
+        self.write(f"{folder}/01-proposal.md",
+                   f"# Catalog\n\nEpic: {EPIC}\nKind: {kind}\nParity with: {links}\n")
+        if not archived:
+            self.write("docs/specs/auth/spec.md", AUTH_SPEC)
+            write_activity(self.root)
+            self.write(f"{folder}/02-spec-delta.md", delta(added=ADDED_BLOCK))
+            self.write(f"{folder}/05-tests.md", "| TC | REQ | type | evidence |\n|---|---|---|---|\n")
+            self.write("tests/test_lockout.py", "def test_lock():  # REQ-AUTH-003\n    pass\n")
+            write_activity(self.root, name="catalog")
+        self.commit("docs: parity change")
+
+    def fake(self, *rules: dict) -> None:
+        fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "check"], "stdout": '{"findings": []}'}, *rules])
+
+    def proven(self, name: str) -> dict:
+        return {"argv": VERDICT + [name], "stdout": verdict(name, "proven")}
+
+    def run_step(self) -> tuple[int, dict]:
+        code, payload = self.check_json()
+        return code, self.step(payload, "parity")
+
+    def test_skipped_and_names_the_key_when_it_is_off(self):
+        self.parity_change(mode="off")
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (project.parity_proof is off)", step["detail"])
+
+    def test_skipped_when_the_key_is_unset(self):
+        self.parity_change(mode="")
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertIn("project.parity_proof is off", step["detail"])
+        self.assertEqual([], [c for c in calls(self.bin) if c[:2] == ["gin-qa", "parity"]])
+
+    def test_skipped_for_an_epic_of_another_kind(self):
+        self.parity_change(kind="capability")
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (the epic's kind is not parity)", step["detail"])
+
+    def test_skipped_without_the_sdd_layout(self):
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (not the SDD layout)", step["detail"])
+
+    def test_skipped_without_gin_qa(self):
+        self.parity_change()
+        with mock.patch.object(ship, "tool", lambda name, cwd=None: None):
+            code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (gin-qa is not on PATH)", step["detail"])
+
+    def test_skipped_when_gin_qa_has_no_parity_command(self):
+        self.parity_change()
+        self.fake({"argv": ["parity"], "stderr": "usage: gin-qa [-h] {cases,tests} ...\n", "exit": 2})
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (this gin-qa has no parity command)", step["detail"])
+
+    def test_skipped_without_a_parity_section(self):
+        self.parity_change()
+        self.fake({"argv": ["parity"], "stderr": NO_SECTION, "exit": 2})
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (the guidelines have no ## Parity section)", step["detail"])
+
+    def test_ok_under_block_when_every_capability_is_proven(self):
+        self.parity_change()
+        self.fake(self.proven("catalog"), self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((0, "ok"), (code, step["status"]))
+        self.assertEqual("parity proven: catalog, billing", step["detail"])
+
+    def test_partly_proven_warns_under_block_and_does_not_fail(self):
+        self.parity_change()
+        gap = (("Fresh inputs", "gap", "7 of 10 counted"),)
+        self.fake({"argv": VERDICT + ["catalog"], "stdout": verdict("catalog", "partly proven", gap)},
+                  self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((0, "warn"), (code, step["status"]))
+        self.assertIn("Fresh inputs: 7 of 10 counted", step["detail"] + step["cause"])
+
+    def not_proven(self) -> None:
+        fail = (("Same behaviour", "fail", "C01 differs"), ("Ran", "pass", "ok"))
+        self.fake({"argv": VERDICT + ["catalog"], "stdout": verdict("catalog", "not proven", fail), "exit": 1},
+                  self.proven("billing"))
+
+    def test_not_proven_warns_under_warn_and_does_not_fail(self):
+        self.parity_change(mode="warn")
+        self.not_proven()
+        code, step = self.run_step()
+        self.assertEqual((0, "warn"), (code, step["status"]))
+        self.assertIn("catalog: not proven", step["detail"] + step["cause"])
+
+    def test_not_proven_fails_under_block_with_the_reasons(self):
+        self.parity_change()
+        self.not_proven()
+        code, step = self.run_step()
+        self.assertEqual((1, "failed"), (code, step["status"]))
+        self.assertIn("catalog: not proven\n  Same behaviour: C01 differs", step["cause"])
+        self.assertNotIn("Ran:", step["cause"])
+        self.assertEqual("run /gin-qa:parity catalog, then gin ship check again", step["next"])
+
+    def test_each_folder_is_passed_as_source_grouped_by_capability(self):
+        self.parity_change()
+        self.fake(self.proven("catalog"), self.proven("billing"))
+        self.check_json()
+        found = [c[1:] for c in calls(self.bin) if c[:3] == ["gin-qa", *VERDICT]]
+        self.assertEqual([
+            VERDICT + ["catalog", "--source", f"{CAPS[0]}/description.md", "--source", f"{CAPS[1]}/description.md",
+                       "--format", "json"],
+            VERDICT + ["billing", "--source", f"{CAPS[2]}/description.md", "--format", "json"]], found)
+
+    def test_another_exit_2_counts_as_not_proven(self):
+        self.parity_change()
+        self.fake({"argv": VERDICT + ["catalog"], "stderr": "gin-qa error: bad Legacy command\n", "exit": 2},
+                  self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((1, "failed"), (code, step["status"]))
+        self.assertIn("catalog: not proven", step["cause"])
+        self.assertIn("bad Legacy command", step["cause"])
+
+    def test_reads_the_proposal_of_an_archived_change(self):
+        self.parity_change(archived=True)
+        self.fake(self.proven("catalog"), self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((0, "ok"), (code, step["status"]))
 
 
 class TestPendingAndOptions(ShipCheckCase):

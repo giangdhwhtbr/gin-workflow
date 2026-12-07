@@ -15,7 +15,7 @@ Check → confirm reviews → reconcile knowledge → present options → run th
 
 ## Steps
 
-1. Run `gin ship check --workflow-id <id>` once. Show each `warn` line and a failure as printed, and stop on a failure. A `skipped` `qa` step means: tell the user the QA check was skipped (the `qa-track` skill, Ship check, covers a failed one).
+1. Run `gin ship check --workflow-id <id>` once. Show each `warn` line and a failure as printed, and stop on a failure. A `skipped` `qa` step means: tell the user the QA check was skipped (the `qa-track` skill, Ship check, covers a failed one). A `parity` line lists what the parity proof does not show; `project.parity_proof` (`off`, `warn`, `block`) decides whether it stops the ship.
 2. Confirm that each track's review is approved or waived; the CLI cannot read this with `project.review_ledger` off. Send a track that is neither back to `/gin:review`.
 3. Before the options, reconcile knowledge per `learn` and commit the records on the feature branch; a commit after approval may touch only `.planning/specs/`, `.planning/reviews/`, and `.planning/knowledge/`.
 4. Present exactly the options that `gin ship check` printed under `options`, without extra explanation:

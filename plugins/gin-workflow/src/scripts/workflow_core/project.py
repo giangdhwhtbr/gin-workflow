@@ -20,6 +20,9 @@ RIGOR_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+PARITY_PROOF = ("off", "warn", "block")
+
+
 @dataclass(frozen=True)
 class ProjectSettings:
     stage: str = "brownfield"
@@ -38,6 +41,7 @@ class ProjectSettings:
     max_questions: int = 8
     layout: str = "legacy"
     spec_review: str = "chat"
+    parity_proof: str = "off"
 
     def to_dict(self) -> dict[str, Any]:
         return {name: (list(value) if isinstance(value, tuple) else dict(value) if isinstance(value, Mapping) else value)
@@ -75,6 +79,8 @@ def project_settings(config: Mapping[str, Any]) -> ProjectSettings:
         max_questions=int(_section(config, "clarify").get("max_questions", 8)),
         layout=str(_section(config, "artifacts").get("layout", "legacy")),
         spec_review=str(_section(config, "artifacts").get("spec_review", "chat")),
+        # YAML reads an unquoted `off` as False.
+        parity_proof="off" if project.get("parity_proof") is False else str(project.get("parity_proof", "off")),
     )
 
 

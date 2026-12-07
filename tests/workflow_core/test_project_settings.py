@@ -69,6 +69,24 @@ def _apply(assignments):
     return config
 
 
+class TestParityProof(unittest.TestCase):
+    def test_parity_proof_defaults_to_off(self):
+        self.assertEqual("off", project_settings({}).parity_proof)
+        self.assertEqual("off", project_settings({"project": {}}).to_dict()["parity_proof"])
+
+    def test_parity_proof_accepts_off_warn_block_and_yaml_false(self):
+        for value, expected in (("off", "off"), ("warn", "warn"), ("block", "block"), (False, "off")):
+            with self.subTest(value=value):
+                config = {"schema_version": "2.11", "project": {"parity_proof": value}}
+                validate_portable_config(config)
+                self.assertEqual(expected, project_settings(config).parity_proof)
+
+    def test_parity_proof_rejects_another_value(self):
+        for value in ("strict", True):
+            with self.subTest(value=value), self.assertRaises(ConfigValidationError):
+                validate_portable_config({"schema_version": "2.11", "project": {"parity_proof": value}})
+
+
 class TestPresets(unittest.TestCase):
     def test_single_provider_frontend_standard(self):
         assignments = preset_assignments(stage="brownfield", shape="frontend", rigor="standard",

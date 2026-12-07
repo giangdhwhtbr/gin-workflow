@@ -19,7 +19,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
-from . import specs, tasks, team_beads, team_host, team_pending, verification, workspace
+from . import epic_kind, specs, tasks, team_beads, team_host, team_pending, verification, workspace
 from .checkout import Worktree, main_checkout, worktrees
 from .configuration import ConfigValidationError
 from .events import EventPersistenceError, WorkflowEventStore
@@ -618,6 +618,98 @@ def qa(context: Context) -> StepResult:
         return StepResult("qa", "skipped", f"QA check (gin-qa exited 2: {(done.stderr or done.stdout).strip()})")
     return StepResult("qa", "failed", "gin-qa cases check", cause=(done.stdout or done.stderr).strip(),
                       next="fix the missing or stale cases, then run gin ship check again")
+
+
+def _parity_proposal(context: Context) -> str:
+    """The text of the epic's proposal, open or archived; "" when there is none."""
+    folder = _change(context)
+    if folder is None and (archived := _archived(context)):
+        cfg = specs.sdd_config(specs.load_config(context.worktree))
+        folder = specs.changes_dir(context.worktree, cfg) / "archive" / archived
+    if folder is None:
+        return ""
+    proposal = specs.change_file(folder, "proposal")
+    return proposal.read_text(encoding="utf-8", errors="replace") if proposal.is_file() else ""
+
+
+def _parity_groups(sources: Sequence[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """The `Parity with:` folders by capability, in order, and the folders that are not `<capability>/assets/<date>`."""
+    groups: dict[str, list[str]] = {}
+    malformed: list[str] = []
+    for source in sources:
+        parts = Path(source).parts
+        if len(parts) >= 3 and parts[-2] == "assets":
+            groups.setdefault(parts[-3], []).append(source)
+        else:
+            malformed.append(source)
+    return groups, malformed
+
+
+def _parity_verdict(executable: str, context: Context, capability: str, folders: Sequence[str]
+                    ) -> tuple[str, list[tuple[str, str, str]]] | str:
+    """`(verdict, [(state, check, reason)])` of one capability, or why the whole step is skipped."""
+    argv = [executable, "parity", "verdict", capability,
+            *(arg for folder in folders for arg in ("--source", f"{folder}/description.md")), "--format", "json"]
+    try:
+        done = subprocess.run(argv, cwd=context.worktree, text=True, capture_output=True, check=False)
+    except OSError as error:
+        return f"gin-qa failed: {error}"
+    if done.returncode == 2 and done.stderr.startswith("usage:") and "gin-qa parity" not in done.stderr:
+        return "this gin-qa has no parity command"
+    if done.returncode == 2 and "no '## Parity' section" in done.stderr:
+        return "the guidelines have no ## Parity section"
+    if done.returncode in (0, 1):
+        try:
+            found = json.loads(done.stdout)
+            checks = [(str(row["state"]), str(row["check"]), str(row.get("reason", ""))) for row in found["checks"]]
+            return str(found["verdict"]), checks
+        except (ValueError, KeyError, TypeError):
+            pass
+    return "not proven", [("fail", "gin-qa parity verdict", (done.stderr or done.stdout).strip()
+                           or f"exit {done.returncode}")]
+
+
+def parity(context: Context) -> StepResult:
+    """The parity proof of an epic of kind parity: `gin-qa parity verdict` for each capability it names."""
+    def skipped(why: str) -> StepResult:
+        return StepResult("parity", "skipped", f"parity proof ({why})")
+
+    mode = str(context.state.get("project", {}).get("parity_proof", "off"))
+    if not context.sdd:
+        return skipped("not the SDD layout")
+    text = _parity_proposal(context)
+    if epic_kind.spec_kind(text) != "parity":
+        return skipped("the epic's kind is not parity")
+    if mode == "off":
+        return skipped("project.parity_proof is off")
+    executable = tool("gin-qa", context.worktree)
+    if executable is None:
+        return skipped("gin-qa is not on PATH")
+    groups, malformed = _parity_groups(epic_kind.parity_sources(text))
+    results: dict[str, tuple[str, list[tuple[str, str, str]]]] = {}
+    for capability, folders in groups.items():
+        found = _parity_verdict(executable, context, capability, folders)
+        if isinstance(found, str):
+            return skipped(found)
+        results[capability] = found
+    for source in malformed:
+        results[source] = ("not proven", [("fail", "Parity with", f"{source} is not <capability>/assets/<date>")])
+    if not results:
+        results["Parity with"] = ("not proven", [("fail", "Parity with", "the proposal names no folder")])
+    if all(state == "proven" for state, _ in results.values()):
+        return StepResult("parity", "ok", f"parity proven: {', '.join(results)}")
+    lines: list[str] = []
+    for name, (state, checks) in results.items():
+        if state == "proven":
+            continue
+        wanted = "fail" if state == "not proven" else "gap"
+        lines += [f"{name}: {state}", *(f"  {check}: {reason}" for found, check, reason in checks if found == wanted)]
+    broken = [name for name, (state, _) in results.items() if state == "not proven"]
+    cause = "\n".join(lines)
+    if broken and mode == "block":
+        return StepResult("parity", "failed", "parity proof is not proven", cause=cause,
+                          next=f"run /gin-qa:parity {broken[0]}, then gin ship check again")
+    return StepResult("parity", "warn", "parity proof is not complete", cause=cause)
 
 
 def lane_plan(context: Context) -> StepResult:
@@ -1987,8 +2079,8 @@ def ship_policy(context: Context) -> StepResult:
                       next="choose the pr or keep option")
 
 
-CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan, pending,
-                                 pull_request, options)
+CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, parity, lane_plan,
+                                 pending, pull_request, options)
 # A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only. `gate` always
 # runs: open tracks stop a merge even when the base already holds the feature branch.
 MERGE_STEPS: tuple[Step, ...] = (clean_tree, branch, gate, *map(before_merge, (
@@ -2019,7 +2111,7 @@ CONFIRMED_DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout
 SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "pr": PR_STEPS,
                                             "keep": (keep,), "discard": DISCARD_STEPS, "close": CLOSE_STEPS}
 # Steps that change nothing.
-CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "lane plan",
+CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "parity", "lane plan",
                          "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
                          "handoff", "ship policy", "repositories merged", "lane"))
 

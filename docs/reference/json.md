@@ -36,6 +36,7 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `project.worktree` | string | Whether work runs in a worktree: `never`, `parallel`, or `always`. |
 | `project.review` | string | How tracks are reviewed: `self_check` or `independent`. |
 | `project.review_ledger` | boolean | True when the review ledger is on. |
+| `project.parity_proof` | string | Whether an unproven parity stops `gin ship`: `off`, `warn`, or `block`. |
 | `project.max_cycles` | integer | The most review cycles a track gets. |
 | `project.run_at` | string | Where verification runs: `track`, `push`, or `host`. |
 | `project.quick_max_files` | integer | The most files a `/quick` change may touch. |
