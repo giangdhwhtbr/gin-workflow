@@ -644,6 +644,19 @@ class TestSddAndQa(ShipCheckCase):
         step = self.step(payload, "sdd")
         self.assertEqual("gin specs renumber, then run the check again", step["next"])
 
+    def test_sdd_standalone_bead_without_a_change_folder_is_skipped(self):
+        self.write("docs/specs/auth/spec.md", AUTH_SPEC)
+        write_activity(self.root)
+        self.commit("docs: auth spec")
+        self.sdd("standard")
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/login"}, "solo")
+        code, payload = self.check_json(workflow="solo")
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "sdd")
+        self.assertEqual(("skipped", "standalone bead without a change folder"), (step["status"], step["detail"]))
+
     def test_qa_exit_2_is_skipped(self):
         self.sdd_change(covered=True)
         self.sdd("standard")

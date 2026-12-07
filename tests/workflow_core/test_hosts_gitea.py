@@ -286,7 +286,7 @@ class TestDoctor(GiteaCase):
                           "host_login": (False, f"gt auth login --host {BASE}")}, checks)
 
     def test_server_older_than_gitea_28_fails_and_28_passes(self):
-        for version, ok in (("27.1.0", False), ("1.22.0", False), ("28.0.0", True), ("29.0.0+dev-160-g55186ca39b", True)):
+        for version, ok in (("27.1.0", False), ("28.0.0", True), ("29.0.0+dev-160-g55186ca39b", True)):
             with self.subTest(version):
                 self.gitea_gt(version=version)
                 checks = self.checks()
@@ -294,6 +294,57 @@ class TestDoctor(GiteaCase):
                                                     checks["server_version"][0]))
                 if not ok:
                     self.assertIn(f"{BASE} runs Gitea {version}", checks["server_version"][1])
+
+    def test_a_gitea_1_x_server_passes_with_a_note(self):
+        for version in ("1.27.3", "1.22.0"):
+            with self.subTest(version):
+                self.gitea_gt(version=version)
+                ok, note = self.checks()["server_version"]
+                self.assertTrue(ok)
+                self.assertIn(f"{BASE} runs Gitea {version}, a release before Gitea 28", note)
+
+    def test_setup_doctor_shows_the_gitea_1_x_note_and_no_action(self):
+        self.gitea_gt(version="1.27.3")
+        result = run_cli(self.root, "setup", "doctor", "--format", "json", env=self.env)
+        detail = json.loads(result.stdout)["checks_details"]["team"]
+        self.assertTrue(detail["checks"]["server_version"], detail)
+        self.assertIn(f"{BASE} runs Gitea 1.27.3", detail["note"])
+        self.assertFalse(any("Gitea" in action for action in detail["actions"]), detail["actions"])
+
+    def team_doctor(self) -> dict:
+        result = run_cli(self.root, "setup", "doctor", "--format", "json", env=self.env)
+        return json.loads(result.stdout)["checks_details"]["team"]
+
+    def test_host_cli_checks_only_the_origin_instance(self):
+        self.gt([{"argv": ["--version"], "stdout": VERSION},
+                 {"argv": ["auth", "status"], "exit": 1,
+                  "stderr": "Error: 1 of 2 credentials cannot authenticate; set GITEA_INSTANCE_URL"},
+                 {"argv": ["auth", "status", "--host", BASE]},
+                 {"argv": ["api", "--host", BASE, "version"], "stdout": {"version": "28.0.0"}}])
+        detail = self.team_doctor()
+        self.assertTrue(detail["checks"]["host_cli"], detail)
+        self.assertNotIn(["gt", "auth", "status"], calls(self.bin))
+
+    def test_an_ssh_origin_checks_the_one_matching_logged_in_instance(self):
+        git(self.root, "remote", "set-url", "origin", SSH_REMOTE)
+        rows = [{"host": BASE, "user": "me"}, {"host": "https://other.example.com", "user": "me"}]
+        self.gt([{"argv": ["--version"], "stdout": VERSION},
+                 {"argv": ["auth", "status"], "exit": 1, "stderr": "Error: 1 of 2 credentials cannot authenticate"},
+                 {"argv": ["auth", "status", "--json"], "stdout": rows, "exit": 1},
+                 {"argv": ["auth", "status", "--host", BASE]},
+                 {"argv": ["api", "--host", BASE, "version"], "stdout": {"version": "28.0.0"}}])
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(["gt", "auth", "status", "--host", BASE], adapter("gitea").auth_check_argv(self.root))
+        detail = self.team_doctor()
+        self.assertTrue(detail["checks"]["host_cli"] and detail["checks"]["host_login"], detail)
+
+    def test_a_failing_sign_in_with_gt_installed_names_the_check_not_an_install(self):
+        self.gitea_gt(login=False)
+        detail = self.team_doctor()
+        self.assertFalse(detail["checks"]["host_cli"])
+        fix = next(action for action in detail["actions"] if "fails" in action)
+        self.assertTrue(fix.startswith(f"`gt auth status --host {BASE}` fails: run it to see why"), fix)
+        self.assertFalse(any(action.startswith("install gt") for action in detail["actions"]), detail["actions"])
 
     def test_an_unreadable_server_version_fails_with_a_fix(self):
         self.gt([{"argv": ["--version"], "stdout": VERSION}, {"argv": ["auth", "status"], "exit": 0},

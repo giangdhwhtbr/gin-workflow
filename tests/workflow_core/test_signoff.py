@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from specs_fixtures import ADDED_BLOCK, AUTH_SPEC, delta, make_change, make_repo, write  # noqa: E402
+from specs_fixtures import ADDED_BLOCK, AUTH_SPEC, delta, git, make_change, make_repo, write  # noqa: E402
 from workflow_core import signoff, specs  # noqa: E402
 from workflow_core.events import WorkflowEvent  # noqa: E402
 
@@ -35,7 +35,7 @@ class TestRequirements(unittest.TestCase):
     def test_an_unreadable_proposal_is_left_out(self):
         change = make_change(self.root)
         (change / "01-proposal.md").write_bytes(b"\xff\xfe Epic: ep-1\n")
-        self.assertIsNone(signoff.requirements_of(self.root, "ep-1"))
+        self.assertIsNone(signoff.signed_requirements(self.root, "ep-1")[0])
 
     def test_each_delta_block_is_listed_with_its_hash(self):
         base = specs.requirement_hash(self.root, self.cfg, "REQ-AUTH-002")[1]
@@ -43,7 +43,7 @@ class TestRequirements(unittest.TestCase):
         added = specs.parse_blocks(ADDED_BLOCK)[0][0]
         self.assertEqual([{"id": "REQ-AUTH-003", "hash8": specs.block_hash(added.text)[:8], "op": "added"},
                           {"id": "REQ-AUTH-002", "hash8": base[:8], "op": "removed"}],
-                         signoff.requirements_of(self.root, "ep-1"))
+                         signoff.signed_requirements(self.root, "ep-1")[0])
 
     def test_a_retired_block_is_listed_and_its_row_reads_back(self):
         retired = "### REQ-AUTH-003: Lock out\nReason: x\n"
@@ -60,9 +60,63 @@ class TestRequirements(unittest.TestCase):
 
     def test_no_list_without_a_change_or_with_the_legacy_layout(self):
         make_change(self.root)
-        self.assertIsNone(signoff.requirements_of(self.root, "ep-2"))
+        self.assertIsNone(signoff.signed_requirements(self.root, "ep-2")[0])
         legacy = make_repo(Path(self.tmp.name) / "legacy", layout="legacy")
-        self.assertIsNone(signoff.requirements_of(legacy, "ep-1"))
+        self.assertIsNone(signoff.signed_requirements(legacy, "ep-1")[0])
+
+
+class TestSignedRequirements(unittest.TestCase):
+    """The list a sign-off records: the merge commit of the spec PR first, then the working tree."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = make_repo(Path(self.tmp.name) / "repo")
+        write(self.root, "docs/specs/auth/spec.md", AUTH_SPEC)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "base")
+        added = specs.parse_blocks(ADDED_BLOCK)[0][0]
+        self.rows = [{"id": "REQ-AUTH-003", "hash8": specs.block_hash(added.text)[:8], "op": "added"}]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def merged_elsewhere(self) -> str:
+        """Commit the change on another branch and come back: the working tree lacks it."""
+        git(self.root, "switch", "-qc", "spec")
+        make_change(self.root)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "spec")
+        merged = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "switch", "-q", "main")
+        return merged
+
+    def test_the_merge_commit_gives_the_list_when_the_checkout_lacks_the_change(self):
+        merged = self.merged_elsewhere()
+        self.assertFalse((self.root / "docs/changes").exists())
+        self.assertEqual((self.rows, None), signoff.signed_requirements(self.root, "ep-1", merged))
+
+    def test_the_merge_commit_wins_over_another_delta_in_the_working_tree(self):
+        merged = self.merged_elsewhere()
+        make_change(self.root, spec_delta=delta(added=ADDED_BLOCK.replace("15 minutes", "30 minutes")))
+        self.assertNotEqual(self.rows, signoff.signed_requirements(self.root, "ep-1")[0])
+        self.assertEqual((self.rows, None), signoff.signed_requirements(self.root, "ep-1", merged))
+
+    def test_an_unknown_merge_commit_falls_back_to_the_working_tree(self):
+        make_change(self.root)
+        self.assertEqual((self.rows, None), signoff.signed_requirements(self.root, "ep-1", "f" * 40))
+        self.assertEqual((self.rows, None), signoff.signed_requirements(self.root, "ep-1", "--output=x"))
+
+    def test_no_change_of_the_epic_is_a_warning_with_the_sdd_layout_only(self):
+        rows, warning = signoff.signed_requirements(self.root, "ep-1", "f" * 40)
+        self.assertIsNone(rows)
+        self.assertIn("no change under docs/changes says `Epic: ep-1`", warning)
+        self.assertIn("merge commit ffffffffffff", warning)
+        legacy = make_repo(Path(self.tmp.name) / "legacy", layout="legacy")
+        self.assertEqual((None, None), signoff.signed_requirements(legacy, "ep-1"))
+
+    def test_a_change_without_a_spec_delta_is_no_warning(self):
+        write(self.root, "docs/changes/ep-1-tidy/01-proposal.md", "# Tidy\n\nEpic: ep-1\nKind: technical\n")
+        self.assertEqual((None, None), signoff.signed_requirements(self.root, "ep-1"))
 
 
 class TestSources(unittest.TestCase):

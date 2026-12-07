@@ -35,7 +35,7 @@ class TestRouteCost(unittest.TestCase):
         self.assertEqual(1, row(report(), "sonnet/medium")["tracks"])
 
     def test_both_agent_type_prefixes_are_read(self):
-        # d2 and r2 use the retired plugin prefix, d1 uses gin:developer.
+        # d2 and r2 carry the pre-rename agent type prefix (developer, code-reviewer); d1 is gin:developer.
         rep = report()
         self.assertEqual(1, row(rep, "haiku/low")["tracks"])
         self.assertEqual(2, row(rep, "haiku/low")["review_cycles"])

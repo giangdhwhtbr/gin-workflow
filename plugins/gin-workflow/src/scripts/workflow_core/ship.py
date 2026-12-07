@@ -560,6 +560,8 @@ def sdd(context: Context) -> StepResult:
         return StepResult("sdd", "skipped", "not the SDD layout")
     if _change(context) is None and (archived := _archived(context)):
         return StepResult("sdd", "ok", f"{context.epic} is archived as {archived}")
+    if context.standalone and _change(context) is None:
+        return StepResult("sdd", "skipped", "standalone bead without a change folder")
     code, payload, _ = _specs(context, "lint", "--change", context.epic, "--against", context.base)
     if code:
         findings = [str(item) for item in (payload or {}).get("findings", [])]

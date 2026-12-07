@@ -4,14 +4,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
+import tempfile
 from typing import Any, Mapping, Sequence
 
 from .checkout import main_checkout
 from .events import EventPersistenceError, WorkflowEvent, WorkflowEventStore
-from .specs import (DELTA_SECTIONS, Block, SpecsError, block_hash, change_epic, delta_blocks, line_value, load_config,
-                    open_changes, sdd_config)
+from .specs import (DELTA_SECTIONS, Block, SpecsError, block_hash, change_epic, change_file, changes_dir,
+                    delta_blocks, line_value, load_config, sdd_config)
 from .waivers import WAIVER_EVENT_TYPE
 
 SIGNOFF_FILE = "06-signoff.md"
@@ -49,24 +51,98 @@ def change_requirements(root: Path, change: Path) -> list[dict[str, str]]:
             for block in blocks if block.section in DELTA_SECTIONS]
 
 
-def requirements_of(root: Path, workflow_id: str) -> list[dict[str, str]] | None:
-    """The requirement list of a `requirement.confirmed` event: the delta rows of each open change whose proposal
-    says `Epic: <workflow_id>`, with the SDD layout; None without setup, the SDD layout, or such a change."""
+def _sdd(root: Path) -> Mapping[str, Any] | None:
+    """The SDD settings of `root`; None without setup or with another layout."""
     try:
         cfg = sdd_config(load_config(root))
     except ValueError:  # SpecsError (no setup) and ConfigValidationError (invalid config) both derive from it
         return None
-    if cfg["layout"] != "sdd":
-        return None
-    found: list[dict[str, str]] | None = None
-    for change in open_changes(root, cfg):
-        try:
-            rows = change_requirements(root, change) if change_epic(change) == workflow_id else None
-        except (SpecsError, OSError, UnicodeDecodeError):  # no `Epic:` line, or an unreadable proposal or delta
+    return cfg if cfg["layout"] == "sdd" else None
+
+
+def _epic_changes(root: Path, cfg: Mapping[str, Any], workflow_id: str) -> list[Path]:
+    """Change folders, archive left out, whose proposal says `Epic: <workflow_id>`."""
+    base = changes_dir(root, cfg)
+    found = []
+    for change in sorted(base.iterdir()) if base.is_dir() else []:
+        if not change.is_dir() or change.name == "archive":
             continue
-        if rows is not None:
-            found = [*(found or []), *rows]
+        try:
+            if change_epic(change) == workflow_id:
+                found.append(change)
+        except (SpecsError, OSError, UnicodeDecodeError):  # no `Epic:` line, or an unreadable proposal
+            continue
     return found
+
+
+def _rows(root: Path, changes: Sequence[Path]) -> list[dict[str, str]] | None:
+    """The delta rows of the changes that have a spec delta; None when none has one."""
+    found: list[dict[str, str]] | None = None
+    for change in changes:
+        if not change_file(change, "spec-delta").is_file():
+            continue
+        try:
+            rows = change_requirements(root, change)
+        except (SpecsError, OSError, UnicodeDecodeError):
+            continue
+        found = [*(found or []), *rows]
+    return found
+
+
+_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+
+
+def _git(root: Path, *args: str) -> bytes | None:
+    """The stdout of a git command in `root`; None when it fails or takes over 30 seconds."""
+    try:
+        done = subprocess.run(["git", *args], cwd=root, capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _changes_at(root: Path, cfg: Mapping[str, Any], commit: str, into: Path) -> bool:
+    """Copy the `.md` files of each change folder at `commit`, archive left out, under `into`; False when the commit
+    cannot be read here (not fetched, or not a commit id)."""
+    if not _COMMIT.match(commit):
+        return False
+    base = PurePosixPath(str(cfg["changes"]).strip("/"))
+    listed = _git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", base.as_posix())
+    if listed is None:
+        return False
+    for path in filter(None, listed.decode("utf-8", "replace").split("\0")):
+        parts = PurePosixPath(path).parts[len(base.parts):]
+        if len(parts) != 2 or parts[0] == "archive" or not parts[1].endswith(".md"):
+            continue
+        shown = _git(root, "show", f"{commit}:./{path}")  # ls-tree names paths from the cwd, as `./` does
+        if shown is None:
+            return False
+        target = into / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(shown)
+    return True
+
+
+def signed_requirements(root: Path, workflow_id: str,
+                        merge_commit: str = "") -> tuple[list[dict[str, str]] | None, str | None]:
+    """The requirement list of a `requirement.confirmed` event and a warning. A spec PR's merge commit holds the
+    approved delta whatever branch the checkout is on, so its changes come first; the working tree is the fallback.
+    The warning says that no change of the epic was found there, with the SDD layout."""
+    cfg = _sdd(root)
+    if cfg is None:
+        return None, None
+    if merge_commit:
+        with tempfile.TemporaryDirectory() as tree:
+            if _changes_at(root, cfg, merge_commit, Path(tree)):
+                changes = _epic_changes(Path(tree), cfg, workflow_id)
+                if changes:
+                    return _rows(Path(tree), changes), None
+    changes = _epic_changes(root, cfg, workflow_id)
+    if changes:
+        return _rows(root, changes), None
+    where = f"the working tree or merge commit {merge_commit[:12]}" if merge_commit else "the working tree"
+    return None, (f"no requirement hashes recorded: no change under {cfg['changes']} says `Epic: {workflow_id}` in "
+                  f"{where}; fetch the merged change or record from a checkout that has it, then record again")
 
 
 def _requirements(value: Any) -> tuple[tuple[str, str, str], ...] | None:
