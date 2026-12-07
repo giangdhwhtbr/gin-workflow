@@ -358,11 +358,31 @@ def _parity_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gin-qa parity")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("plan", parents=[common]).add_argument("capability")
+    item = sub.add_parser("run", parents=[common])
+    item.add_argument("capability")
+    mode = item.add_mutually_exclusive_group()
+    mode.add_argument("--canary", metavar="PATCH")
+    mode.add_argument("--fresh", action="store_true")
+    item = sub.add_parser("accept", parents=[common])
+    item.add_argument("capability")
+    item.add_argument("target")
+    item.add_argument("--reason", required=True)
     return parser
 
 
 def _run_parity(args: argparse.Namespace) -> int:
     root, eff = locate(args.repository)
+    if args.command == "run":
+        payload = parity.run(root, eff, args.capability, canary=args.canary, fresh=args.fresh)
+        _emit(payload, args.format, "\n".join([*(f"{row['id']} {row['verdict']}" for row in payload["entries"]),
+                                               *payload["findings"],
+                                               *(f"{row['tc']} {row['result']}" for row in payload["recorded"]),
+                                               f"run: {payload['run']}"]))
+        return payload["exit"]
+    if args.command == "accept":
+        payload = parity.accept(root, eff, args.capability, args.target, args.reason)
+        _emit(payload, args.format, f"accepted {payload['target']} ({payload['kind']}) in {payload['file']}")
+        return 0
     work = parity.plan(root, eff, args.capability)
     lines = [*(f"missing {row['tc']}" for row in work["missing"]),
              *(f"stale {row['id']} ({row['tc']})" for row in work["stale"]),
@@ -436,7 +456,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("usage: gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export} ...\n"
               "       gin-qa e2e {init,plan,pin,run,check,export} ...\n"
               "       gin-qa tests {plan,pin,check,run} ...\n"
-              "       gin-qa parity plan <capability> [--format text|json]\n"
+              "       gin-qa parity {plan,run,accept} <capability> ...\n"
               "       gin-qa runs export [--capability CAP] [--case TC-ID] [--since YYYY-MM-DD]\n"
               "       gin-qa report [capability] [--out DIR] [--zip]", file=sys.stderr)
         return 2

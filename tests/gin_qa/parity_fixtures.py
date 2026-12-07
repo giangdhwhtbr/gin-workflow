@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qa_fixtures import (AUTH_SPEC, case_file, commit_all, gin_workflow_bin, hash8,  # noqa: E402,F401
                          make_repo, python_stub, write, write_activity)
+from gin_qa import cases as tc  # noqa: E402
 from gin_qa.cases import hash8 as case_hash8, parse_case_file  # noqa: E402
 
 CAP = "auth"
@@ -127,3 +128,45 @@ def put_input(root: Path, name: str, data: str, *, fresh: bool = False, capabili
 
 def put_legacy(root: Path, name: str, data: str, capability: str = CAP) -> Path:
     return write(root, f"{HOME}/legacy/{capability}/{name}", data)
+
+
+# Helpers of the run and accept tests.
+
+def seed(root: Path, bin_dir: Path, *names: str, tc_id: str = "TC-AUTH-001", data: str = "{}\n",
+         screen: str = "Sign in", legacy: bool = True, **top: Any) -> str:
+    """One parity case `tc_id` with an entry, an input, and (recorded mode) a legacy output per name; the
+    manifest is written and the pin returned."""
+    pin = parity_case(root, bin_dir, tc_id, screen)
+    for name in names:
+        put_input(root, f"{name}.json", data)
+        if legacy:
+            put_legacy(root, f"{name}.json", data)
+    write_manifest(root, [entry(name, pin, legacy=f"{name}.json" if legacy else None) for name in names], **top)
+    return pin
+
+
+def fake(root: Path, side: str, name: str, data: str) -> None:
+    """What the `echo-system` stand-in writes for `name` on `side` instead of the input's bytes."""
+    write(root, f".fake/{side}/{name}", data)
+
+
+def fake_exit(root: Path, side: str, code: int) -> None:
+    write(root, f".fake/{side}.exit", str(code))
+
+
+def fake_skip(root: Path, side: str, *names: str) -> None:
+    write(root, f".fake/{side}.skip", "\n".join(names))
+
+
+def result_of(root: Path, tc_id: str) -> str:
+    """The `Result` field of a case, `not run` without one."""
+    cases, _ = tc.load(root, "qa/cases")
+    return next(case for case in cases if case.id == tc_id).fields.get("Result", "not run")
+
+
+def run_json(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    return json.loads((root / payload["run"] / "run.json").read_text(encoding="utf-8"))
+
+
+def equivalence_of(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    return json.loads((root / payload["run"] / "EQUIVALENCE.json").read_text(encoding="utf-8"))

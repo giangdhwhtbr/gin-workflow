@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import posixpath
@@ -10,12 +11,15 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from typing import Any
 
 from . import cases as tc
-from .reqs import Effective, QaError
+from .reqs import Effective, QaError, workspace_checkouts
+from .vendor import compare
 
 SECTION = "## Parity"
+TIMEOUT_SECONDS = 600
 _ITEM = re.compile(r"^- (New|Legacy|Legacy environment|Malformed inputs): (.*)$")
 _BACKTICKED = re.compile(r"`([^`]+)`")
 _ENVIRONMENT = re.compile(r"^(\S.*?);\s*writes:\s*(yes|no)$")
@@ -261,3 +265,249 @@ def plan(root: Path, eff: Effective, capability: str) -> dict[str, Any]:
                  if f"{row['path']}#{screen}" not in refs | not_compared]
     return {"missing": [{"tc": case_id, "title": case.title} for case_id, case in cases.items() if case_id not in named],
             "stale": stale, "orphan": orphan, "uncovered": uncovered, "findings": findings}
+
+
+def runs(root: Path, eff: Effective, capability: str) -> list[dict[str, Any]]:
+    """Each readable `run.json` of `capability` plus `run`: its folder, oldest first (`started`, then folder name)."""
+    base = posixpath.join(folder(eff, capability), "runs")
+    found: list[dict[str, Any]] = []
+    for path in sorted((root / base).glob("*/run.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and isinstance(record.get("kind"), str) and isinstance(record.get("started"), str):
+            found.append({**record, "run": posixpath.join(base, path.parent.name)})
+    return sorted(found, key=lambda record: (record["started"], record["run"]))
+
+
+def latest(root: Path, eff: Effective, capability: str, kind: str) -> dict[str, Any] | None:
+    return next((record for record in reversed(runs(root, eff, capability)) if record["kind"] == kind), None)
+
+
+def equivalence(root: Path, run: dict[str, Any]) -> dict[str, Any] | None:
+    """The run's `EQUIVALENCE.json`; None when it is missing or unreadable."""
+    try:
+        data = json.loads((root / run["run"] / "EQUIVALENCE.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_json(path: Path, data: Any) -> None:
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _program(root: Path, command: str) -> tuple[list[str], str]:
+    """(argv, the resolved program) of a declared command, resolved as `gin_qa/tests.py` resolves a Run command."""
+    argv = shlex.split(command)
+    program = shutil.which(str(root / argv[0]) if "/" in argv[0] or "\\" in argv[0] else argv[0])
+    if program is None:
+        raise QaError(f"{argv[0]}: not found; check the Parity section of the guidelines")
+    return argv, program
+
+
+def _new_run_folder(root: Path, eff: Effective, capability: str, kind: str) -> str:
+    """Creates `parity/<cap>/runs/<UTC stamp>-<kind>`, with `-2`, `-3`, ... when another run took the name."""
+    base = posixpath.join(folder(eff, capability), "runs")
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S") + f"-{kind}"
+    shown, number = posixpath.join(base, stamp), 2
+    (root / base).mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            (root / shown).mkdir()
+            return shown
+        except FileExistsError:  # another run started in the same second
+            shown, number = posixpath.join(base, f"{stamp}-{number}"), number + 1
+
+
+def _execute(root: Path, program: str, argv: list[str], side: str, record: dict[str, Any],
+             findings: list[str]) -> None:
+    """Runs one side without a shell; its stdout goes to stderr. Exit, timeout, and failure go to `record`."""
+    try:
+        record["exits"][side] = subprocess.run([program, *argv[1:]], cwd=root, stdout=sys.stderr,
+                                               timeout=TIMEOUT_SECONDS).returncode
+    except subprocess.TimeoutExpired:
+        record["timed_out"].append(side)
+        findings.append(f"{side}: timed out after {TIMEOUT_SECONDS} seconds")
+    except OSError as error:
+        findings.append(f"{side}: {error}")
+    else:
+        if record["exits"][side]:
+            findings.append(f"{side}: exited {record['exits'][side]}")
+
+
+def _head(root: Path) -> str:
+    done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _select(root: Path, eff: Effective, capability: str, fresh: bool, declaration: Declaration, kind: str,
+            ) -> tuple[list[dict[str, Any]], list[str], dict[str, tc.Case], dict[str, Any]]:
+    """(entries to run, stale ids, parity cases, manifest); every unusable input is a QaError before any write."""
+    cases = parity_cases(root, eff, capability)
+    manifest = load_manifest(root, eff, capability, fresh)
+    entries: list[dict[str, Any]] = []
+    stale: list[str] = []
+    for row in manifest["cases"]:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            raise QaError(f"{capability}: a manifest entry needs an id; run gin-qa parity plan {capability}")
+        pin = _PIN.match(row["case"]) if isinstance(row.get("case"), str) else None
+        if not fresh and (pin is None or pin.group(1) not in cases or pin.group(2) != tc.hash8(cases[pin.group(1)])):
+            stale.append(row["id"])
+            continue
+        entries.append(row)
+    if not entries:
+        raise QaError(f"no fresh entry; add inputs to {posixpath.join(folder(eff, capability), 'fresh/cases.json')}"
+                      if fresh else f"no current entry; run gin-qa parity plan {capability}")
+    inputs = posixpath.join(folder(eff, capability), "fresh/inputs" if fresh else "inputs")
+    legacy_dir = posixpath.join(home(eff), "legacy", capability)
+    for row in entries:
+        for key, where in (("input", inputs), *((("legacy", legacy_dir),) if declaration.legacy is None
+                                                 and kind == "full" else ())):
+            if _bad_name(row.get(key)) or not (root / where / row[key]).is_file():
+                raise QaError(f"{row['id']}: {key} {row.get(key)!r} is not a file name of {where}; "
+                              f"run gin-qa parity plan {capability}")
+    return entries, stale, cases, manifest
+
+
+def _verdict_to_result(verdicts: list[str]) -> str:
+    return "failed" if "differs" in verdicts else "blocked" if "missing" in verdicts else "passed"
+
+
+def run(root: Path, eff: Effective, capability: str, *, canary: str | None = None,
+        fresh: bool = False) -> dict[str, Any]:
+    """One full, canary, or fresh run: both sides' outputs, `compare.py`'s verdicts, and (full) the case results."""
+    capability = tc.capability_arg(capability)
+    declaration = require(root, eff)
+    if canary is not None and fresh:
+        raise QaError("--canary and --fresh exclude each other")
+    if fresh and declaration.legacy is None:
+        raise QaError(f"--fresh needs a Legacy: command in the {SECTION} section of {eff.guidelines}; "
+                      "recorded mode has none")
+    kind = "canary" if canary else "fresh" if fresh else "full"
+    patch = base = None
+    if canary is not None:
+        patch = Path(canary)
+        if not patch.is_file() or patch.stat().st_size == 0:
+            raise QaError(f"{canary}: the canary patch must be a non-empty file")
+        base = latest(root, eff, capability, "full")
+        if base is None:
+            raise QaError(f"no full run of {capability} to compare a canary against; run gin-qa parity run first")
+    live = (base["mode"] == "live") if base else declaration.legacy is not None
+    sides = {"new": declaration.new, "legacy": declaration.legacy if live and kind != "canary" else None}
+    programs = {side: _program(root, command) for side, command in sides.items() if command}
+    entries, stale, cases, manifest = _select(root, eff, capability, fresh, declaration, kind)
+
+    shown = _new_run_folder(root, eff, capability, kind)
+    run_dir = root / shown
+    inputs_dir = posixpath.join(folder(eff, capability), "fresh/inputs" if fresh else "inputs")
+    (run_dir / "inputs").mkdir()
+    for row in entries:
+        shutil.copyfile(root / inputs_dir / row["input"], run_dir / "inputs" / row["input"])
+    if patch is not None:
+        shutil.copyfile(patch, run_dir / "canary.patch")
+    legacy_source = posixpath.join(home(eff), "legacy", capability)
+    if not live or kind == "canary":
+        (run_dir / "legacy").mkdir()
+        for row in entries:
+            source = (root / base["run"] / "legacy" / row["input"]) if base else root / legacy_source / row["legacy"]
+            if source.is_file():
+                shutil.copyfile(source, run_dir / "legacy" / row["input"])
+    out = {"new": str(run_dir / "new"), "legacy": str(run_dir / "legacy")}
+    commands = {side: [token.replace("{inputs}", str(run_dir / "inputs")).replace("{out}", out[side])
+                       for token in programs[side][0]] if side in programs else None for side in ("new", "legacy")}
+    record: dict[str, Any] = {
+        "parity": capability, "kind": kind, "mode": "live" if live else "recorded",
+        "started": datetime.now(timezone.utc).isoformat(), "commit": _head(root), "commands": commands,
+        "exits": {"new": None, "legacy": None}, "timed_out": [], "entries": [row["id"] for row in entries],
+        "stale": stale, "base": base["run"] if base else None, "compare_exit": None}
+    checkouts = workspace_checkouts(eff)
+    if checkouts:
+        record["checkouts"] = checkouts
+    _write_json(run_dir / "run.json", record)
+    findings: list[str] = []
+    for side, (argv, program) in programs.items():
+        _execute(root, program, commands[side], side, record, findings)
+    _write_json(run_dir / "run.json", record)
+
+    compared: dict[str, Any] = {
+        "system": capability,
+        "legacy": {"label": declaration.legacy_environment if live else "recorded outputs",
+                   "command": declaration.legacy or ""},
+        "new": {"label": "new", "command": declaration.new},
+        "cases": [{"id": row["id"], "title": cases[_PIN.match(row["case"]).group(1)].title if not fresh else row["id"],
+                   **{key: row[key] for key in ("case", "input", "mask", "tolerance", "approvedDifference")
+                      if key in row},
+                   "legacy": f"legacy/{row['input']}", "new": f"new/{row['input']}"} for row in entries]}
+    if "tolerance" in manifest:
+        compared["tolerance"] = manifest["tolerance"]
+    _write_json(run_dir / "cases.json", compared)
+    record["compare_exit"] = compare.main([str(run_dir / "cases.json"), "--out", str(run_dir / "EQUIVALENCE.json"),
+                                           "--quiet"])
+    _write_json(run_dir / "run.json", record)
+    if record["compare_exit"] == 2:
+        raise QaError(f"{shown}: compare.py refused the comparison; see its message above")
+    result = equivalence(root, {"run": shown})
+    if result is None:
+        raise QaError(f"{shown}/EQUIVALENCE.json: not written")
+    rows = [{"id": row["id"], "verdict": row["verdict"], "reason": row["reason"]} for row in result["cases"]]
+    recorded: list[dict[str, str]] = []
+    if kind == "full":
+        by_case: dict[str, list[str]] = {}
+        for row, verdict in zip(entries, rows):
+            by_case.setdefault(_PIN.match(row["case"]).group(1), []).append(verdict["verdict"])
+        for case_id, verdicts in by_case.items():
+            status = _verdict_to_result(verdicts)
+            try:
+                tc.record_result(root, eff.cases_dir, case_id, status, run=shown, evidence=[shown])
+            except (ValueError, OSError) as error:
+                findings.append(f"{case_id}: result not recorded: {error}")
+                continue
+            recorded.append({"tc": case_id, "result": status})
+    failed = (any(row["verdict"] in ("differs", "missing") for row in rows) or bool(record["timed_out"])
+              or any(code != 0 for code in record["exits"].values() if code is not None)
+              or any(side in programs and record["exits"][side] is None for side in programs)
+              or record["compare_exit"] != 0)
+    return {"run": shown, "kind": kind, "mode": record["mode"], "exit": 1 if failed else 0, "entries": rows,
+            "recorded": recorded, "findings": findings}
+
+
+def _git_email(root: Path) -> str:
+    done = subprocess.run(["git", "config", "user.email"], cwd=root, capture_output=True, text=True, check=False)
+    if not done.stdout.strip():
+        raise QaError("git config user.email is not set; set it so the acceptance names who accepted")
+    return done.stdout.strip()
+
+
+def accept(root: Path, eff: Effective, capability: str, target: str, reason: str) -> dict[str, str]:
+    """Records a person's acceptance: a difference of an entry, or a screen that is not compared."""
+    capability = tc.capability_arg(capability)
+    require(root, eff)
+    tc.one_line(reason)
+    by, at = _git_email(root), datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    path = posixpath.join(folder(eff, capability), "cases.json")
+    if "#" in target:
+        if not any(f"{row['path']}#{name}" == target for row in screens(eff, capability) for name in row["screens"]):
+            raise QaError(f"{target}: not a screen of a confirmed legacy description of {capability}")
+        manifest = load_manifest(root, eff, capability)
+        if not (root / path).is_file():
+            manifest = {"system": capability, "cases": []}
+        rows = [row for row in manifest.get("notCompared", []) if not (isinstance(row, dict) and row.get("screen") == target)]
+        manifest["notCompared"] = [*rows, {"screen": target, "reason": reason, "by": by, "at": at}]
+        kind = "screen"
+    else:
+        kind = "entry"
+        for fresh in (False, True):
+            manifest = load_manifest(root, eff, capability, fresh)
+            found = next((row for row in manifest["cases"] if isinstance(row, dict) and row.get("id") == target), None)
+            if found is not None:
+                break
+        else:
+            raise QaError(f"{target}: no such entry in the manifest or the fresh manifest of {capability}")
+        found.update({"approvedDifference": reason, "approvedBy": by, "approvedAt": at})
+        path = posixpath.join(folder(eff, capability), "fresh/cases.json" if fresh else "cases.json")
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    tc.write_atomic(root / path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    return {"capability": capability, "target": target, "kind": kind, "reason": reason, "by": by, "at": at,
+            "file": path}
