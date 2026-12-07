@@ -1,4 +1,4 @@
-"""`gin-qa cases`, `gin-qa e2e`, `gin-qa tests`, `gin-qa runs`, and `gin-qa report`: exit 0 ok, 1 findings, 2 usage or environment error."""
+"""`gin-qa cases`, `gin-qa e2e`, `gin-qa tests`, `gin-qa parity`, `gin-qa runs`, and `gin-qa report`: exit 0 ok, 1 findings, 2 usage or environment error."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 from typing import Any, Sequence
 
 from . import cases as tc
-from . import bugs, e2e, numbering, report, runs, tests
+from . import bugs, e2e, numbering, parity, report, runs, tests
 from .reqs import Effective, QaError, current_hashes, locate, specs_reqs
 
 VERSION = "3.5.4"
@@ -151,6 +151,7 @@ def _check(root: Path, eff: Effective, change: str | None) -> list[str]:
     types, problems = tc.declared_types(root, eff.guidelines)
     errors += problems
     errors += tc.regression_level(root, eff.guidelines)[1]
+    errors += parity.case_findings(cases)
     if types is not None:
         errors += [f"{case.path}:{case.line}: {case.id}: type '{case.type}' is not listed under "
                    f"'{tc.TYPES_SECTION}' in {eff.guidelines}" for case in cases if case.type and case.type not in types]
@@ -350,6 +351,27 @@ def _run_tests(args: argparse.Namespace) -> int:
     return code or (1 if errors else 0)
 
 
+def _parity_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--repository", type=Path, default=None)
+    common.add_argument("--format", choices=("text", "json"), default="text")
+    parser = argparse.ArgumentParser(prog="gin-qa parity")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan", parents=[common]).add_argument("capability")
+    return parser
+
+
+def _run_parity(args: argparse.Namespace) -> int:
+    root, eff = locate(args.repository)
+    work = parity.plan(root, eff, args.capability)
+    lines = [*(f"missing {row['tc']}" for row in work["missing"]),
+             *(f"stale {row['id']} ({row['tc']})" for row in work["stale"]),
+             *(f"orphan {row['id']}" for row in work["orphan"]),
+             *(f"uncovered {row['path']}#{row['screen']}" for row in work["uncovered"]), *work["findings"]]
+    _emit({"guidelines": eff.guidelines, **work}, args.format, "\n".join(lines) or "nothing to do")
+    return 1 if work["findings"] else 0
+
+
 def _report_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gin-qa report")
     parser.add_argument("capability", nargs="?")
@@ -408,11 +430,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"gin-qa {VERSION}")
         return 0
     groups = {"cases": (_parser, _run), "e2e": (_e2e_parser, _run_e2e), "tests": (_tests_parser, _run_tests),
+              "parity": (_parity_parser, _run_parity),
               "runs": (_runs_parser, _run_runs), "report": (_report_parser, _run_report)}
     if not argv or argv[0] not in groups:
         print("usage: gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export} ...\n"
               "       gin-qa e2e {init,plan,pin,run,check,export} ...\n"
               "       gin-qa tests {plan,pin,check,run} ...\n"
+              "       gin-qa parity plan <capability> [--format text|json]\n"
               "       gin-qa runs export [--capability CAP] [--case TC-ID] [--since YYYY-MM-DD]\n"
               "       gin-qa report [capability] [--out DIR] [--zip]", file=sys.stderr)
         return 2

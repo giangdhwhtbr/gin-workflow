@@ -96,7 +96,7 @@ class TestRenumber(RenumberCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("TC-AUTH-005 -> TC-AUTH-003\nTC-AUTH-009 -> TC-AUTH-004\n", result.stdout)
         self.assertTrue(result.stdout.endswith(
-            "not rewritten: bug bead titles, gin-qa tests run folders, exported reports\n"))
+            "not rewritten: bug bead titles, gin-qa tests run folders, parity run folders, exported reports\n"))
         self.assertEqual(["TC-AUTH-001-one.e2e.md", "TC-AUTH-002-two.api.md", "TC-AUTH-003-five.e2e.md",
                           "TC-AUTH-004-nine.api.md"],
                          sorted(path.name for path in (self.root / "qa/cases/auth").glob("*.md")))
@@ -121,6 +121,16 @@ class TestRenumber(RenumberCase):
                                group="e2e").stdout)
         row = next(row for row in export["cases"] if row["id"] == "TC-AUTH-003")
         self.assertEqual(1, len(row["results"]))
+
+    def test_renumber_rewrites_the_parity_manifest(self):
+        manifest = write(self.root, "qa/parity/auth/cases.json", json.dumps({"system": "auth", "cases": [
+            {"id": "C01", "case": f"TC-AUTH-005@{self.tc_hash('TC-AUTH-005')}", "input": "a.json",
+             "legacy": "a.json"}]}, indent=2) + "\n")
+        commit_all(self.root)
+        result = self.renumber("--format", "json")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("qa/parity/auth/cases.json", json.loads(result.stdout)["files"])
+        self.assertEqual(f"TC-AUTH-003@{self.tc_hash('TC-AUTH-003')}", json.loads(manifest.read_text())["cases"][0]["case"])
 
     def test_chained_numbers_move_in_one_pass(self):
         (self.root / "qa/cases/auth/TC-AUTH-001-one.e2e.md").unlink()

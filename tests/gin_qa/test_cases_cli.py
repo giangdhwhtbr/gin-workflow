@@ -290,6 +290,38 @@ class TestIdsAndExport(QaCase):
                 self.assertEqual(1, qa(self.root, self.bin, "check").returncode)
 
 
+class TestParityCases(QaCase):
+    def put(self, name: str, ref: str, extra: str = "") -> None:
+        write(self.root, f"qa/cases/auth/{name}", case_file(name.split("-x")[0], ref, extra=extra))
+
+    def test_check_reports_a_parity_case_without_legacy(self):
+        ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
+        self.put("TC-AUTH-001-x.parity.md", ref)
+        self.put("TC-AUTH-002-x.parity.md", ref, "Legacy: qa/legacy/auth/list.json\n")
+        self.put("TC-AUTH-003-x.parity.md", ref, "Legacy: docs/specs/auth/assets/2026-10-01/description.md#Help\n")
+        write(self.root, "qa/guidelines.md", "## Types\n\n- `parity`: x\n")
+        need = "a parity case needs a Legacy: field with at least one <description.md path>#<screen>"
+        self.assertEqual([f"qa/cases/auth/TC-AUTH-001-x.parity.md:1: TC-AUTH-001: {need}",
+                          f"qa/cases/auth/TC-AUTH-002-x.parity.md:1: TC-AUTH-002: {need}"], self.findings())
+        self.assertEqual(1, qa(self.root, self.bin, "check").returncode)
+
+    def test_an_api_case_with_legacy_stays_valid(self):
+        ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
+        self.put("TC-AUTH-001-x.api.md", ref, "Legacy: qa/legacy/auth/list.json\n")
+        self.put("TC-AUTH-002-x.api.md", ref)
+        write(self.root, "qa/guidelines.md", "## Types\n\n- `api`: x\n")
+        self.assertEqual([], self.findings())
+
+    def test_export_rows_of_a_parity_case_have_the_same_keys(self):
+        ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
+        self.put("TC-AUTH-001-x.parity.md", ref, "Legacy: docs/specs/auth/assets/2026-10-01/description.md#Help\n")
+        self.put("TC-AUTH-002-x.api.md", ref)
+        rows = {row["id"]: row for row in self.run_json("export")["cases"]}
+        self.assertEqual(set(rows["TC-AUTH-002"]), set(rows["TC-AUTH-001"]))
+        self.assertEqual("parity", rows["TC-AUTH-001"]["type"])
+        self.assertEqual(["docs/specs/auth/assets/2026-10-01/description.md#Help"], rows["TC-AUTH-001"]["legacy"])
+
+
 class TestCaseFiles(QaCase):
     def put(self, name: str, body: str) -> Path:
         return write(self.root, f"qa/cases/{name}", body)
