@@ -12,7 +12,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from typing import Any
+from typing import Any, Sequence
 
 from . import cases as tc
 from .reqs import Effective, QaError, workspace_checkouts
@@ -24,6 +24,14 @@ _ITEM = re.compile(r"^- (New|Legacy|Legacy environment|Malformed inputs): (.*)$"
 _BACKTICKED = re.compile(r"`([^`]+)`")
 _ENVIRONMENT = re.compile(r"^(\S.*?);\s*writes:\s*(yes|no)$")
 _PIN = re.compile(r"^(TC-[A-Z][A-Z0-9-]*-\d{3,})@([0-9a-f]{8})$")
+CHECKS = ("Ran", "Same behaviour", "Screens covered", "Fresh inputs", "Canary", "Comparison self-check")
+MIN_FRESH = 10
+DOES_NOT_PROVE = (
+    "Fields the drivers do not extract are not compared.",
+    "The runs may not have tested the commit being shipped; see the commit of each run.",
+    "Screens recorded as not compared are not covered.",
+    "Inputs nobody tried are not covered.")
+_DIFFERING = ("differs", "differs-approved")
 
 
 @dataclass
@@ -511,3 +519,210 @@ def accept(root: Path, eff: Effective, capability: str, target: str, reason: str
     tc.write_atomic(root / path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     return {"capability": capability, "target": target, "kind": kind, "reason": reason, "by": by, "at": at,
             "file": path}
+
+
+@dataclass
+class _Used:
+    """A run the verdict reads: its `run.json`, `EQUIVALENCE.json`, and what its `cases.json` pinned."""
+    run: dict[str, Any]
+    result: dict[str, Any] | None
+    records: dict[str, dict[str, Any]]
+    pins: dict[str, Any]
+
+    @property
+    def totals(self) -> dict[str, Any]:
+        totals = (self.result or {}).get("totals")
+        return totals if isinstance(totals, dict) else {}
+
+
+def _id_rows(value: Any) -> list[dict[str, Any]]:
+    return [row for row in value if isinstance(row, dict) and isinstance(row.get("id"), str)] \
+        if isinstance(value, list) else []
+
+
+def _used(root: Path, eff: Effective, capability: str, kind: str) -> _Used | None:
+    run = latest(root, eff, capability, kind)
+    if run is None:
+        return None
+    result = equivalence(root, run)
+    try:
+        compared = json.loads((root / run["run"] / "cases.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        compared = {}
+    return _Used(run, result, {row["id"]: row for row in _id_rows((result or {}).get("cases"))},
+                 {row["id"]: row.get("case") for row in _id_rows(compared.get("cases") if isinstance(compared, dict) else None)})
+
+
+def _approved(row: dict[str, Any]) -> bool:
+    return bool(str(row.get("approvedDifference") or "").strip())
+
+
+def _ids(rows: Sequence[Any]) -> str:
+    return ", ".join(sorted(rows))
+
+
+def _is_same(row: dict[str, Any], cases: dict[str, tc.Case], full: _Used | None) -> bool:
+    """The entry's pin is current, the latest full run compared that pin, and it read `same` or an accepted difference."""
+    pin = row.get("case")
+    match = _PIN.match(pin) if isinstance(pin, str) else None
+    if match is None or match.group(1) not in cases or match.group(2) != tc.hash8(cases[match.group(1)]):
+        return False
+    if full is None or full.pins.get(row["id"]) != pin:
+        return False
+    found = full.records.get(row["id"], {}).get("verdict")
+    return found == "same" or (found in _DIFFERING and _approved(row))
+
+
+def _unaccepted(used: _Used | None, rows: list[dict[str, Any]]) -> list[str]:
+    """Ids a run read as a difference that the manifest does not accept now."""
+    accepted = {row["id"] for row in rows if _approved(row)}
+    return [id_ for id_, record in (used.records if used else {}).items()
+            if record.get("verdict") in _DIFFERING and id_ not in accepted]
+
+
+def _ran(full: _Used | None) -> tuple[str, str]:
+    if full is None:
+        return "fail", "no full run"
+    if full.totals.get("executed", 0) < 1:
+        return "fail", "nothing was compared"
+    missing = [id_ for id_, record in full.records.items() if record.get("verdict") == "missing"]
+    if missing:
+        return "fail", f"missing outputs: {_ids(missing)}"
+    return "pass", f"{full.totals['executed']} entries compared in {full.run['run']}"
+
+
+def _same_behaviour(full: _Used | None, rows: list[dict[str, Any]]) -> tuple[str, str]:
+    if full is None:
+        return "fail", "no full run"
+    differing = _unaccepted(full, rows)
+    if differing:
+        return "fail", f"differs and is not accepted: {_ids(differing)}"
+    accepted = [id_ for id_, record in full.records.items() if record.get("verdict") in _DIFFERING]
+    return "pass", f"accepted differences: {_ids(accepted)}" if accepted else "no entry differs"
+
+
+def _screens_covered(scope: list[dict[str, Any]], cases: dict[str, tc.Case], rows: list[dict[str, Any]],
+                     manifest: dict[str, Any], full: _Used | None) -> tuple[str, str]:
+    if not scope:
+        return "gap", "no confirmed legacy folder"
+    by_case: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        match = _PIN.match(row["case"]) if isinstance(row.get("case"), str) else None
+        if match:
+            by_case.setdefault(match.group(1), []).append(row)
+    covered = {ref for case_id, case in cases.items()
+               if by_case.get(case_id) and all(_is_same(row, cases, full) for row in by_case[case_id])
+               for ref in tc.legacy_refs(case)}
+    skipped = {row.get("screen"): row.get("reason", "") for row in manifest.get("notCompared", []) if isinstance(row, dict)}
+    gaps = [f"{ref}: not compared: {skipped[ref]}" if ref in skipped else f"{ref}: no current case"
+            for row in scope for screen in row["screens"] if (ref := f"{row['path']}#{screen}") not in covered]
+    return ("gap", "; ".join(gaps)) if gaps else ("pass", f"{sum(len(row['screens']) for row in scope)} screens covered")
+
+
+def _fresh_inputs(declaration: Declaration | None, full: _Used | None, fresh: _Used | None,
+                  fresh_rows: list[dict[str, Any]]) -> tuple[str, str]:
+    differing = _unaccepted(fresh, fresh_rows)
+    if differing:
+        return "fail", f"differs and is not accepted: {_ids(differing)}"
+    if declaration is not None and declaration.legacy is None:
+        return "gap", "the legacy system cannot run here (no Legacy: command)"
+    if fresh is None:
+        return "gap", "no fresh run"
+    known = {record.get("legacySha256") for record in (full.records.values() if full else ())}
+    counted = [id_ for id_, record in fresh.records.items()
+               if record.get("verdict") != "missing" and record.get("bytes", {}).get("legacy", 0) > 0
+               and record.get("legacySha256") not in known]
+    if len(counted) < MIN_FRESH:
+        return "gap", f"{len(counted)} of {MIN_FRESH} fresh inputs count in {fresh.run['run']}"
+    return "pass", f"{len(counted)} fresh inputs count in {fresh.run['run']}"
+
+
+def _canary(full: _Used | None, canary: _Used | None) -> tuple[str, str]:
+    if canary is None:
+        return "gap", "no canary run"
+    turned = [id_ for id_, record in (full.records if full else {}).items()
+              if record.get("verdict") == "same" and canary.records.get(id_, {}).get("verdict") in _DIFFERING]
+    if turned:
+        return "pass", f"{_ids(turned)} turned from same to differs in {canary.run['run']}"
+    return "fail", "the canary run changed no entry"
+
+
+def _self_check(used: list[_Used]) -> tuple[str, str]:
+    if not used:
+        return "fail", "no run to check"
+    for each in used:
+        check = (each.result or {}).get("selfCheck")
+        check = check if isinstance(check, dict) else {}
+        if check.get("passed") is not True:
+            return "fail", f"{each.run['run']}: {check.get('detail') or 'EQUIVALENCE.json has no self-check'}"
+    return "pass", f"{len(used)} runs detected a one-byte change to their legacy outputs"
+
+
+def _masks(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    found = []
+    for row in rows:
+        masks = row.get("mask", [])
+        for mask in masks if isinstance(masks, list) else [masks]:
+            if isinstance(mask, dict) and ("regex" in mask or "bytes" in mask):
+                kind = "regex" if "regex" in mask else "bytes"
+                found.append({"entry": row["id"], "mask": f"{kind} {mask[kind]}", "why": str(mask.get("why") or "")})
+    return found
+
+
+def _tolerances(manifest: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    found = []
+    for entry_id, tolerance in [("", manifest.get("tolerance")), *((row["id"], row.get("tolerance")) for row in rows)]:
+        if isinstance(tolerance, dict):
+            found.append({"entry": entry_id, "rel": tolerance.get("rel"), "abs": tolerance.get("abs"),
+                          "why": str(tolerance.get("why") or "")})
+    return found
+
+
+def verdict(root: Path, eff: Effective, capability: str, sources: Sequence[str] = (),
+            declaration: Declaration | None = None) -> dict[str, Any]:
+    """`proven`, `partly proven`, or `not proven` with the six checks, computed from the manifests, the cases, the
+    screens, and the latest full, canary, and fresh run. Writes nothing. `declaration` None means it is unknown."""
+    capability = tc.capability_arg(capability)
+    cases = parity_cases(root, eff, capability)
+    manifest = load_manifest(root, eff, capability)
+    fresh_manifest = load_manifest(root, eff, capability, True)
+    rows, fresh_rows = _id_rows(manifest["cases"]), _id_rows(fresh_manifest["cases"])
+    scope = screens(eff, capability)
+    if sources:
+        unknown = [path for path in sources if path not in {row["path"] for row in scope}]
+        if unknown:
+            raise QaError(f"{unknown[0]}: not a confirmed legacy description of {capability}")
+        scope = [row for row in scope if row["path"] in sources]
+    full, canary, fresh = (_used(root, eff, capability, kind) for kind in ("full", "canary", "fresh"))
+    used = [each for each in (full, canary, fresh) if each is not None]
+    outcomes = (_ran(full), _same_behaviour(full, rows), _screens_covered(scope, cases, rows, manifest, full),
+                _fresh_inputs(declaration, full, fresh, fresh_rows), _canary(full, canary), _self_check(used))
+    states = [state for state, _ in outcomes]
+    return {"capability": capability,
+            "verdict": "not proven" if "fail" in states else "proven" if set(states) == {"pass"} else "partly proven",
+            "checks": [{"check": check, "state": state, "reason": reason} for check, (state, reason) in zip(CHECKS, outcomes)],
+            "masks": _masks(rows) + _masks(fresh_rows),
+            "tolerances": _tolerances(manifest, rows) + _tolerances(fresh_manifest, fresh_rows),
+            "accepted": [{"entry": row["id"], "reason": row["approvedDifference"], "by": row.get("approvedBy", ""),
+                          "at": row.get("approvedAt", "")} for row in rows + fresh_rows if _approved(row)],
+            "not_compared": [{"screen": row.get("screen", ""), "reason": row.get("reason", ""), "by": row.get("by", ""),
+                              "at": row.get("at", "")} for row in manifest.get("notCompared", []) if isinstance(row, dict)],
+            "runs": [{"kind": each.run["kind"], "run": each.run["run"], "mode": each.run.get("mode", ""),
+                      "started": each.run["started"], "commit": each.run.get("commit", "")} for each in used],
+            "does_not_prove": list(DOES_NOT_PROVE)}
+
+
+def report_rows(root: Path, eff: Effective, capabilities: Sequence[str]) -> list[dict[str, Any]]:
+    """One verdict row (plus `label`) per capability with a confirmed legacy folder; none for another layout."""
+    declaration, _ = declared(root, eff)
+    found = []
+    for capability in capabilities:
+        try:
+            if not screens(eff, capability):
+                continue
+            row = verdict(root, eff, capability, declaration=declaration)
+        except QaError:
+            continue
+        found.append({**row, "label": row["verdict"] if parity_cases(root, eff, capability)
+                      else "not proven (no parity case)"})
+    return found

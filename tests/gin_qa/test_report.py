@@ -15,6 +15,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from parity_fixtures import make_parity_repo, parity_case, seed  # noqa: E402
 from qa_fixtures import AUTH_SPEC, ROOT, TOOLS_PATH, case_file, gin_workflow_bin, make_repo, qa, write  # noqa: E402
 from gin_qa import report  # noqa: E402
 from gin_qa.reqs import resolve, specs_reqs  # noqa: E402
@@ -255,6 +256,57 @@ class TestReport(ReportCase):
         self.report_json()
         self.report_json()
         self.assertEqual(1, (self.root / ".gitignore").read_text().split().count("/qa/evidence/"))
+
+
+class TestParitySection(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def page(self, root: Path, bin_dir: Path) -> dict:
+        result = qa(root, bin_dir, "--format", "json", group="report")
+        self.assertEqual(0, result.returncode, result.stderr)
+        index = root / json.loads(result.stdout)["report"]
+        return json.loads(DATA.search(index.read_text(encoding="utf-8")).group(1))
+
+    def test_the_page_data_holds_the_verdict_and_checks_of_the_capability(self):
+        root, bin_dir = make_parity_repo(self.base)
+        seed(root, bin_dir, "C01", legacy=False)
+        self.assertEqual(0, qa(root, bin_dir, "run", "auth", group="parity").returncode)
+        verdict = qa(root, bin_dir, "verdict", "auth", "--format", "json", group="parity")
+        [row] = self.page(root, bin_dir)["parity"]
+        label = row.pop("label")
+        self.assertEqual(json.loads(verdict.stdout), row)
+        self.assertEqual(row["verdict"], label)
+        self.assertEqual(6, len(row["checks"]))
+
+    def test_a_capability_with_no_parity_case_reads_not_proven_no_parity_case(self):
+        root, bin_dir = make_parity_repo(self.base)
+        write(root, "qa/cases/auth/TC-AUTH-001-login.manual.md",
+              case_file("TC-AUTH-001", "REQ: REQ-AUTH-001@00000000", title="Login"))
+        [row] = self.page(root, bin_dir)["parity"]
+        self.assertEqual("not proven (no parity case)", row["label"])
+        self.assertEqual("auth", row["capability"])
+
+    def test_a_capability_without_a_confirmed_legacy_folder_has_no_row(self):
+        root = make_repo(self.base / "repo")
+        bin_dir = gin_workflow_bin(self.base)
+        write(root, "docs/specs/auth/spec.md", AUTH_SPEC)
+        write(root, "qa/cases/auth/TC-AUTH-001-login.manual.md",
+              case_file("TC-AUTH-001", "REQ: REQ-AUTH-001@00000000", title="Login"))
+        self.assertEqual([], self.page(root, bin_dir)["parity"])
+
+    def test_the_legacy_layout_has_no_parity_rows(self):
+        root = make_repo(self.base / "repo", layout="legacy")
+        bin_dir = gin_workflow_bin(self.base)
+        write(root, "docs/specs/auth.md", "# Login\n\nEpic: gw-epic\nStatus: confirmed\n")
+        write(root, "qa/cases/auth/TC-AUTH-001-login.manual.md",
+              "# TC-AUTH-001: Login\n\n- **Source:** docs/specs/auth.md\n- **Priority:** high\n\n"
+              "**Steps:**\n1. Open /login\n\n**Expected:**\n- The dashboard is shown\n")
+        self.assertEqual([], self.page(root, bin_dir)["parity"])
 
 
 class TestTemplate(unittest.TestCase):

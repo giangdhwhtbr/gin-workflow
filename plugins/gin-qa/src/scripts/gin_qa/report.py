@@ -10,7 +10,7 @@ import shutil
 from typing import Any
 
 from . import cases as tc
-from . import e2e
+from . import e2e, parity
 from .reqs import Effective, QaError, current_hashes
 
 TEMPLATE = "report.html"
@@ -113,6 +113,7 @@ def build(root: Path, eff: Effective, capability: str | None, out: str | None,
                 shown, by_id = found
                 row["results"] = [_result(data, shown, copies) for data in by_id.get(case.id, [])]
         rows.append(row)
+    parity_rows = parity.report_rows(root, eff, list(dict.fromkeys(case.cap for case in cases)))
     created = not folder.exists()  # False only for an empty --out folder
     # simplified: a second report in the same second exits 2 if it loses the mkdir race; no lock needed
     folder.mkdir(parents=True, exist_ok=not created)
@@ -122,7 +123,7 @@ def build(root: Path, eff: Effective, capability: str | None, out: str | None,
             (folder / target).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / source, folder / target)
         data = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "scope": capability,
-                "cases": rows}
+                "cases": rows, "parity": parity_rows}
         index.write_text(template.replace(PLACEHOLDER, json.dumps(data, sort_keys=True).replace("<", "\\u003c")),
                          encoding="utf-8")
     except OSError:

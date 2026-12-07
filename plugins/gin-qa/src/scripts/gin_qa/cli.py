@@ -367,7 +367,24 @@ def _parity_parser() -> argparse.ArgumentParser:
     item.add_argument("capability")
     item.add_argument("target")
     item.add_argument("--reason", required=True)
+    item = sub.add_parser("verdict", parents=[common])
+    item.add_argument("capability")
+    item.add_argument("--source", action="append", default=[], metavar="PATH")
     return parser
+
+
+def _verdict_lines(payload: dict) -> list[str]:
+    return [f"{payload['capability']}: {payload['verdict']}",
+            *(f"{row['state']} {row['check']}: {row['reason']}" for row in payload["checks"]),
+            *(f"mask {row['entry'] or 'all'}: {row['mask']} ({row['why']})" for row in payload["masks"]),
+            *(f"tolerance {row['entry'] or 'all'}: rel {row['rel']} abs {row['abs']} ({row['why']})"
+              for row in payload["tolerances"]),
+            *(f"accepted {row['entry']}: {row['reason']} ({row['by']}, {row['at']})" for row in payload["accepted"]),
+            *(f"not compared {row['screen']}: {row['reason']} ({row['by']}, {row['at']})"
+              for row in payload["not_compared"]),
+            *(f"run {row['kind']}: {row['run']} ({row['mode']}, {row['started']}, commit {row['commit'] or 'none'})"
+              for row in payload["runs"]),
+            *(f"does not prove: {item}" for item in payload["does_not_prove"])]
 
 
 def _run_parity(args: argparse.Namespace) -> int:
@@ -383,6 +400,11 @@ def _run_parity(args: argparse.Namespace) -> int:
         payload = parity.accept(root, eff, args.capability, args.target, args.reason)
         _emit(payload, args.format, f"accepted {payload['target']} ({payload['kind']}) in {payload['file']}")
         return 0
+    if args.command == "verdict":
+        declaration = parity.require(root, eff)
+        payload = parity.verdict(root, eff, args.capability, args.source, declaration)
+        _emit(payload, args.format, "\n".join(_verdict_lines(payload)))
+        return 1 if payload["verdict"] == "not proven" else 0
     work = parity.plan(root, eff, args.capability)
     lines = [*(f"missing {row['tc']}" for row in work["missing"]),
              *(f"stale {row['id']} ({row['tc']})" for row in work["stale"]),
@@ -456,7 +478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("usage: gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export} ...\n"
               "       gin-qa e2e {init,plan,pin,run,check,export} ...\n"
               "       gin-qa tests {plan,pin,check,run} ...\n"
-              "       gin-qa parity {plan,run,accept} <capability> ...\n"
+              "       gin-qa parity {plan,run,accept,verdict} <capability> ...\n"
               "       gin-qa runs export [--capability CAP] [--case TC-ID] [--since YYYY-MM-DD]\n"
               "       gin-qa report [capability] [--out DIR] [--zip]", file=sys.stderr)
         return 2
