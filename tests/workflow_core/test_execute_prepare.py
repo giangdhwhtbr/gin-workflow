@@ -440,6 +440,48 @@ class Shared:
         self.assertEqual(f".agent-workflow/runtime/execute/{WORKFLOW}.results.json", payload["results_file"])
         self.assertFalse(stale.exists())
 
+    def test_first_prepare_records_the_start_of_each_track(self):
+        payload = self.ready()
+        head = git(self.root, "rev-parse", "HEAD")
+        started = self.events("execute.started")
+        self.assertEqual(sorted(entry["id"] for entry in payload["tracks"]), sorted(e.task_id for e in started))
+        for event in started:
+            self.assertEqual({"task_id": event.task_id, "base": head}, event.payload)
+        self.assertEqual([None] * len(payload["tracks"]), [entry["review"]["base"] for entry in payload["tracks"]])
+
+    def test_later_prepare_reviews_from_the_first_base(self):
+        self.ready()
+        first = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "work")
+        payload = self.ready()
+        self.assertEqual({first}, {entry["review"]["base"] for entry in payload["tracks"]})
+        started = [event.task_id for event in self.events("execute.started")]
+        self.assertEqual(len(set(started)), len(started))
+
+    def test_started_event_of_another_workflow_is_ignored(self):
+        bead = self.ids[1]
+        store = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl")
+        store.append(WorkflowEvent.create(event_type="execute.started", workflow_id="other", task_id=bead,
+                                          payload={"task_id": bead, "base": "abc1234"},
+                                          idempotency_key=f"{bead}:execute.started:other"))
+        self.assertIsNone(self.by_number(self.ready())[1]["review"]["base"])
+
+    def test_unreadable_head_exits_1_and_writes_nothing(self):
+        real = orchestrate._git
+
+        def fail(cwd, *argv):
+            if argv == ("rev-parse", "HEAD"):
+                return mock.Mock(returncode=128, stdout="", stderr="fatal: bad HEAD")
+            return real(cwd, *argv)
+
+        with mock.patch.object(orchestrate, "_git", fail):
+            code, _, err = self.run_cli("--json")
+        self.assertEqual(1, code)
+        self.assertIn("cannot read HEAD", err)
+        self.assertEqual([], self.events("execute.started") + self.events("route.dispatched"))
+        children = orchestrate._tracker(self.root, ["list", "--parent", self.epic, "--all", "--limit", "0"])
+        self.assertNotIn("in_progress", [child["status"] for child in children])
+
     def test_json_keys_and_types(self):
         payload = self.ready()
         self.assertEqual(["status", "reason", "workflow_id", "epic", "parallel", "team", "run_file", "results_file",
@@ -451,7 +493,8 @@ class Shared:
                               "branch", "developer", "review", "max_cycles", "validation", "run_at", "answers"],
                              list(entry))
             self.assertEqual(["model", "effort", "actor"], list(entry["developer"]))
-            self.assertEqual(["mode", "reason", "model", "effort", "actor", "cycle"], list(entry["review"]))
+            self.assertEqual(["mode", "reason", "model", "effort", "actor", "cycle", "base"],
+                             list(entry["review"]))
             self.assertIsInstance(entry["number"], int)
             self.assertIsInstance(entry["max_cycles"], int)
             self.assertEqual([], entry["answers"])

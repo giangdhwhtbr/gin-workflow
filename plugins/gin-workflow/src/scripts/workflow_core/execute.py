@@ -44,6 +44,7 @@ RUNTIME = ".agent-workflow/runtime/execute"
 HARNESS = "claude"
 REVIEW_COMPLETED = "review.completed"
 HELD = "execute.held"
+STARTED = "execute.started"
 HELD_STATES = ("failed", "blocked", "changes_requested")
 _OUTSIDE_PLAN = "outside-the-plan"  # a non-docs path: the reviewer route for a diff that leaves the plan's files
 
@@ -104,6 +105,14 @@ def _held(events: Sequence[WorkflowEvent], workflow_id: str, task_id: str) -> st
         if event.event_type == HELD and event.workflow_id == workflow_id and event.task_id == task_id:
             state = (event.payload or {}).get("state")
     return state if state in HELD_STATES else None
+
+
+def _started_base(events: Sequence[WorkflowEvent], workflow_id: str, task_id: str) -> str | None:
+    """The `base` of the track's earliest `execute.started` event in the workflow."""
+    for event in events:
+        if event.event_type == STARTED and event.workflow_id == workflow_id and event.task_id == task_id:
+            return (event.payload or {}).get("base")
+    return None
 
 
 def _thread(comments: Sequence[Any], task_id: str) -> tuple[list[dict[str, str]], str | None]:
@@ -370,6 +379,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     cache: dict[str, tuple[PlanDoc, str]] = {}
     modes: set[str] = set()
     own: list[bool] = []
+    heads: dict[str, str] = {}  # the HEAD of the path each track works in
     for bead, track, answers, cycle in selected:  # read-only steps first: a refusal here changes nothing
         description = str(track.get("description") or "")
         found = track_lane(description) if lane_bead(description) is None else None
@@ -386,12 +396,20 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         # the tracks of a lane share its worktree, so a lane run is never parallel
         path, branch, mine = (*places[bead], False) if team is not None else _worktree(root, bead)
         own.append(mine)
+        head = orchestrate._git(path, "rev-parse", "HEAD")
+        if head.returncode:
+            raise PrepareError(f"cannot read HEAD of {path} for {bead}: {head.stderr.strip()}", 1)
+        heads[bead] = head.stdout.strip()
         result["tracks"].append({
             "id": bead, "number": number, "title": str(track.get("title") or ""), "plan": plan, "text": text,
             "files": files, "reads": reads, "provider_role": role, "worktree": str(path), "branch": branch,
             "developer": None, "review": None, "max_cycles": settings.max_cycles,
             "validation": list(settings.verify_commands.values()) if settings.run_at == "track" else [],
             "run_at": settings.run_at, "answers": answers, "_cycle": cycle})
+    bases = {bead: _started_base(events, workflow_id, bead) for bead in heads}
+    for bead, base in bases.items():
+        if base is None:
+            _start(root, workflow_id, bead, heads[bead])
     # simplified: a later track without a route exits 2 after the earlier tracks' route.dispatched events were appended
     for entry in result["tracks"]:
         route, code = routes.dispatch(root, workflow_id, entry["id"])
@@ -400,7 +418,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         model = None if route["model"] == PROVIDER_DEFAULT else route["model"]
         entry["developer"] = {"model": model, "effort": route["effort"], "actor": f"developer:{HARNESS}:{entry['id']}"}
         entry["review"] = {**_review(cfg, settings.review, model, route["effort"], entry["files"], team is not None),
-                           "cycle": entry.pop("_cycle")}
+                           "cycle": entry.pop("_cycle"), "base": bases[entry["id"]]}
     for bead, track, _, _ in selected:
         if team is None and track.get("status") == "open":
             try:
@@ -511,6 +529,16 @@ def _hold(root: Path, workflow_id: str, bead: str, state: str, cause: str) -> No
         store.append(WorkflowEvent.create(
             event_type=HELD, workflow_id=workflow_id, task_id=bead,
             payload={"task_id": bead, "state": state, "cause": cause}, idempotency_key=f"{bead}:{state}:{cause}"))
+    except (EventPersistenceError, OSError) as error:
+        raise PrepareError(f"cannot write the event log: {error}", 1) from error
+
+
+def _start(root: Path, workflow_id: str, bead: str, base: str) -> None:
+    store = WorkflowEventStore(main_checkout(root) / ".agent-workflow/runtime/events.jsonl")
+    try:
+        store.append(WorkflowEvent.create(
+            event_type=STARTED, workflow_id=workflow_id, task_id=bead,
+            payload={"task_id": bead, "base": base}, idempotency_key=f"{bead}:{STARTED}"))
     except (EventPersistenceError, OSError) as error:
         raise PrepareError(f"cannot write the event log: {error}", 1) from error
 
