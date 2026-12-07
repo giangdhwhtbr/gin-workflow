@@ -607,9 +607,8 @@ def _screens_covered(scope: list[dict[str, Any]], cases: dict[str, tc.Case], row
         return "gap", "no confirmed legacy folder"
     by_case: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        match = _PIN.match(row["case"]) if isinstance(row.get("case"), str) else None
-        if match:
-            by_case.setdefault(match.group(1), []).append(row)
+        if isinstance(row.get("case"), str):
+            by_case.setdefault(row["case"].partition("@")[0], []).append(row)
     covered = {ref for case_id, case in cases.items()
                if by_case.get(case_id) and all(_is_same(row, cases, full) for row in by_case[case_id])
                for ref in tc.legacy_refs(case)}
@@ -655,7 +654,7 @@ def _self_check(used: list[_Used]) -> tuple[str, str]:
         check = check if isinstance(check, dict) else {}
         if check.get("passed") is not True:
             return "fail", f"{each.run['run']}: {check.get('detail') or 'EQUIVALENCE.json has no self-check'}"
-    return "pass", f"{len(used)} runs detected a one-byte change to their legacy outputs"
+    return "pass", f"{len(used)} run{'s' if len(used) != 1 else ''} detected a one-byte change to their legacy outputs"
 
 
 def _masks(rows: list[dict[str, Any]]) -> list[dict[str, str]]:

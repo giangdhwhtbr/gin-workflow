@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/gin-qa/src/scripts"))
 
-from parity_fixtures import (CAP, GUIDELINES, LEGACY_DESCRIPTION, entry, fake, fake_skip,  # noqa: E402
+from parity_fixtures import (CAP, DESCRIPTION, GUIDELINES, LEGACY_DESCRIPTION, entry, fake, fake_skip,  # noqa: E402
                              make_parity_repo, parity_case, put_input, put_legacy, write, write_manifest)
 from qa_fixtures import qa  # noqa: E402
 from gin_qa import parity  # noqa: E402
@@ -157,6 +157,13 @@ class TestChecks(VerdictCase):
         row = self.row("Screens covered")
         self.assertEqual("gap", row["state"])
         self.assertIn(f"{HELP}: not compared: static help page", row["reason"])
+
+    def test_a_malformed_pin_leaves_its_screen_uncovered(self):
+        self.edit(MANIFEST, lambda data: data["cases"].append(
+            {**data["cases"][0], "id": "C03", "case": "TC-AUTH-001@nothex"}))
+        row = self.row("Screens covered")
+        self.assertEqual("gap", row["state"])
+        self.assertIn(f"{LEGACY_DESCRIPTION}#Sign in", row["reason"])
 
     def test_a_stale_entry_leaves_its_screen_uncovered(self):
         path = self.root / CASE_1
@@ -304,7 +311,24 @@ class TestVerdict(VerdictCase):
         self.assertEqual("legacy rounds down by design", payload["accepted"][0]["reason"])
 
     def test_source_narrows_the_screens_and_an_unknown_source_exits_2(self):
-        self.assertEqual(self.verdict(), self.verdict("--source", LEGACY_DESCRIPTION, expect=0))
+        second = "docs/specs/auth/assets/2026-11-01/description.md"
+        write(self.root, second, DESCRIPTION.replace("2026-10-02", "2026-11-02").replace("### Sign in", "### Billing")
+              .replace("### Help", "### Receipts"))
+        everything = self.verdict()
+        first_only = self.verdict("--source", LEGACY_DESCRIPTION, expect=0)
+        second_only = self.verdict("--source", second)
+        self.assertEqual("gap", self.row("Screens covered", everything)["state"])
+        self.assertIn(f"{second}#Billing", self.row("Screens covered", everything)["reason"])
+        self.assertEqual("pass", self.row("Screens covered", first_only)["state"])
+        self.assertNotIn("Billing", self.row("Screens covered", first_only)["reason"])
+        reason = self.row("Screens covered", second_only)["reason"]
+        self.assertEqual("gap", self.row("Screens covered", second_only)["state"])
+        self.assertIn("#Billing", reason)
+        self.assertNotIn("#Sign in", reason)
+        others = [[row for row in payload["checks"] if row["check"] != "Screens covered"]
+                  for payload in (everything, first_only, second_only)]
+        self.assertEqual(others[0], others[1])
+        self.assertEqual(others[0], others[2])
         result = qa(self.root, self.bin, "verdict", CAP, "--source", "docs/specs/auth/assets/x/description.md",
                     group="parity")
         self.assertEqual(2, result.returncode)
