@@ -407,9 +407,6 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
             "validation": list(settings.verify_commands.values()) if settings.run_at == "track" else [],
             "run_at": settings.run_at, "answers": answers, "_cycle": cycle})
     bases = {bead: _started_base(events, workflow_id, bead) for bead in heads}
-    for bead, base in bases.items():
-        if base is None:
-            _start(root, workflow_id, bead, heads[bead])
     # simplified: a later track without a route exits 2 after the earlier tracks' route.dispatched events were appended
     for entry in result["tracks"]:
         route, code = routes.dispatch(root, workflow_id, entry["id"])
@@ -419,6 +416,9 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
         entry["developer"] = {"model": model, "effort": route["effort"], "actor": f"developer:{HARNESS}:{entry['id']}"}
         entry["review"] = {**_review(cfg, settings.review, model, route["effort"], entry["files"], team is not None),
                            "cycle": entry.pop("_cycle"), "base": bases[entry["id"]]}
+    for bead, base in bases.items():
+        if base is None:
+            _start(root, workflow_id, bead, heads[bead])
     for bead, track, _, _ in selected:
         if team is None and track.get("status") == "open":
             try:
