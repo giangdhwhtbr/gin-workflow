@@ -146,6 +146,13 @@ class HarnessPackagingTests(unittest.TestCase):
                 missing = [relative for relative in required if not (root / relative).is_file()]
                 self.assertEqual([], missing)
 
+    def test_workflows_are_only_in_the_claude_code_bundle(self):
+        self.assertEqual(0, self.install.returncode, self.install.stderr)
+        self.assertTrue((self.dist / "claude-code/workflows/run-tracks.js").is_file())
+        for harness in ("codex", "antigravity", "opencode", "copilot/gin"):
+            with self.subTest(harness=harness):
+                self.assertFalse((self.dist / harness / "workflows").exists())
+
     def test_removed_agents_are_gone_and_unreferenced(self):
         src = ROOT / "plugins/gin-workflow/src"
         for name in ("full-stack-developer", "codebase-mapper"):

@@ -12,6 +12,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Added
 
+- `gin execute prepare` selects the tracks one Claude Code workflow run can finish and claims them, and `gin execute close` handles the summary of that run. The `run-tracks` workflow runs the developer, the review, and a bounded fix loop for each track. See [`gin execute`](reference/cli.md#gin-execute).
 - [Agents as team members](guides/agent-members.md) shows how to add an agent account without giving it `requirement_confirmed` or `ship`, with a config the tests check, and states what is known about scheduled Claude Code sessions.
 - [JSON output](reference/json.md) lists the keys of `gin state`, `gin milestone list` and `show`, and `gin team check`, `pending`, `whoami`, and `ready`, and states that keys are added and never renamed or removed. A test compares the page with the real output.
 - Each row of `gin team pending --format json` has `missing_roles`: the role ids, and the area under `area_lead`, of each approval still needed. `missing` is unchanged. See [`gin team`](reference/cli.md#gin-team).
@@ -28,6 +29,8 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Changed
 
+- On Claude Code, `/gin:execute` with no argument runs the ready tracks that need no person in one workflow run, and repeats until none is ready. With a bead id, on other harnesses, with workflows disabled, or with the review ledger on, it runs the in-session loop. See [Execute and review](concepts/lifecycle.md#execute-and-review).
+- The developer result takes the statuses `done`, `needs_clarification`, `failed`, and `blocked`, and the fields `base`, `question`, and `self_check`. The reviewer result has a schema of its own.
 - Stage skills read a brief that [`gin stage <name>`](reference/cli.md#gin-stage) prints, in place of their setup check and the whole stage contract. On Claude Code each skill inlines the command.
 - The rules for team mode, a workspace, the SDD layout, the review ledger, and the harness moved out of the stage skills. A brief prints them only when that mode is on.
 - `gin state` makes one tracker call while a track of the epic is open, and two once every track is closed.
