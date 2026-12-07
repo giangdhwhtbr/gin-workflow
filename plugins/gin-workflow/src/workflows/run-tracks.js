@@ -75,7 +75,7 @@ function fixLines(findings) {
           'Set `self_check` to `skipped`.']
 }
 
-function reviewerPrompt(track, base, changed, tests) {
+function reviewerPrompt(track, base, tests) {
   return [
     `Review gin track ${track.id} in the worktree ${track.worktree}; run every command there.`,
     `The change: git diff ${base}..HEAD`,
@@ -84,7 +84,7 @@ function reviewerPrompt(track, base, changed, tests) {
     track.text,
     '',
     `Tests the developer ran: ${tests.map(t => `${t.command} (${t.status})`).join('; ') || 'none'}.`,
-    `Run \`gin rules --files ${changed.join(' ')}\` and follow its output.`,
+    `Run \`gin rules --files $(git diff --name-only ${base}..HEAD)\` and follow its output.`,
     'Put only blocking findings (CRITICAL or IMPORTANT) in `findings` and the rest in `notes`. Set `head` to the commit you reviewed.',
     `Last step: run \`gin reviewer record --task-id ${track.id} --mode independent --spec <verdict> --code <verdict> --actor ${track.review.actor}\` and set \`recorded\` to whether it exited 0.`,
   ].join('\n')
@@ -100,12 +100,10 @@ function develop(track, extra, fixCycle) {
 
 async function runTrack(track) {
   const entry = blankEntry(track.id)
-  const changed = []
   // Folds a developer result into the entry; false when the result ends the track.
   const absorb = result => {
     entry.commits.push(...result.commits)
     entry.tests = result.tests.map(t => ({command: t.command, status: t.status}))
-    for (const file of result.changed_files) if (!changed.includes(file)) changed.push(file)
     for (const item of result.knowledge_candidates || []) entry.learn.push({fact: item.fact, evidence: item.evidence})
     if (result.status === 'done') return true
     entry.state = result.status
@@ -118,8 +116,8 @@ async function runTrack(track) {
   const first = await develop(track, selfCheckLines(track), 0)
   if (first.cause) return fail(entry, first.cause)
   if (!absorb(first.result)) return entry
-  const base = first.result.base
   const review = track.review
+  const base = review.base || first.result.base
   let cycle = review.cycle
   if (review.mode === 'self_check' && first.result.self_check === 'recorded'
       && (review.reason !== 'docs_only' || first.result.changed_files.every(file => track.files.includes(file)))) {
@@ -127,8 +125,9 @@ async function runTrack(track) {
     entry.review = {mode: 'self_check', spec: 'approved', code: 'approved', cycles: cycle, actor: track.developer.actor}
     return entry
   }
+  if (first.result.self_check === 'recorded') cycle = 1
   for (;;) {
-    const reviewed = await call(reviewerPrompt(track, base, changed, entry.tests), routed({
+    const reviewed = await call(reviewerPrompt(track, base, entry.tests), routed({
       agentType: 'gin:code-reviewer', schema: REVIEWER_SCHEMA, label: `${track.id} review ${cycle}`, phase: 'Review',
     }, review))
     if (reviewed.cause) return fail(entry, reviewed.cause)
