@@ -625,7 +625,7 @@ class TestRepositoryCommands(unittest.TestCase):
         self.assertEqual([], specs.lint_change(self.root, self.cfg, change))
         self.assertEqual("REQ-AUTH-004", specs.next_id(self.root, self.cfg, "auth")[0])
         self.assertEqual(["REQ-AUTH-003"], [row["id"] for row in specs_reqs.requirements(
-            self.root, {}, self.cfg, change)["requirements"]])
+            self.root, {}, self.cfg, [change])["requirements"]])
         write(self.root, "docs/changes/ep-1-lockout/tests.md", "| TC | REQ | type | evidence |\n|---|---|---|---|\n"
               "| TC-1 | REQ-AUTH-003 | manual | run 1 |\n")
         self.assertEqual(["docs/changes/ep-1-lockout/tests.md#TC-1"],

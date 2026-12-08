@@ -175,6 +175,8 @@ class TestChanges(QaCase):
                                  "--repository", str(self.root)], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([], self.findings())
+        self.assertEqual([], self.run_json("plan", "--change", "ep-1")["missing"])
+        self.assertEqual(0, qa(self.root, self.bin, "check", "--change", "ep-1").returncode)
 
     def test_change_scope_and_removed_requirement(self):
         removed = ("### REQ-AUTH-002: Reject wrong password\n<!-- base: " + "0" * 64 + " -->\nReason: merged\n")
@@ -793,6 +795,14 @@ class TestCasesDue(QaCase):
         self.guidelines("- Regression: `high`")
         self.assertEqual([("TC-AUTH-001", "regression", "passed"), ("TC-AUTH-003", "todo", "not run")],
                          self.due("--change", "ep-1"))
+
+    def test_change_scope_survives_the_archive(self):
+        self.start()
+        commit_all(self.root)
+        result = subprocess.run([shutil.which("gin", path=str(self.bin)), "specs", "archive", "--change", "ep-1",
+                                 "--repository", str(self.root)], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([("TC-AUTH-003", "todo", "not run")], self.due("--change", "ep-1"))
 
     def test_text_output_and_nothing_due(self):
         self.start()
