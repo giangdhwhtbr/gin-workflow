@@ -15,7 +15,7 @@ from .reqs import Effective, QaError
 
 _EPIC = re.compile(r"^Epic: (\S+)$", re.MULTILINE)
 _WORKFLOW = re.compile(r"^Workflow: (\S+)$", re.MULTILINE)
-PRIORITY = {"high": "1", "medium": "2", "low": "3"}
+PRIORITY = {"critical": "0", "high": "1", "medium": "2", "low": "3"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 

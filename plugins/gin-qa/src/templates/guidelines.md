@@ -5,7 +5,7 @@ Rules for writing test cases in this repository. `/gin-qa:cases` reads this file
 - Language: not set yet (the language test cases are written in).
 - One user action per step.
 - Type: the file suffix of a case (`.e2e.md`, `.manual.md`), one of the types under `## Types`.
-- `Priority: high | medium | low`.
+- `Priority: critical | high | medium | low`.
 - Extra fields this team uses (kept and exported as-is): none yet.
 
 ## Types

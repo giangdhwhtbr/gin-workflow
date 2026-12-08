@@ -1106,7 +1106,7 @@ JSON output is `{"runs": [...], "problems": [...]}`. `runs` is sorted by `at`, t
 `gin-qa cases due <capability> [--change CHANGE] [--all] [--format text|json]` lists the manual cases of the capability to run, in ID order, each with a reason:
 
 - `todo`: the effective result is `not run`, `outdated`, `failed`, or `blocked`. With `--change`, only for cases that pin a requirement the change added or modified (removed ones do not count).
-- `regression`: not `todo`, and the case's `Priority:` is in the level of the `- Regression:` line under `## Manual runs` of the guidelines: `none` (default, also when the line or file is missing) lists nothing, `high` lists `high`, `high+medium` lists both. The comparison ignores case and surrounding spaces.
+- `regression`: not `todo`, and the case's `Priority:` is in the level of the `- Regression:` line under `## Manual runs` of the guidelines: `none` (default, also when the line or file is missing) lists nothing, `high` lists `critical` and `high`, `high+medium` lists `critical`, `high`, and `medium`. The comparison ignores case and surrounding spaces.
 - `all`: with `--all`, every manual case, whatever its result.
 
 Text output prints one `<TC-ID> <reason> <effective result> <title>` line per case, or `nothing due`. JSON output is `{"capability", "change", "cases"}`, where `change` is `null` without the flag and each case is `{"id", "title", "reason", "effective_result", "priority"}`. Exit 0, also when nothing is due or the capability has no manual cases; exit 2 for a usage or environment error, such as an unknown `--change`. See [manual runs](../guides/qa.md#manual-runs-gin-qarun).

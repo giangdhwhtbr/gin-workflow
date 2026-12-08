@@ -154,7 +154,7 @@ Example `guidelines.md`:
 Rules for writing test cases in this repository:
 - Language: English
 - One user action per step.
-- Priority: high | medium | low.
+- Priority: critical | high | medium | low.
 
 ## Types
 - `e2e`: browser flows.

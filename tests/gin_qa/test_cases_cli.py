@@ -772,6 +772,15 @@ class TestCasesDue(QaCase):
         self.guidelines("- Regression: `high+medium`")
         self.assertEqual(("TC-AUTH-001", "regression", "passed"), self.due()[0])
 
+    def test_regression_levels_include_critical_cases(self):
+        self.start("critical")
+        self.guidelines("- Regression: `high`")
+        self.assertEqual(("TC-AUTH-001", "regression", "passed"), self.due()[0])
+        self.guidelines("- Regression: `high+medium`")
+        self.assertEqual(("TC-AUTH-001", "regression", "passed"), self.due()[0])
+        self.guidelines("- Regression: `none`")
+        self.assertEqual(["TC-AUTH-002", "TC-AUTH-003"], [row[0] for row in self.due()])
+
     def test_all_lists_every_manual_case_sorted(self):
         self.start()
         self.assertEqual([("TC-AUTH-001", "all", "passed"), ("TC-AUTH-002", "all", "outdated"),

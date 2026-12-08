@@ -102,7 +102,7 @@ Mục `## Types` của guidelines liệt kê các loại case đang dùng, và [
 
 `--change <epic>` giới hạn `todo` ở các case của requirement mà change đã thêm hoặc sửa; requirement bị xóa không tính. Tập regression vẫn áp dụng. Khi không có gì đến hạn, skill nói vậy và đề nghị `--all`.
 
-Tập regression lấy từ dòng `- Regression:` dưới `## Manual runs` trong guidelines: `none` (mặc định khi thiếu dòng), `high`, hoặc `high+medium`. Mức này được so với `Priority:` của từng case, không phân biệt hoa thường và bỏ khoảng trắng hai đầu. [`gin-qa cases check`](../reference/cli.md#gin-qa-cases-check) báo mọi giá trị khác.
+Tập regression lấy từ dòng `- Regression:` dưới `## Manual runs` trong guidelines: `none` (mặc định khi thiếu dòng), `high`, hoặc `high+medium`. `high` gồm cả case `critical`, còn `high+medium` thêm `medium`. Mức này được so với `Priority:` của từng case, không phân biệt hoa thường và bỏ khoảng trắng hai đầu. [`gin-qa cases check`](../reference/cli.md#gin-qa-cases-check) báo mọi giá trị khác.
 
 Sau đó skill hiển thị từng case đến hạn theo thứ tự ID và hỏi tester `passed`, `failed`, `blocked`, hoặc `skip`. Nó hỏi một tham chiếu lần chạy một lần, mặc định là `manual <YYYY-MM-DD>`, và ghi nó vào mọi case mà nó ghi nhận. `skip` không ghi gì. Khi guidelines đặt `Run reference:` dưới `## Manual runs`, định dạng đó trở thành mặc định.
 
@@ -115,7 +115,7 @@ Một lần thất bại sẽ hỏi chuyện gì đã xảy ra, các tham chiế
 - Khi `Bug:` của case nêu một bead có trạng thái đã đặt và không phải `closed`, không có bug nào được tạo và case giữ nguyên nó; kết quả thực tế và evidence mới được ghi vào notes của bead thành một dòng `Re-run`. Một bug đã đóng nhận một bug mới nêu nó là bug trước đó; xem [`gin-qa cases bug`](../reference/cli.md#gin-qa-cases-bug) cho các giá trị khác.
 - Các nhóm theo dõi bug trong Jira hoặc Linear tạo ticket ở đó và truyền key của nó bằng `--external-ref`; cờ này chỉ ghi key vào bead.
 - Khi `## Bugs` trong guidelines ghi `External reference: required`, một lần thất bại không được tạo nếu thiếu tham chiếu, và tham chiếu phải khớp với pattern mà dòng đó nêu.
-- Mức ưu tiên theo case: `high` → 1, `medium` → 2, `low` → 3, không có → 2.
+- Mức ưu tiên theo case: `critical` → 0, `high` → 1, `medium` → 2, `low` → 3, không có → 2.
 
 Một kết quả đã ghi mang dấu `Checked:` của case tại thời điểm được test: nội dung của nó và các requirement nó pin. Kết quả hiện là `outdated` thay cho giá trị đã ghi khi dấu không còn khớp, tức là khi:
 

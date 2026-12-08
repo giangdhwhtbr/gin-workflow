@@ -102,7 +102,7 @@ The `## Types` section of the guidelines lists the case types in use, and [`gin-
 
 `--change <epic>` limits `todo` to the cases of the requirements that change added or modified; removed requirements do not count. The regression set still applies. When nothing is due, the skill says so and offers `--all`.
 
-The regression set comes from the `- Regression:` line under `## Manual runs` in the guidelines: `none` (the default when the line is missing), `high`, or `high+medium`. The level is compared with each case's `Priority:`, ignoring case and surrounding spaces. [`gin-qa cases check`](../reference/cli.md#gin-qa-cases-check) reports any other value.
+The regression set comes from the `- Regression:` line under `## Manual runs` in the guidelines: `none` (the default when the line is missing), `high`, or `high+medium`. `high` includes `critical` cases, and `high+medium` adds `medium`. The level is compared with each case's `Priority:`, ignoring case and surrounding spaces. [`gin-qa cases check`](../reference/cli.md#gin-qa-cases-check) reports any other value.
 
 The skill then shows each due case in ID order and asks the tester for `passed`, `failed`, `blocked`, or `skip`. It asks for a run reference once, `manual <YYYY-MM-DD>` by default, and writes it on every case it records. `skip` writes nothing. When the guidelines set `Run reference:` under `## Manual runs`, that format is the default instead.
 
@@ -116,7 +116,7 @@ A failure asks for what happened, evidence references, and an optional external 
 - When the case's `Bug:` names a bead whose status is set and not `closed`, no bug is filed and the case keeps it; the new actual result and evidence go into the bead's notes as one `Re-run` line. A closed bug gets a new bug that names it as the previous bug; see [`gin-qa cases bug`](../reference/cli.md#gin-qa-cases-bug) for other values.
 - Teams that track bugs in Jira or Linear file the ticket there and pass its key with `--external-ref`; the flag only records the key on the bead.
 - When `## Bugs` in the guidelines says `External reference: required`, a failure is not filed without a reference, and the reference must match the pattern the line names.
-- Priority follows the case: `high` → 1, `medium` → 2, `low` → 3, none → 2.
+- Priority follows the case: `critical` → 0, `high` → 1, `medium` → 2, `low` → 3, none → 2.
 
 A recorded result carries a `Checked:` stamp of the case as it was tested: its content and its pinned requirements. A result reads `outdated` instead of its recorded value when the stamp no longer matches, which happens when:
 

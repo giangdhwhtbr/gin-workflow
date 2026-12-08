@@ -130,6 +130,14 @@ class TestLegacy(BugCase):
         self.assertRegex(text, r"- \*\*Checked:\*\* [0-9a-f]{8}\n")
         self.assertTrue(all(Path(call["cwd"]).resolve() == self.root.resolve() for call in self.calls()))
 
+    def test_a_critical_case_files_a_p0_bug(self):
+        write(self.root, FILE, CASE.replace("- **Priority:** low\n", "- **Priority:** critical\n"))
+        self.answer({"task show gw-epic": shown("gw-epic", "in_progress"), "task create": CREATED})
+        result = self.bug("TC-AUTH-001", "--actual", "An error page is shown")
+        self.assertEqual(0, result.returncode, result.stderr)
+        [call] = self.creates()
+        self.assertEqual("0", self.option(call["argv"], "-p"))
+
     def test_a_filed_bug_appends_a_failed_record_with_its_evidence(self):
         self.answer({"task show gw-epic": shown("gw-epic", "in_progress"), "task create": CREATED})
         result = self.bug("TC-AUTH-001", "--actual", "An error page is shown", "--evidence", "shots/1.png",

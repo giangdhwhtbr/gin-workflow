@@ -58,6 +58,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `gin setup doctor` on Gitea 1.x passes `server_version` with a note instead of asking for an upgrade; Gitea 1.27 was followed by 28.0 ([#46](https://github.com/giangdhwhtbr/gin-workflow/issues/46)).
 - On Gitea, `host_cli` in `gin setup doctor` and the sign-in check of `gin ship pr` check only the instance of `origin`, so a broken credential of another instance no longer fails them. When the host CLI is installed but signed out, doctor names the failing check instead of asking to install the CLI ([#45](https://github.com/giangdhwhtbr/gin-workflow/issues/45)).
 - `gin record requirement-confirmed` in team mode reads the change at the spec pull request's merge commit, so a checkout on another branch still pins the requirement hashes. Without a change of the epic it prints a warning. A later record with the same evidence adds a missing list and never removes a recorded one ([#47](https://github.com/giangdhwhtbr/gin-workflow/issues/47)).
+- `gin-qa cases bug` files a case with `Priority: critical` as a P0 bug, and `gin-qa cases due` includes critical cases in the `high` and `high+medium` regression levels ([#44](https://github.com/giangdhwhtbr/gin-workflow/issues/44)).
 
 ## [3.5.4] - 2026-11-27
 
