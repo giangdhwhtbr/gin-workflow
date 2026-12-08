@@ -13,6 +13,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Added
 
+- `gin execute prepare` selects the tracks one Claude Code workflow run can finish and claims them, and `gin execute close` handles the summary of that run. The `run-tracks` workflow runs the developer, the review, and a bounded fix loop for each track. See [`gin execute`](reference/cli.md#gin-execute).
 - gin-qa proves that a rebuilt capability behaves like the legacy one: `gin-qa parity {plan,run,accept,verdict}` and `/gin-qa:parity` run both systems on the same inputs, compare the outputs, and print a verdict of `proven`, `partly proven`, or `not proven`. A `parity` case needs a `Legacy:` reference with a screen, and `gin-qa report` shows the verdict. See [`gin-qa parity`](reference/cli.md#gin-qa-parity) and the [guide](guides/qa.md#parity-proof-gin-qaparity).
 - `project.parity_proof` (`off`, `warn`, `block`; default `off`) sets what an unproven parity does to the new `parity` step of `gin ship check`, which runs for an epic of `Kind: parity`. See [`project`](reference/config.md#project) and [`gin ship check`](reference/cli.md#gin-ship-check).
 - [Agents as team members](guides/agent-members.md) shows how to add an agent account without giving it `requirement_confirmed` or `ship`, with a config the tests check, and states what is known about scheduled Claude Code sessions.
@@ -26,9 +27,13 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `/gin:setup` offers `autoCompactWindow: 200000` for Claude Code.
 - `session.bound` events carry `cwd`, the git top level the command ran in.
 - `gin ship` runs the steps of the `ship` stage with `check`, `merge`, `pr`, `keep`, `discard`, and `close`. See [`gin ship`](reference/cli.md#gin-ship).
+- `gin reviewer record` records a review as a `review.completed` event. `gin reviewer` prints a `mode` and, with `--task-id`, the next `cycle`. See [`gin reviewer`](reference/cli.md#gin-reviewer).
+- `gin ship check` gains the `branch review` step: a branch with a self-checked track needs one recorded review of the branch tip before it ships.
 
 ### Changed
 
+- On Claude Code, `/gin:execute` with no argument runs the ready tracks that need no person in one workflow run, and repeats until none is ready. With a bead id, on other harnesses, with workflows disabled, or with the review ledger on, it runs the in-session loop. See [Execute and review](concepts/lifecycle.md#execute-and-review).
+- The developer result takes the statuses `done`, `needs_clarification`, `failed`, and `blocked`, and the fields `base`, `question`, and `self_check`. The reviewer result has a schema of its own.
 - Stage skills read a brief that [`gin stage <name>`](reference/cli.md#gin-stage) prints, in place of their setup check and the whole stage contract. On Claude Code each skill inlines the command.
 - The rules for team mode, a workspace, the SDD layout, the review ledger, and the harness moved out of the stage skills. A brief prints them only when that mode is on.
 - `gin state` makes one tracker call while a track of the epic is open, and two once every track is closed.
@@ -40,6 +45,10 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Changed
 
+- A review blocks only on wrong behaviour, an unmet acceptance criterion or requirement, a security defect, or data loss. Everything else is a note and starts no new cycle.
+- The reviewer's report starts with two lines, `spec:` and `code:`, each `approved` or `changes requested`.
+- A track that changes only documentation, and a track on the weakest model at effort `low`, get a self check instead of a reviewer outside team mode and without the review ledger.
+- Without the review ledger, the state card shows `Review cycles:` from the recorded reviews.
 - Outside team mode there are four typed stages: discuss, plan, execute, ship. The plan stage runs `gin orchestrate` after you approve the plan. In team mode `/gin:orchestrate` stays a typed stage and runs the same command.
 
 ### Fixed

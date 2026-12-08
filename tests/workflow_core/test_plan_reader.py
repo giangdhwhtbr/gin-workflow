@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import team_fixtures  # noqa: E402,F401  (puts the workflow_core scripts on sys.path)
-from workflow_core.plan_reader import read_plan  # noqa: E402
+from workflow_core.plan_reader import read_plan, track_text  # noqa: E402
 from workflow_core.team import _fence_line, plan_lanes, plan_tracks  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -323,6 +323,25 @@ class StepsTests(unittest.TestCase):
 
     def test_a_track_without_steps_reads_false(self):
         self.assertFalse(self.one(*self.BASE).steps)
+
+
+class TrackTextTests(unittest.TestCase):
+    def test_track_text_returns_one_section(self):
+        body = plan(track(1, "- Dependencies: none"), track(2, "- Dependencies: Track 1", title="Second"),
+                    "## Integration\n\n- Branch: x\n")
+        self.assertEqual("### Track 1: Title\n\n- Dependencies: none", track_text(body, 1))
+        self.assertEqual("### Track 2: Second\n\n- Dependencies: Track 1", track_text(body, 2))
+        self.assertEqual("", track_text(body, 3))
+
+    def test_track_text_skips_fenced_headings(self):
+        body = plan(track(1, "- Dependencies: none", "", "```markdown", "## 0. Path", "### Track 9: quoted", "```",
+                          "- Why: after the fence"), track(2, "- Dependencies: none"))
+        text = track_text(body, 1)
+        self.assertIn("## 0. Path", text)
+        self.assertIn("### Track 9: quoted", text)
+        self.assertTrue(text.endswith("- Why: after the fence"), text)
+        self.assertNotIn("### Track 2", text)
+        self.assertEqual("", track_text(body, 9))
 
 
 class RepositoryPlansTests(unittest.TestCase):

@@ -183,6 +183,123 @@ class ShipCheckCase(unittest.TestCase):
         self.commit("docs: lockout change")
 
 
+class TestBranchReview(ShipCheckCase):
+    def self_checked(self, track: str = f"{EPIC}.1", mode: str = "self_check") -> None:
+        self.event("review.completed", {"task_id": track, "scope": "track", "mode": mode, "spec": "approved",
+                                        "code": "approved", "cycle": 1, "actor": "w1", "head": "0" * 40},
+                   task_id=track)
+
+    def branch_event(self, head: str | None = None, code: str = "approved") -> None:
+        self.event("review.completed", {"task_id": None, "scope": "branch", "mode": "independent", "spec": "approved",
+                                        "code": code, "cycle": 1, "actor": "rev", "head": head or git(
+                                            self.root, "rev-parse", "feat/login")})
+
+    def test_branch_review_not_needed_without_a_self_check(self):
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: not needed", out)
+        self.self_checked(mode="independent")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: not needed", out)
+
+    def test_branch_review_fails_without_a_branch_event(self):
+        self.self_checked()
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch review: needed: ep.1 self-checked", out)
+        self.assertIn("no branch review at", out)
+        self.assertIn("gin reviewer record --branch", out)
+        self.assertIn(f"--workflow-id {WORKFLOW}", out)
+
+    def test_branch_review_passes_at_the_current_head(self):
+        self.self_checked()
+        self.branch_event()
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: approved at", out)
+
+    def test_branch_review_fails_after_a_new_commit(self):
+        self.self_checked()
+        self.branch_event()
+        self.write("src/app.py", "print('v2')\n")
+        self.commit("feat: later")
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("the branch has moved", out)
+
+    def test_branch_review_fails_on_changes_requested(self):
+        self.self_checked()
+        self.branch_event(code="changes_requested")
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("requested changes", out)
+
+    def test_branch_review_ignores_a_self_check_of_another_epic(self):
+        self.self_checked("other.1")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: not needed", out)
+
+    def test_branch_review_wants_pending_track_branches_merged(self):
+        self.self_checked()
+        self.track_worktree(1)
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("track branches are not merged into feat/login: feat/login-t1", out)
+
+    def test_branch_review_writes_nothing(self):
+        self.self_checked()
+        log = self.root / ".agent-workflow/runtime/events.jsonl"
+
+        def snapshot():
+            return (git(self.root, "rev-parse", "HEAD"), git(self.root, "status", "--porcelain"),
+                    git(self.root, "for-each-ref"), log.read_bytes())
+
+        before = snapshot()
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertEqual(before, snapshot())
+
+    def test_branch_review_matches_by_commit_not_workflow(self):
+        self.self_checked()
+        self.event("review.completed", {"task_id": None, "scope": "branch", "mode": "independent", "spec": "approved",
+                                        "code": "approved", "cycle": 1, "actor": "rev",
+                                        "head": git(self.root, "rev-parse", "feat/login")}, workflow="other-wf")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: approved at", out)
+
+    def test_branch_review_fails_when_the_feature_branch_is_missing(self):
+        self.self_checked()
+        with mock.patch.object(ship, "_feature", return_value="feat/gone"):
+            code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("feature branch feat/gone does not exist", out)
+
+    def test_branch_review_route_follows_the_harness(self):
+        self.self_checked()
+        for config, expected, absent in (
+                ("# unset\n", "--implementer <provider> --model <model> --json", "--effort"),
+                ("harness: claude\n", "--implementer claude --model haiku --effort low --json", None),
+                ("harness: antigravity\n", "--implementer antigravity --model provider_default --json", "--effort")):
+            with self.subTest(config=config):
+                self.write_config(config)
+                self.commit("chore: config")
+                self.branch_event(head="1" * 40)
+                code, payload = self.check_json()
+                self.assertEqual(1, code, payload)
+                step = self.step(payload, "branch review")
+                self.assertIn(expected, step["next"])
+                if absent:
+                    self.assertNotIn(absent, step["next"])
+
+    def test_branch_review_in_the_json_output(self):
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual({"name", "status", "detail", "cause", "next"}, set(self.step(payload, "branch review")))
+
+
 class TestCheckSteps(ShipCheckCase):
     config = HOOKED
 
@@ -193,7 +310,7 @@ class TestCheckSteps(ShipCheckCase):
         names = [line.split(":")[0].split(" ", 1)[1] for line in out.splitlines() if line.split(" ")[0] in
                  ("ok", "warn", "skipped", "failed")]
         self.assertEqual(["gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa",
-                          "parity", "lane plan", "pending", "pull request", "options"], names)
+                          "parity", "lane plan", "branch review", "pending", "pull request", "options"], names)
         self.assertNotIn("warn ", out)
         self.assertNotIn("failed ", out)
         self.assertIn("ok gate: implementation_complete satisfied", out)
@@ -526,6 +643,19 @@ class TestSddAndQa(ShipCheckCase):
         self.assertEqual(1, code)
         step = self.step(payload, "sdd")
         self.assertEqual("gin specs renumber, then run the check again", step["next"])
+
+    def test_sdd_standalone_bead_without_a_change_folder_is_skipped(self):
+        self.write("docs/specs/auth/spec.md", AUTH_SPEC)
+        write_activity(self.root)
+        self.commit("docs: auth spec")
+        self.sdd("standard")
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/login"}, "solo")
+        code, payload = self.check_json(workflow="solo")
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "sdd")
+        self.assertEqual(("skipped", "standalone bead without a change folder"), (step["status"], step["detail"]))
 
     def test_qa_exit_2_is_skipped(self):
         self.sdd_change(covered=True)

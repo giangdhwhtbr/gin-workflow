@@ -499,6 +499,11 @@ install_platform() {
   fi
 
   copy_src "$SCRIPT_DIR/plugins/$p_name/src" "$target_dir"
+  # Workflow scripts run only on Claude Code, so no other bundle gets workflows/.
+  if [ "$platform" = "claude" ] && [ -d "$SCRIPT_DIR/plugins/$p_name/src/workflows" ]; then
+    mkdir -p "$target_dir/workflows"
+    copy_tree "$SCRIPT_DIR/plugins/$p_name/src/workflows/." "$target_dir/workflows/"
+  fi
   if [ -d "$SCRIPT_DIR/plugins/$p_name/src/hooks" ]; then
     mkdir -p "$target_dir/hooks"
     case "$platform" in

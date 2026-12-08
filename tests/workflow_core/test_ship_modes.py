@@ -118,6 +118,16 @@ class TestTeamCheck(TeamMixin, ShipMergeCase):
         self.assertIn(f"failed lane plan: gin team check-plan {lane_plan}", out)
         self.assertIn("lane api is not declared", out)
 
+    def test_branch_review_always_passes_in_team_mode(self):
+        self.event("review.completed", {"task_id": f"{EPIC}.1", "scope": "track", "mode": "self_check",
+                                        "spec": "approved", "code": "approved", "cycle": 1, "actor": "w1",
+                                        "head": "0" * 40}, task_id=f"{EPIC}.1")
+        code, payload = self.team_json("check")
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "branch review")
+        self.assertEqual("ok", step["status"])
+        self.assertIn("team mode", step["detail"])
+
 
 class TestTeamPolicy(TeamMixin, ShipMergeCase):
     def setUp(self):

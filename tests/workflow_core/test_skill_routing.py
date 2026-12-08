@@ -19,6 +19,50 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("routes dispatch --workflow-id <w> --task-id <id> --escalate", text)
         self.assertNotIn("notify --event", text)
 
+    def test_execute_skill_has_three_paths(self):
+        para = line_with(read("templates/stage/execute.native.md"), "workflow.md")
+        for needle in ("`claude`", "`Workflow`", "`workflow.md`", "a bead id", "another harness", "say why"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, para)
+        desc = line_with(read("skills/execute/SKILL.md"), "description:")
+        self.assertIn("one track in the session", desc)
+        self.assertIn("workflow", desc)
+
+    def test_workflow_path_calls_prepare_run_and_close_in_order(self):
+        text = read("skills/execute/workflow.md")
+        at = [text.index(n) for n in ("gin execute prepare", "gin:run-tracks", "gin execute close")]
+        self.assertEqual(at, sorted(at))
+
+    def test_workflow_path_names_the_permission_prompt(self):
+        step = line_with(read("skills/execute/workflow.md"), "`Workflow`")
+        self.assertIn("Claude Code asks to allow the workflow", step)
+        self.assertIn("this prompt is expected", step)
+
+    def test_workflow_path_falls_back_on_in_session(self):
+        step = line_with(read("skills/execute/workflow.md"), "`status: in_session`")
+        self.assertIn("follow sections 1 to 4", step)
+
+    def test_workflow_path_pushes_the_lane_and_opens_no_pull_request(self):
+        text = read("skills/execute/workflow.md")
+        self.assertTrue(line_with(text, "push", "command", "open no pull request"))
+        self.assertTrue(line_with(text, "warning", "still run the push", "gin team sync"))
+
+    def test_workflow_path_stops_on_a_refused_track(self):
+        self.assertTrue(line_with(read("skills/execute/workflow.md"), "`refused`", "ends the loop", "`/gin:execute <id>`"))
+
+    def test_workflow_path_repeats_until_nothing_is_ready(self):
+        text = read("skills/execute/workflow.md")
+        self.assertIn("Repeat steps 1 to 4", text)
+        self.assertIn("nothing_ready", text)
+
+    def test_in_session_loop_is_unchanged(self):
+        text = read("skills/execute/SKILL.md")
+        for needle in ("## 1. Select and review", "## 2. Implement", "## 3. Worker dispatch", "## 4. Complete",
+                       "routes dispatch --workflow-id <w> --task-id <id> --escalate",
+                       "Return `implementation_complete`. Do not invoke `ship`."):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
     def test_review_skill_uses_model_and_effort(self):
         text = (SRC / "skills/review/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("--model", text)
@@ -201,11 +245,16 @@ class SkillRoutingTests(unittest.TestCase):
     def test_execute_references_use_dispatch_and_normalized_statuses(self):
         ref_dir = SRC / "skills/execute/references"
         contract = (ref_dir / "result-contract.md").read_text(encoding="utf-8")
-        self.assertIn("`status`: `completed`, `failed`, or `cancelled`", contract)
         policy = (ref_dir / "delegation-policy.md").read_text(encoding="utf-8")
         for status in ("done", "needs_clarification", "failed", "blocked"):
             with self.subTest(status=status):
+                self.assertIn(status, contract)
                 self.assertIn(status, policy)
+        self.assertIn("`question`", contract)
+        for old in ("completed", "cancelled"):
+            with self.subTest(old=old):
+                self.assertNotIn(old, contract)
+                self.assertNotIn(old, policy)
         self.assertIn("never lowered", policy)
         self.assertIn("one isolated worktree per worker", policy)
 
@@ -462,8 +511,42 @@ class LeanLifecycleSkillTests(unittest.TestCase):
             with self.subTest(path=rel):
                 self.assertIn("`project.review_ledger: true`", read(rel))
         reviewer = read("agents/code-reviewer.md")
-        self.assertIn("`approved` or `changes requested`", reviewer)
+        self.assertIn("`spec: approved|changes requested`", reviewer)
         self.assertIn("`Id`", reviewer)
+
+    def test_reviewer_brief_names_the_blocking_classes(self):
+        brief = read("agents/code-reviewer.md")
+        self.assertTrue(line_with(brief, "wrong behaviour", "acceptance criterion or requirement",
+                                  "security defect", "data loss", "Everything else is a note"))
+
+    def test_reviewer_report_starts_with_two_verdict_lines(self):
+        for rel in ("agents/code-reviewer.md", "skills/review/SKILL.md"):
+            with self.subTest(path=rel):
+                text = read(rel)
+                self.assertIn("`spec: approved|changes requested`", text)
+                self.assertIn("`code: approved|changes requested`", text)
+        self.assertTrue(line_with(read("agents/code-reviewer.md"), "With notes only", "both say `approved`"))
+
+    def test_notes_never_start_a_cycle(self):
+        self.assertTrue(line_with(read("skills/review/SKILL.md"), "record each note", "without a new cycle"))
+        self.assertTrue(line_with(read("skills/review-response/SKILL.md"), "note", "never starts another cycle"))
+
+    def test_review_skill_records_each_review(self):
+        self.assertTrue(line_with(read("skills/review/SKILL.md"), "gin reviewer record --task-id", "--spec",
+                                  "--code", "approved when both"))
+
+    def test_self_check_mode_runs_no_reviewer(self):
+        self.assertTrue(line_with(read("skills/review/SKILL.md"), "mode: self_check", "spawn no reviewer"))
+        self.assertTrue(line_with(read("skills/execute/SKILL.md"), "mode: self_check", "no reviewer agent",
+                                  "gin reviewer record"))
+
+    def test_close_reason_names_both_verdicts(self):
+        self.assertTrue(line_with(read("skills/execute/SKILL.md"), "gin task close", "`spec` and `code` verdicts",
+                                  "self_check", "cycle count"))
+
+    def test_ship_skill_sends_a_failed_branch_review_to_the_reviewer(self):
+        self.assertTrue(line_with(read("skills/ship/SKILL.md"), "branch review", "gin:code-reviewer",
+                                  "gin reviewer record --branch", "step 3 first"))
 
     def test_execute_follows_worktree_ledger_and_run_at(self):
         execute = read("skills/execute/SKILL.md")

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import git, make_team_repo  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
-from workflow_core.goal import goal_text  # noqa: E402
+from workflow_core.goal import goal_text, unattended  # noqa: E402
 
 
 def track(bead, status="open", labels=(), blocked_by=(), assignee="", description="", title=None):
@@ -72,6 +72,23 @@ class TestGoalText(unittest.TestCase):
 
     def test_no_goal_when_every_track_is_closed(self):
         self.assertFalse(goal_text("epic", [track("e.1", "closed")], "wf", True).startswith("/goal"))
+
+
+class TestUnattended(unittest.TestCase):
+    def test_unattended_matches_goal_text(self):
+        tracks = [track("e.3", blocked_by=["e.2"]), track("e.2", blocked_by=["e.1"]), track("e.1"),
+                  track("e.4", labels=["human-gate"]), track("e.5", blocked_by=["e.4"]), track("e.6", "closed"),
+                  track("e.7", blocked_by=["x.1"]), track("e.8", blocked_by=["e.7"]),
+                  track("x.1", title="external: p.md#2"),
+                  track("e.9", description="Plan: p.md, Lane be\nLane: be")]
+        open_tracks, held, late = unattended(tracks, waiting=frozenset({"x.1"}))
+        self.assertEqual(["e.1", "e.2", "e.3"], [bead for bead in open_tracks if bead in ("e.1", "e.2", "e.3")])
+        self.assertEqual({"e.1", "e.2", "e.3", "e.4", "e.5", "e.7", "e.8"}, set(open_tracks))
+        self.assertEqual({"e.4", "e.5"}, held)
+        self.assertEqual({"e.7", "e.8"}, late)
+        text = goal_text("epic", tracks, "wf", False, waiting=frozenset({"x.1"}))
+        self.assertIn("Do not start e.4, e.5: they need a human.", text)
+        self.assertIn("Do not start e.7, e.8: they wait for another lane to merge.", text)
 
 
 def lane_desc(lane, number=1):

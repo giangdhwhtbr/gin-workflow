@@ -304,6 +304,20 @@ def review_cycles(root: Path, epic: str, default_max: int) -> list[str]:
     return found
 
 
+def recorded_cycles(root: Path, epic: str, events: Sequence[WorkflowEvent], max_cycles: int) -> list[str]:
+    """`<bead> <used>/<max>` for each in-progress track of `epic` with a cycle used in the review events."""
+    from .reviewer import cycles_used
+
+    rows = query(root, ["list", "--parent", epic, "--status", "in_progress"])
+    found: list[str] = []
+    for row in rows if isinstance(rows, list) else ():
+        bead = str(row.get("id") or "") if isinstance(row, Mapping) else ""
+        used = cycles_used(events, bead) if bead else 0
+        if used:
+            found.append(f"{bead} {used}/{max_cycles}")
+    return found
+
+
 def memories(root: Path) -> dict[str, str]:
     data = query(root, ["memories"])
     return {str(key): str(value) for key, value in data.items()} if isinstance(data, Mapping) else {}
@@ -400,8 +414,10 @@ def workflow_lines(ctx: Context, found: Found, recent: Sequence[str], shipped: s
     target = comments_target(ctx.root, ctx.events, wf, spec) if ctx.beads else ""
     if target:
         jobs["comments"] = lambda: open_questions(epic_comments(ctx.root, target))
-    if ctx.beads and epic and ctx.settings.review_ledger:
-        jobs["cycles"] = lambda: review_cycles(ctx.root, epic, ctx.settings.max_cycles)
+    if ctx.beads and epic:
+        jobs["cycles"] = (
+            (lambda: review_cycles(ctx.root, epic, ctx.settings.max_cycles)) if ctx.settings.review_ledger
+            else (lambda: recorded_cycles(ctx.root, epic, ctx.events, ctx.settings.max_cycles)))
     if pending is not None:
         jobs.update(team_jobs(ctx))
     if ctx.beads:

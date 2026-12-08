@@ -103,7 +103,7 @@ The workflow is the first that applies: `--workflow-id`; the workflow bound most
 
 The first line says how the workflow was found: `flag`, `this session`, or `last session in this folder` with its time. Then, each line left out when empty: `Workflow:` (id, epic, kind, or `kind unknown (<cause>)` when the kind cannot be read), `Stage:` (with the remedies when it holds), `Gates:` (the values of `gin state`), `Spec:` and `Plan:` (the evidence of the workflow's requirement and plan-approval events), `Ready tracks:`, `Next:`, and `Other open workflows:`. `Next:` is `/gin:<stage> <id>`, `/gin:execute` with the ready track ids, or `/gin:workflow <id>` when the workflow holds or is at `execute` with no ready track; a complete workflow has none. `Other open workflows:` shows the stage the local event log gives, `execute or ship` once orchestration is recorded.
 
-Between `Ready tracks:` and `Next:` come `Open questions:` and, with `project.review_ledger: true`, `Review cycles:`. `Open questions:` lists the `[gin question] <track>:` comments on the epic (the one recorded at orchestration-ready, else the `Epic:` line of the spec; with neither, no Beads call) with no newer `[gin answer] <track>:`, and the open `TQ-<n>` of the design doc. `Review cycles:` gives the cycles used against `max_cycles` for each in-progress track whose ledger holds no live approval. With Beads, a `Beads memories` section follows, then the line `Beads command reference: bd prime --no-memories`. The memories are the last Beads call of the round, so a call that runs past the budget turns only that section into `Beads memories: unknown (<cause>)`. The whole card is at most 9,500 characters, under Claude Code's 10,000-character cap for hook output. Each list shows at most 10 items, then `+N more`. The memories fill the room left, then `+N more: bd memories`.
+Between `Ready tracks:` and `Next:` come `Open questions:` and `Review cycles:`. `Open questions:` lists the `[gin question] <track>:` comments on the epic (the one recorded at orchestration-ready, else the `Epic:` line of the spec; with neither, no Beads call) with no newer `[gin answer] <track>:`, and the open `TQ-<n>` of the design doc. `Review cycles:` gives the cycles used against `max_cycles` for each in-progress track. With `project.review_ledger: true`, it lists the tracks whose ledger holds no live approval. Without it, the cycles are the `review.completed` events since the track's last approved review, and a track with none used is left out. With Beads, a `Beads memories` section follows, then the line `Beads command reference: bd prime --no-memories`. The memories are the last Beads call of the round, so a call that runs past the budget turns only that section into `Beads memories: unknown (<cause>)`. The whole card is at most 9,500 characters, under Claude Code's 10,000-character cap for hook output. Each list shows at most 10 items, then `+N more`. The memories fill the room left, then `+N more: bd memories`.
 
 Once the workflow is found, the Beads calls run one after another within one 9-second budget, the `Stage:` and `Gates:` lines first. A call that fails, or does not finish within the budget, turns only its line into `unknown (<cause>)`. The kind comes from the spec's `Kind:` line without a Beads call when the spec has one. A failed check for closed epics turns the `Other open workflows:` line, or the `Open workflows:` list when no workflow is found, into `unknown (<cause>)`. The card skips the knowledge and learn-comment warnings of `gin state`, never binds the session, and writes nothing.
 
@@ -482,14 +482,25 @@ Exit codes: `run` 0 pass, 2 tracked changes, otherwise the failing command's exi
 ## `gin reviewer`
 
 ```
-gin reviewer --base SHA --implementer PROVIDER --model MODEL [--effort EFFORT] [--worktree DIR] [--repository DIR] [--json]
+gin reviewer --base SHA --implementer PROVIDER --model MODEL [--effort EFFORT] [--worktree DIR] [--repository DIR] [--task-id ID] [--json]
+gin reviewer record (--task-id ID | --branch) --mode MODE --spec VERDICT --code VERDICT --actor ID [--workflow-id ID] [--worktree DIR] [--repository DIR]
 ```
 
 Called by the `review` skill to pick the reviewer; you do not need to run it. `--model` and `--effort` are the implementer's final route, including any escalation, in the implementer's [catalog](config.md#models); a value outside that catalog exits 2. A diff since `--base` that changes anything but documentation (`*.md` or `docs/`, excluding `skills/`) raises the weakest model of a multi-model catalog to the next one. `reason` then reads `non-docs files changed`. `--worktree DIR` runs the diff since `--base` in that git worktree instead of the gin root; configuration still comes from the gin root.
 
-The reviewer runs on the main harness. It keeps the route when the main harness is the implementer; otherwise it gets the route mapped from the implementer's catalog: the model at the same relative position in the main harness's catalog, and the same effort when that catalog lists it, otherwise the effort at the same relative position. `actor_id` is `reviewer:<harness>`, or `reviewer:<harness>:session-<id>` (a fresh session) when the harness is also the implementer. Always prints the route document `{"model", "effort", "reason", "warnings", "routes": [{"provider", "model", "effort", "actor_id"}]}`; `--json` changes nothing. `--tier` was removed in 2.9 and exits 2 as an unknown option.
+`mode` is `self_check` when the diff is not empty and every changed file is documentation, or when the implementer's route is the weakest model of the catalog at effort `low`. Otherwise it is `independent`. It is always `independent` in team mode and with `project.review_ledger` on. A one-model catalog or a catalog without efforts never gives `self_check` from the route. `model` and `reason` still carry the raise rule for an independent review.
 
-Exit codes: 0 routes printed; 2 bad `--base`, an invalid config, an unknown harness, a model or effort outside the catalog, a `--worktree` that is not a directory, or an unknown option.
+The reviewer runs on the main harness. It keeps the route when the main harness is the implementer; otherwise it gets the route mapped from the implementer's catalog: the model at the same relative position in the main harness's catalog, and the same effort when that catalog lists it, otherwise the effort at the same relative position. `actor_id` is `reviewer:<harness>`, or `reviewer:<harness>:session-<id>` (a fresh session) when the harness is also the implementer. Always prints the route document `{"model", "effort", "reason", "mode", "warnings", "routes": [{"provider", "model", "effort", "actor_id"}]}`; `--json` changes nothing. `--tier` was removed in 2.9 and exits 2 as an unknown option.
+
+`--task-id ID` adds `"cycle"` to the document: the number of the next review of that track. The cycle counts the `review.completed` events of the track since its last approved review, plus one. An id without events gets cycle 1, and the call asks the tracker nothing. When the track has already used `project.max_cycles` cycles, the call prints `error: <ID> has used <n> of <max> review cycles (routing.review.max_cycles); ask the user how to continue` and exits 2. Without `--task-id` the document has no `cycle` key and no cap applies. The call only reads the event log and never creates it.
+
+`gin reviewer record` appends one `review.completed` event to `.agent-workflow/runtime/events.jsonl` in the main checkout and prints `{"status": "recorded", "event_id", "workflow_id", "task_id", "scope", "mode", "spec", "code", "cycle", "head"}`. `--task-id` records the review of a track (`scope: track`), and `--branch` records the review of the whole branch (`scope: branch`, `task_id: null`); exactly one is required. `--mode` is `self_check` or `independent`, and `--spec` and `--code` are `approved` or `changes_requested`. The payload also holds `actor` and `head`, the `git rev-parse HEAD` of `--worktree` or of the repository. The cycle is computed and written in one locked step and applies no cap. A review where `spec` and `code` are both `approved` ends a run of cycles, so the next review of that track or branch is cycle 1 again.
+
+The workflow id of a track event is `--workflow-id`, else the workflow of the latest `orchestration.ready` event for the bead's parent epic (the bead itself when it has no parent), else that epic id. The workflow id of a branch event is `--workflow-id`, else the workflow of the latest `orchestration.ready` event whose evidence names the current branch. A branch with no such event exits 2 and asks for `--workflow-id`. The log is local to the machine, so a workflow continued elsewhere starts at cycle 1.
+
+`record` refuses with exit 2 and writes nothing for a task id the tracker does not know, an unavailable tracker, a value outside the lists above, a missing or doubled `--task-id`/`--branch`, a `--worktree` that is not a directory, and an unreadable log or failed `git rev-parse`. `--branch --mode self_check` is refused because an agent does a branch review. `--mode self_check` is also refused in team mode (`self_check is not allowed in team mode`) and with `project.review_ledger` on (`self_check is not allowed with the review ledger`).
+
+Exit codes: 0 routes printed or event recorded; 2 bad `--base`, an invalid config, an unknown harness, a model or effort outside the catalog, a `--worktree` that is not a directory, an unreadable event log, a track at its cycle cap, a refusal of `record`, or an unknown option.
 
 ## `gin routes`
 
@@ -548,6 +559,171 @@ Prints a Claude Code `/goal` for the epic recorded by `orchestration-ready`. The
 In team mode the goal covers only the tracks assigned to you. `--lane NAME` picks one lane and also covers its unassigned tracks; outside team mode it exits 1 with `--lane needs team mode`. The condition then drops the `implementation_complete` clause and requires that `git status -sb` in each lane's worktree shows the branch is not ahead of `origin`. A track that depends on an open `external:` placeholder is left out, and the goal says `Do not start <beads>: they wait for another lane to merge.` Next to the sentence `Do not start <beads>: they need a human.`, two more `No goal:` lines exist: `No goal: <member> has no open track in epic <epic>.` (or `in lane <name> of epic <epic>`), and `No goal: every open track of epic <epic> assigned to <member> waits on a human or on another lane to merge: <beads>.` A lane bead is no track: when you have a lane bead to plan and no open track, it prints `No goal: lane <name> has no tracks yet; run /plan for it.` for each such lane.
 
 Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is unavailable.
+
+## `gin execute`
+
+```
+gin execute prepare --workflow-id ID [--json] [--lane NAME] [--repository PATH]
+gin execute close --workflow-id ID --results FILE [--json] [--repository PATH]
+```
+
+`prepare` selects the tracks of the epic recorded by `orchestration-ready` that one Claude Code workflow run can finish, and claims them.
+It reads the epic only from that event, so a missing epic also means the `orchestration_ready` gate is not met.
+
+Before it writes anything, it checks whether the run stays in the session.
+It then prints `in_session` with a `reason` and changes nothing.
+That happens when the main harness is not `claude` or when `project.review_ledger` is true.
+It also happens when `CLAUDE_CODE_DISABLE_WORKFLOWS` is set to a value other than empty or `0`.
+The last case is `"disableWorkflows": true` in one of three files.
+These are `settings.json` under `$CLAUDE_CONFIG_DIR` (default `~/.claude`), and `.claude/settings.json` and `.claude/settings.local.json` of the main checkout.
+A settings file that cannot be read is skipped.
+A standalone bead, recorded as its own epic, also runs in the session, with the reason `a standalone bead runs in the session`.
+
+A track is a candidate when it is `in_progress`, or when it is open and every bead that blocks it is closed.
+Prep beads, lane beads, and `external:` placeholders are never tracks.
+The selected tracks come in dependency order.
+Each open track that is not selected goes to `left` with a `reason` and a `next` step:
+
+| `reason` | Why the track is left | `next` |
+|---|---|---|
+| `human_gate` | it is labelled `human-gate` | `/gin:execute <id>` |
+| `depends_on_human_gate` | it depends on such a track | `/gin:execute <id>` |
+| `open_dependency` | a bead that blocks it is still open, or the track is neither `open` nor `in_progress` | `runs after <ids>` with the open blockers; `/gin:execute <id>` when none is open |
+| `question` | its latest `[gin question] <id>:` epic comment has no newer `[gin answer] <id>:` comment | `answer with gin task comment <epic> "[gin answer] <id>: ..."` |
+| `review_cap` | its next review cycle would pass `routing.review.max_cycles` | `/gin:execute <id>` |
+| `failed`, `blocked`, `changes_requested` | its latest `execute.held` event in the workflow names that state | `/gin:execute <id>` |
+
+The review cycles of a track are its `review.completed` events since its last review with both verdicts `approved`.
+
+For each selected track, `prepare` dispatches the route from the assignment manifest, as `gin routes dispatch` does, so a `route.dispatched` event is appended.
+On a track's first selection in the workflow, `prepare` also appends an `execute.started` event with the track's worktree `HEAD` as `base`.
+It then claims each selected track that is `open` with `gin task update <id> --claim`.
+A selected `in_progress` track is not claimed again.
+A track works in its worktree at `.planning/worktrees/<id>` when that exists.
+Otherwise it works in the checkout `prepare` runs in, which must not be on `main`, `master`, or the workspace entry's `default_branch`.
+
+The review mode is chosen before any diff exists, from the track's planned files.
+It is `self_check` with reason `project` when `project.review` is `self_check`.
+It is `self_check` with reason `route` when the developer route is the first catalog model at `low` effort.
+It is `self_check` with reason `docs_only` when every planned file is documentation.
+Otherwise it is `independent`.
+The reviewer route is the route `gin reviewer` gives for the planned files.
+For a `self_check` track it is computed as if one non-docs file changed, so a low model is raised to the next one.
+
+In team mode `prepare` runs one lane of the member whose git `user.email` is in `team.members`.
+When the epic has an open track, a git `user.email` outside `team.members` exits 1.
+The lane is `--lane NAME`, else the one lane of the epic in which the member holds an unexpired claim on an open track.
+Without such a lane it exits 1 with `no claimed lane in epic <epic>: run gin team ready, then gin team claim <bead>` and writes nothing.
+With two or more such lanes it exits 2 and names them and `--lane`.
+It first closes the `external:` placeholders whose lane or track merged, as `gin team deps` does.
+A host that cannot be asked is a warning in `reason`.
+So is a note of the claim about the lane branch, such as commits made after its merged pull request.
+The candidates are the lane's tracks that `gin team ready` lists for the member, and the lane's `in_progress` tracks the member holds.
+A track behind an open `external:` placeholder is left with `open_dependency`.
+Each selected track is claimed as `gin team claim <id>` claims it, which renews the lane's lease and gives the lane worktree and branch.
+A refused claim exits 1.
+When `gin team deps --bead <id>` would report a missing merge for a track, the track is left with `open_dependency` and that reason as `next`.
+Every selected track is reviewed `independent` with reason `null`, and `parallel` is `false`, because the tracks of a lane share one worktree.
+
+`--json` prints one object, and with `status: ready` the same object is written to `run_file` in the main checkout.
+`prepare` then removes a `results_file` left from an earlier run.
+
+| Key | Value |
+|---|---|
+| `status` | `ready`, `nothing_ready`, or `in_session` |
+| `reason` | why, for `nothing_ready` and `in_session`; in team mode also the warnings about the host and the lane branch; else `null` |
+| `workflow_id`, `epic` | the workflow and its epic |
+| `parallel` | `true` only when the plan sets `workers.mode: parallel`, team mode is off, and every selected track has a worktree of its own |
+| `team` | in team mode `member`, `lane`, `branch`, and `worktree` of the lane run; else `null` |
+| `run_file`, `results_file` | `.agent-workflow/runtime/execute/<id>.run.json` and `.results.json`, relative to the main checkout |
+| `tracks` | the selected tracks |
+| `left` | the open tracks not selected, each with `id`, `title`, `reason`, and `next` |
+
+Each `tracks` item holds these keys:
+
+| Key | Value |
+|---|---|
+| `id`, `number`, `title` | the bead, its track number in the plan, and its title |
+| `plan`, `text` | the plan path of the bead's `Plan:` line, and the track's section of that plan |
+| `files`, `reads`, `provider_role` | the track's `Files:` paths, its `Reads:` paths in a workspace (else `[]`), and its provider role |
+| `worktree`, `branch` | the absolute path the agents work in, and its branch |
+| `developer` | `model` (`null` for a `provider_default` route), `effort`, and `actor` `developer:claude:<id>` |
+| `review` | `mode`, `reason` (`docs_only`, `route`, `project`, or `null`), `model`, `effort`, `actor` `reviewer:claude:session-<8 hex>`, the next `cycle`, and `base`, the commit the track's first selection started from (`null` on that first selection) |
+| `max_cycles` | `routing.review.max_cycles` |
+| `validation`, `run_at` | the `verify.checks` commands when `run_at` is `track`, else `[]`, and `run_at` |
+| `answers` | each `question` and `answer` from the epic comments of the track; `[]` on the markdown backend |
+
+With nothing to select, `status` is `nothing_ready` and `tracks` is `[]`.
+The `reason` is then `every track of epic <epic> is closed`, `open tracks wait on dependencies`, or `only tracks that need a person are left`.
+Without `--json`, it prints one line per selected track and per left track, and with `status: ready` a line with a `reason` that is not `null`.
+
+Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, a track's worktree `HEAD` cannot be read, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+In team mode it also exits 1 when git `user.email` is not in `team.members` or the member has no claimed lane.
+It exits 2 when the member holds two claimed lanes without `--lane`, or when `--lane` names a lane with no open track.
+
+### `gin execute close`
+
+`close` reads the summary that one workflow run returned, in `--results` (the `results_file` of `prepare`), and handles each track as its state requires.
+It reads the branch, worktree, planned files, and review reason of each track from `run_file`, because the summary carries no path.
+A relative `--results` path is read from the current folder when the file is there, else from the main checkout.
+Before it writes anything, it reads the summary, `run_file`, the event log, and the tracker.
+The summary must match the output schema of the execute workflow, name this workflow and its epic, and name each track once.
+Each track must be in `run_file`.
+
+A bead that is already closed is reported as `already_closed` and skipped before any check, so a second call with the same summary writes nothing.
+For every other track the state decides:
+
+| State | What `close` does |
+|---|---|
+| `approved` | closes the bead when both checks below hold, else refuses |
+| `needs_clarification` | posts `[gin question] <id>: <question>` on the epic, unless the same question is still open; the bead stays `in_progress` |
+| `changes_requested`, `failed`, `blocked` | the bead stays `in_progress`; `detail` is `review cycle cap reached: <finding ids>`, the summary's `cause`, or its `blocker` |
+
+On the markdown backend a question is not posted as a comment.
+It is returned in `detail` and printed in the text output.
+
+An `approved` track is closed only when both checks hold.
+The first check is git, in the repository of the track's worktree.
+The summary must list at least one commit, and each commit must be an ancestor of the track's branch.
+The refusal is `no commit listed` or `commit <sha> is not on <branch>`.
+The second check is the review.
+The latest `review.completed` event of the workflow for this track with `scope: track` must have `spec` and `code` both `approved`.
+Each listed commit must be an ancestor of, or equal to, the `head` of that event.
+When the event is a `self_check` and the track's `review.reason` in `run_file` is `docs_only`, every file of the listed commits must also be documentation.
+The refusal is `no approved review recorded`, `commit <sha> is newer than the approved review`, or `self check recorded on a diff with non-docs files`.
+
+A refused track stays `in_progress`, and the other tracks of the summary are still handled.
+The bead is closed as `gin task close` closes it, so the review ledger guard applies; a guard refusal is a refusal of the track.
+The close reason is `commits <sha, ...>; tests <n> passed: <commands>; spec approved, code approved; cycle <n>; reviewer <actor>`.
+The cycle and the actor come from the review event, not from the summary, and a self check has `self_check` in place of the actor.
+
+For a track in `changes_requested`, `failed`, or `blocked`, `close` appends one `execute.held` event with the payload `task_id`, `state`, and `cause`, and the `idempotency_key` `<id>:<state>:<cause>`.
+The next `prepare` leaves that track out with the reason of its state, so the same hold is never recorded twice.
+
+Each `learn` entry of every open track is posted on the epic as `[gin learn] execute <id>: <fact>. Evidence: <evidence>`.
+An entry without a `fact` is not posted, and a text already on the epic is not posted again.
+A comment that cannot be posted, and any entry on the markdown backend, is a warning at the end of `detail`.
+
+In team mode, when this call closed at least one bead, `push` holds the lane's `worktree` and `branch` and the `command` `git -C <worktree> push -u origin <branch>`.
+`close` itself pushes nothing and opens no pull request.
+With `team.beads_sync` set, it then shares the beads as `gin team sync` does.
+A failed sync is put in `warning` with `run gin team sync`, and `close` still prints the result, `push` included, and exits 1.
+
+`--json` prints one object.
+
+| Key | Value |
+|---|---|
+| `status` | `ok`, or `refused` when at least one `approved` track was refused |
+| `workflow_id`, `epic` | the workflow and its epic |
+| `tracks` | one item per track of the summary, with `id`, `state`, `action`, and `detail` |
+| `push` | in team mode the push of the lane branch when this call closed at least one bead; else `null` |
+| `warning` | in team mode why the beads were closed but not shared; else `null` |
+| `next` | `gin execute prepare --workflow-id <id> --json` when this call closed at least one bead, else `none` |
+
+`action` is `closed`, `already_closed`, `question_posted`, `left_in_progress`, or `refused`.
+Without `--json`, `close` prints one line per track, `<id>: <action> (<detail>)`, and a last line `warning: <warning>` when `warning` is set.
+
+Exit codes: 0 when every track of the summary was handled as its state requires; 1 when it refused at least one `approved` track, or when the beads sync failed; 2 when the results file is missing, is not JSON, or fails validation, when `run_file` is missing, when the summary names another workflow or epic, names a track twice, or names a track that `run_file` does not hold, when the workflow id is unsafe, or when the tracker or the event log is unavailable. On exit 2 nothing is written.
 
 ## `gin commit`
 
@@ -646,13 +822,14 @@ A second run of the same subcommand finishes the work of a run that stopped. Eac
 4. `acceptance`: with the Beads backend and a team member with the role `ba`, warns `no BA acceptance ([gin accept]) on <epic>` when no epic comment starts with `[gin accept]`. Otherwise it is skipped.
 5. `prep`: warns with each `prep` bead of the epic. A closed one is listed as closed without review, with its close reason; an open one as closed at close-out.
 6. `ledger`: with `project.review_ledger` on, runs [`review-ledger.py`](#review-ledgerpy) `validate --bead-id <id> --in-history` and `render --bead-id <id> --check` for each closed track that is neither waived nor `prep`. A standalone bead is its own track.
-7. `sdd`: with `artifacts.layout: sdd`, runs `gin specs lint --change <epic> --against <base>` and `gin specs trace --change <epic>`. A `missing` requirement warns under `easy` rigor and fails under `standard` and `strict`.
+7. `sdd`: with `artifacts.layout: sdd`, runs `gin specs lint --change <epic> --against <base>` and `gin specs trace --change <epic>`. A `missing` requirement warns under `easy` rigor and fails under `standard` and `strict`. A standalone bead without a change folder skips the step.
 8. `qa`: with the SDD layout and `gin-qa` on PATH, runs `gin-qa cases check --change <epic> --format json`. Exit 1 fails with its findings; exit 2 skips the step with its message. Otherwise it is skipped as `QA check`.
 9. `parity`: runs for an epic of `Kind: parity` under the SDD layout, when `project.parity_proof` is `warn` or `block` and `gin-qa` is on PATH. It runs `gin-qa parity verdict <capability> --source <folder>/description.md ... --format json` once for each capability named by the `Parity with:` folders of the proposal, open or archived. Every capability `proven` gives `ok`. A `not proven` one warns under `warn` and fails under `block`, with each `fail` check as the cause. A `partly proven` one only warns, listing its `gap` checks. A folder that is not `<capability>/assets/<date>`, a proposal with no folder, or an exit other than 0 and 1 counts as `not proven`. Otherwise the step is skipped as `parity proof (<reason>)`: not the SDD layout, another kind, the key is `off`, no `gin-qa`, a `gin-qa` without the `parity` command, or guidelines without a `## Parity` section.
 10. `lane plan`: in team mode, the lane plan check of `gin team check-plan`. It is skipped outside team mode and for a lane without a lane plan.
-11. `pending`: what `merge` or `pr` does before it integrates. It lists each `feat/<topic>-t<N>` branch with a worktree under `.planning/worktrees/` that `HEAD` does not contain yet, by `<N>`, and the archive of the epic's SDD change. `feat/<topic>` is the `Branch` line of the plan's `## Integration` section when it has that form, else the current branch when it has it. Without one, the step warns that the topic is unknown. In a workspace outside team mode it first names the child repositories of the plan, then the parent. A child that is not cloned, or a plan that is not in the checkout, makes it warn instead of exiting 2.
-12. `pull request`: the URL and state (`open`, `merged`, `closed`) of the branch's newest pull request on `team.host`, else GitHub. A merged one adds `next: gin ship close --evidence <pr-url>`.
-13. `options`: the workflow, epic, branch, base, worktree, and modes, then the options to present.
+11. `branch review`: passes when no closed track of the epic was self-checked, and in team mode, where a person reviews the pull request. Otherwise it passes when a branch-scope `review.completed` event with two `approved` verdicts has a `head` equal to the tip of the feature branch, matched by commit and not by workflow id. It fails with one of three causes: `no branch review at <sha>`, `the last branch review is at <sha>, and the branch has moved`, or `the branch review at <sha> requested changes`. `next:` names the reviewer route and `gin reviewer record --branch`. While `pending` would list track branches, it fails first with `track branches are not merged into <feature>`, because the review must cover the commits `integrate` adds and `check` merges nothing. Any later commit on the feature branch, such as the knowledge or `archive` commit, asks for a new review. In a workspace it checks the feature branch of the checkout `gin ship` runs in, so a later commit in a child repository is not seen.
+12. `pending`: what `merge` or `pr` does before it integrates. It lists each `feat/<topic>-t<N>` branch with a worktree under `.planning/worktrees/` that `HEAD` does not contain yet, by `<N>`, and the archive of the epic's SDD change. `feat/<topic>` is the `Branch` line of the plan's `## Integration` section when it has that form, else the current branch when it has it. Without one, the step warns that the topic is unknown. In a workspace outside team mode it first names the child repositories of the plan, then the parent. A child that is not cloned, or a plan that is not in the checkout, makes it warn instead of exiting 2.
+13. `pull request`: the URL and state (`open`, `merged`, `closed`) of the branch's newest pull request on `team.host`, else GitHub. A merged one adds `next: gin ship close --evidence <pr-url>`.
+14. `options`: the workflow, epic, branch, base, worktree, and modes, then the options to present.
 
 A track whose branch `pending` lists still has its ledger only in its worktree, so `validate` and `render` run there. After the ledger checks pass, `ledger` judges the commits no approved commit contains: `git log -c --name-only HEAD <pending track branches> --not <approved commits>`. The tip of each pending branch of a waived or `prep` bead counts as approved. These commits may change only `.planning/specs/`, `.planning/reviews/`, `.planning/knowledge/`, and with the SDD layout the living specs and changes folders. Any other path fails with `next: gin task reopen <last approved track>, then review again`. A clean merge of a track branch lists no path, and an edit made inside a merge is listed. When `validate` names no approved commit, the step warns that this path rule was not applied. With the ledger off, the step is skipped.
 

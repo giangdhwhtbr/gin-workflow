@@ -12,7 +12,7 @@ from typing import Any, Sequence
 CLI_VERSION = "3.6.0"
 TOP_COMMANDS = ("setup", "state", "unblock", "record", "quick-check", "rules", "specs", "docs", "team",
                 "reviewer", "hooks", "evidence", "ship", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
-                "points", "attach", "version", "prime", "orchestrate", "stage")
+                "points", "attach", "version", "prime", "orchestrate", "stage", "execute")
 UNPINNED = ("paths", "version", "prime", "stage")  # commands that run whatever .ginrc says; prime and stage check it themselves
 
 
@@ -182,6 +182,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if argv[0] == "orchestrate":
             from .orchestrate import main as orchestrate_main
             return orchestrate_main(argv[1:])
+        if argv[0] == "execute":
+            from .execute import main as execute_main
+            return execute_main(argv[1:])
         if argv[0] == "worktree":
             from .worktrees import main as worktrees_main
             return worktrees_main(argv[1:])

@@ -474,6 +474,10 @@ function Install-PlatformLayout {
         return
     }
     Copy-PluginSource -PluginSource (Join-Path $PluginDirectory 'src') -Destination $Destination -LinkFiles:($Harness -ne 'claude')
+    # Workflow scripts run only on Claude Code, so no other bundle gets workflows/.
+    if ($Harness -eq 'claude') {
+        Copy-DirectoryContent -Source (Join-Path $PluginDirectory 'src/workflows') -Destination (Join-Path $Destination 'workflows') -AsLink:$Link
+    }
     if (Test-Path -LiteralPath (Join-Path $PluginDirectory 'src/hooks') -PathType Container) {
         New-HooksFile -Harness $Harness -OutputPath (Join-Path $Destination 'hooks/hooks.json') -HooksRoot $HooksRoot -SourcePath (Join-Path $PluginDirectory 'src/hooks/hooks.json')
     }

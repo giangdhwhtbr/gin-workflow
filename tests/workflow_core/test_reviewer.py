@@ -14,9 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import git, write  # noqa: E402
 from workflow_core import reviewer  # noqa: E402
+from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
 from workflow_core.catalog import DEFAULT_CATALOGS  # noqa: E402
 from workflow_core.models import EffectiveConfig  # noqa: E402
-from workflow_core.reviewer import ReviewerError, is_docs, review_route, route  # noqa: E402
+from workflow_core.reviewer import ReviewerError, is_docs, review_mode, review_route, route  # noqa: E402
 
 
 def config(root: Path, harness: str = "claude", **review) -> EffectiveConfig:
@@ -57,6 +58,38 @@ class ReviewRouteTests(unittest.TestCase):
         self.assertEqual(("sonnet", "medium", None), review_route(catalog, "sonnet", "medium", ["src/app.py"]))
         self.assertEqual(("opus", "high", None), review_route(catalog, "opus", "high", ["README.md"]))
         self.assertEqual(("haiku", "low", None), review_route(catalog, "haiku", "low", []))
+
+
+    def mode(self, model, effort, changed, *, agent="claude", team=False, ledger=False):
+        return review_mode(DEFAULT_CATALOGS[agent], model, effort, changed, team=team, ledger=ledger)
+
+    def test_mode_docs_only_is_self_check(self):
+        self.assertEqual("self_check", self.mode("sonnet", "medium", ["README.md", "docs/a.md"]))
+
+    def test_mode_weakest_model_at_low_is_self_check(self):
+        self.assertEqual("self_check", self.mode("haiku", "low", ["src/app.py"]))
+
+    def test_mode_weakest_model_at_medium_is_independent(self):
+        self.assertEqual("independent", self.mode("haiku", "medium", ["src/app.py"]))
+
+    def test_mode_middle_model_is_independent(self):
+        self.assertEqual("independent", self.mode("sonnet", "low", ["src/app.py"]))
+
+    def test_mode_empty_diff_follows_the_route(self):
+        self.assertEqual("independent", self.mode("sonnet", "medium", []))
+        self.assertEqual("self_check", self.mode("haiku", "low", []))
+
+    def test_mode_one_model_catalog_is_independent(self):
+        catalog = DEFAULT_CATALOGS["codex"]
+        self.assertEqual("independent", review_mode(catalog, catalog.models[0], "low", ["src/app.py"], team=False, ledger=False))
+
+    def test_mode_team_mode_is_always_independent(self):
+        self.assertEqual("independent", self.mode("sonnet", "medium", ["README.md"], team=True))
+        self.assertEqual("independent", self.mode("haiku", "low", ["src/app.py"], team=True))
+
+    def test_mode_ledger_on_is_always_independent(self):
+        self.assertEqual("independent", self.mode("sonnet", "medium", ["README.md"], ledger=True))
+        self.assertEqual("independent", self.mode("haiku", "low", ["src/app.py"], ledger=True))
 
 
 class RouteTests(unittest.TestCase):
@@ -124,6 +157,26 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(out["model"], "haiku")
         self.assertIsNone(out["reason"])
         self.assertEqual(out["routes"][0]["model"], "haiku")
+
+    def test_route_document_carries_the_mode(self):
+        self.change("README.md")
+        out = route(self.root, self.base, model="sonnet", effort="medium", implementer="claude", config=config(self.root))
+        self.assertEqual("self_check", out["mode"])
+        for key in ("model", "effort", "reason", "warnings", "routes"):
+            self.assertIn(key, out)
+        team_config = EffectiveConfig(
+            {"schema_version": "2.9", "harness": "claude", "routing": {"review": {}}, "team": {"host": "github"}},
+            self.root,
+        )
+        out = route(self.root, self.base, model="sonnet", effort="medium", implementer="claude", config=team_config)
+        self.assertEqual("independent", out["mode"])
+
+    def test_raise_rule_stays_for_an_independent_review(self):
+        self.change("src/app.py")
+        out = route(self.root, self.base, model="haiku", effort="medium", implementer="claude", config=config(self.root))
+        self.assertEqual("independent", out["mode"])
+        self.assertEqual("sonnet", out["model"])
+        self.assertEqual("non-docs files changed", out["reason"])
 
     def test_tier_flag_is_rejected_by_argparse(self):
         stdout = io.StringIO()
@@ -196,6 +249,252 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(doc["routes"][0]["model"], "sonnet")
         self.assertEqual(doc["routes"][0]["effort"], "medium")
         self.assertRegex(doc["routes"][0]["actor_id"], r"^reviewer:claude:session-[0-9a-f]{8}$")
+
+
+ACTOR = "reviewer:claude:session-1"
+
+
+class ReviewLogCase(unittest.TestCase):
+    """A git repository in a temporary folder with `tasks.query_result` mocked."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "repo"
+        self.root.mkdir()
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "base")
+        self.base = git(self.root, "rev-parse", "HEAD").strip()
+        self.log = self.root / ".agent-workflow/runtime/events.jsonl"
+        self.settings: dict = {}
+        self.shown = ([{"id": "t-1", "parent": "epic-1"}], None)
+        self.cfg = mock.patch.object(reviewer, "load_effective_config", side_effect=lambda root: self.config())
+        self.cfg.start()
+        self.addCleanup(self.cfg.stop)
+        self.query = mock.patch.object(reviewer.tasks, "query_result", side_effect=lambda *a, **k: self.shown)
+        self.query.start()
+        self.addCleanup(self.query.stop)
+
+    def config(self) -> EffectiveConfig:
+        data = {"schema_version": "2.9", "harness": "claude", "routing": {"review": {}}, **self.settings}
+        return EffectiveConfig(data, self.root)
+
+    def run_main(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = reviewer.main([*args, "--repository", str(self.root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def record(self, *args: str) -> tuple[int, str, str]:
+        return self.run_main("record", *args)
+
+    def track(self, spec="changes_requested", code="changes_requested", mode="independent"):
+        return self.record("--task-id", "t-1", "--mode", mode, "--spec", spec, "--code", code, "--actor", ACTOR)
+
+    def events(self):
+        return WorkflowEventStore(self.log).read_all() if self.log.exists() else []
+
+    def ready(self, workflow: str, **payload) -> None:
+        WorkflowEventStore(self.log).append(WorkflowEvent.create(
+            event_type="orchestration.ready", workflow_id=workflow, actor="a", payload=payload))
+
+    def commit(self, name: str) -> None:
+        write(self.root, name, "x\n")
+        git(self.root, "add", name)
+        git(self.root, "commit", "-q", "-m", name)
+
+
+class RecordTests(ReviewLogCase):
+    def test_record_writes_the_event(self):
+        self.ready("wf-epic", epic="epic-1")
+        self.ready("wf-other", epic="epic-2")
+        code, out, err = self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved",
+                                     "--code", "changes_requested", "--actor", ACTOR)
+        self.assertEqual((0, ""), (code, err))
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        printed = json.loads(out)
+        self.assertEqual("recorded", printed["status"])
+        written = [e for e in self.events() if e.event_type == "review.completed"]
+        self.assertEqual(1, len(written))
+        event = written[0]
+        self.assertEqual(printed["event_id"], event.event_id)
+        self.assertEqual(("wf-epic", "t-1", ACTOR), (event.workflow_id, event.task_id, event.actor))
+        self.assertEqual({"task_id": "t-1", "scope": "track", "mode": "independent", "spec": "approved",
+                          "code": "changes_requested", "cycle": 1, "actor": ACTOR, "head": head},
+                         dict(event.payload))
+        self.assertEqual(("wf-epic", "track", 1, head), (printed["workflow_id"], printed["scope"], printed["cycle"], printed["head"]))
+
+    def test_the_epic_is_the_workflow_when_no_ready_event_names_it(self):
+        self.assertEqual(0, self.track()[0])
+        self.assertEqual("epic-1", self.events()[0].workflow_id)
+
+    def test_a_bead_without_a_parent_is_its_own_epic(self):
+        self.shown = ([{"id": "t-1"}], None)
+        self.assertEqual(0, self.track()[0])
+        self.assertEqual("t-1", self.events()[0].workflow_id)
+
+    def test_workflow_id_flag_wins(self):
+        self.ready("wf-epic", epic="epic-1")
+        code, *_ = self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved", "--code",
+                               "approved", "--actor", ACTOR, "--workflow-id", "wf-given")
+        self.assertEqual(0, code)
+        self.assertEqual("wf-given", self.events()[-1].workflow_id)
+
+    def test_cycle_number_across_three_reviews(self):
+        cycles = []
+        for spec, code in (("changes_requested", "approved"), ("approved", "changes_requested"), ("approved", "approved"),
+                           ("changes_requested", "approved")):
+            result = self.track(spec, code)
+            self.assertEqual(0, result[0])
+            cycles.append(json.loads(result[1])["cycle"])
+        self.assertEqual([1, 2, 3, 1], cycles)
+
+    def test_record_branch_writes_scope_branch_and_head(self):
+        args = ("--branch", "--workflow-id", "wf", "--mode", "independent", "--spec", "approved",
+                "--code", "approved", "--actor", ACTOR)
+        self.assertEqual(0, self.record(*args)[0])
+        first = git(self.root, "rev-parse", "HEAD").strip()
+        self.commit("a.txt")
+        self.assertEqual(0, self.record(*args)[0])
+        one, two = self.events()
+        self.assertEqual((None, "branch", first), (one.task_id, one.payload["scope"], one.payload["head"]))
+        self.assertIsNone(one.payload["task_id"])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD").strip(), two.payload["head"])
+        self.assertEqual(1, two.payload["cycle"])  # the first review was approved
+
+    def test_record_branch_finds_the_workflow_from_the_branch(self):
+        args = ("--branch", "--mode", "independent", "--spec", "approved", "--code", "approved", "--actor", ACTOR)
+        self.ready("wf-a", epic="e", evidence="e; /w; feat/other")
+        code, out, err = self.record(*args)
+        self.assertEqual(2, code)
+        self.assertIn("--workflow-id", err)
+        self.assertEqual([e.workflow_id for e in self.events()], ["wf-a"])
+        self.ready("wf-b", epic="e", evidence="e; /w; main")
+        code, out, _ = self.record(*args)
+        self.assertEqual(0, code)
+        self.assertEqual("wf-b", json.loads(out)["workflow_id"])
+
+    def test_record_refusals_write_nothing(self):
+        ok = ("--mode", "independent", "--spec", "approved", "--code", "approved", "--actor", ACTOR)
+        cases = {
+            "unknown task": (["--task-id", "t-1", *ok], ([], "Error: issue t-1 not found")),
+            "no record": (["--task-id", "t-1", *ok], ([], None)),
+            "tracker unavailable": (["--task-id", "t-1", *ok], (None, "bd not found")),
+            "bad verdict": (["--task-id", "t-1", "--mode", "independent", "--spec", "ok", "--code", "approved",
+                             "--actor", ACTOR], None),
+            "bad mode": (["--task-id", "t-1", "--mode", "quick", "--spec", "approved", "--code", "approved",
+                          "--actor", ACTOR], None),
+            "no target": (list(ok), None),
+            "both targets": (["--task-id", "t-1", "--branch", *ok], None),
+            "branch without workflow": (["--branch", *ok], None),
+            "branch self check": (["--branch", "--workflow-id", "wf", "--mode", "self_check", "--spec", "approved",
+                                   "--code", "approved", "--actor", ACTOR], None),
+        }
+        for name, (args, shown) in cases.items():
+            with self.subTest(name):
+                self.shown = shown or self.shown
+                code, out, err = self.record(*args)
+                self.assertEqual(2, code)
+                self.assertEqual("", out)
+                self.assertEqual([], self.events())
+                self.assertFalse((self.root / ".agent-workflow/runtime").exists())
+        self.shown = ([], "bd not found")
+        self.assertIn("tracker unavailable: bd not found", self.track()[2])
+        self.shown = ([], "Error: issue t-1 not found")
+        self.assertIn("unknown task t-1", self.track()[2])
+
+    def test_record_refuses_self_check_in_team_mode(self):
+        self.settings = {"team": {"host": "github"}}
+        code, _, err = self.track(mode="self_check")
+        self.assertEqual(2, code)
+        self.assertIn("self_check is not allowed in team mode", err)
+        self.assertEqual([], self.events())
+        self.assertEqual(0, self.track(mode="independent")[0])
+        self.assertEqual(1, len(self.events()))
+
+    def test_record_refuses_self_check_with_the_ledger(self):
+        self.settings = {"project": {"review_ledger": True}}
+        code, _, err = self.track(mode="self_check")
+        self.assertEqual(2, code)
+        self.assertIn("self_check is not allowed with the review ledger", err)
+        self.assertEqual([], self.events())
+        self.assertEqual(0, self.track(mode="independent")[0])
+
+    def test_self_check_is_recorded_on_a_track(self):
+        self.assertEqual(0, self.track("approved", "approved", "self_check")[0])
+        self.assertEqual("self_check", self.events()[0].payload["mode"])
+
+    def test_events_pass_the_store_validation(self):
+        self.track()
+        self.track("approved", "approved")
+        self.assertEqual(["review.completed"] * 2, [e.event_type for e in WorkflowEventStore(self.log).read_all()])
+
+    def test_a_worktree_that_is_not_a_directory_exits_2(self):
+        code, _, err = self.track_with("--worktree", str(self.root / "nope"))
+        self.assertEqual(2, code)
+        self.assertIn("is not a directory", err)
+
+    def track_with(self, *extra: str):
+        return self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved", "--code", "approved",
+                           "--actor", ACTOR, *extra)
+
+    def test_an_unreadable_log_exits_2(self):
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("not json\n")
+        code, _, err = self.track()
+        self.assertEqual(2, code)
+        self.assertIn("cannot read", err)
+
+
+class CycleTests(ReviewLogCase):
+    def reviewer(self, *extra: str):
+        return self.run_main("--base", self.base, "--implementer", "claude", "--model", "sonnet",
+                             "--effort", "medium", *extra)
+
+    def test_reviewer_returns_the_next_cycle(self):
+        code, out, _ = self.reviewer("--task-id", "t-1")
+        self.assertEqual(0, code)
+        self.assertEqual(1, json.loads(out)["cycle"])
+        self.track()
+        self.assertEqual(2, json.loads(self.reviewer("--task-id", "t-1")[1])["cycle"])
+
+    def test_reviewer_exits_2_at_the_cap(self):
+        self.settings = {"project": {"max_cycles": 2}}
+        self.track()
+        self.track()
+        code, out, err = self.reviewer("--task-id", "t-1")
+        self.assertEqual(2, code)
+        self.assertEqual("", out)
+        for text in ("t-1", "2 of 2", "ask the user"):
+            self.assertIn(text, err)
+
+    def test_reviewer_without_task_id_has_no_cycle_and_no_cap(self):
+        self.settings = {"project": {"max_cycles": 2}}
+        self.track()
+        self.track()
+        code, out, _ = self.reviewer()
+        self.assertEqual(0, code)
+        document = json.loads(out)
+        self.assertNotIn("cycle", document)
+        self.assertIn("mode", document)
+
+    def test_an_approved_review_resets_the_cap(self):
+        self.settings = {"project": {"max_cycles": 2}}
+        self.track()
+        self.track("approved", "approved")
+        self.assertEqual(1, json.loads(self.reviewer("--task-id", "t-1")[1])["cycle"])
+
+    def test_route_call_writes_nothing(self):
+        self.assertFalse((self.root / ".agent-workflow/runtime").exists())
+        self.assertEqual(0, self.reviewer("--task-id", "t-1")[0])
+        self.assertFalse((self.root / ".agent-workflow/runtime").exists())
+
+    def test_an_unreadable_log_exits_2(self):
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("not json\n")
+        code, _, err = self.reviewer("--task-id", "t-1")
+        self.assertEqual(2, code)
+        self.assertIn("cannot read", err)
 
 
 if __name__ == "__main__":
