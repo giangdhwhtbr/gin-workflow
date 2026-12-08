@@ -596,6 +596,7 @@ Each open track that is not selected goes to `left` with a `reason` and a `next`
 The review cycles of a track are its `review.completed` events since its last review with both verdicts `approved`.
 
 For each selected track, `prepare` dispatches the route from the assignment manifest, as `gin routes dispatch` does, so a `route.dispatched` event is appended.
+On a track's first selection in the workflow, `prepare` also appends an `execute.started` event with the track's worktree `HEAD` as `base`.
 It then claims each selected track that is `open` with `gin task update <id> --claim`.
 A selected `in_progress` track is not claimed again.
 A track works in its worktree at `.planning/worktrees/<id>` when that exists.
@@ -647,7 +648,7 @@ Each `tracks` item holds these keys:
 | `files`, `reads`, `provider_role` | the track's `Files:` paths, its `Reads:` paths in a workspace (else `[]`), and its provider role |
 | `worktree`, `branch` | the absolute path the agents work in, and its branch |
 | `developer` | `model` (`null` for a `provider_default` route), `effort`, and `actor` `developer:claude:<id>` |
-| `review` | `mode`, `reason` (`docs_only`, `route`, `project`, or `null`), `model`, `effort`, `actor` `reviewer:claude:session-<8 hex>`, and the next `cycle` |
+| `review` | `mode`, `reason` (`docs_only`, `route`, `project`, or `null`), `model`, `effort`, `actor` `reviewer:claude:session-<8 hex>`, the next `cycle`, and `base`, the commit the track's first selection started from (`null` on that first selection) |
 | `max_cycles` | `routing.review.max_cycles` |
 | `validation`, `run_at` | the `verify.checks` commands when `run_at` is `track`, else `[]`, and `run_at` |
 | `answers` | each `question` and `answer` from the epic comments of the track; `[]` on the markdown backend |
@@ -656,7 +657,7 @@ With nothing to select, `status` is `nothing_ready` and `tracks` is `[]`.
 The `reason` is then `every track of epic <epic> is closed`, `open tracks wait on dependencies`, or `only tracks that need a person are left`.
 Without `--json`, it prints one line per selected track and per left track, and with `status: ready` a line with a `reason` that is not `null`.
 
-Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, a track's worktree `HEAD` cannot be read, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
 In team mode it also exits 1 when git `user.email` is not in `team.members` or the member has no claimed lane.
 It exits 2 when the member holds two claimed lanes without `--lane`, or when `--lane` names a lane with no open track.
 
