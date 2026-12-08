@@ -824,13 +824,13 @@ Lives in the plugin's `scripts/` directory. Each bead's ledger is stored in `.pl
 
 ## `gin-qa`
 
-The optional `gin-qa` plugin adds its own CLI with `gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export,due}`, `gin-qa e2e {init,plan,pin,run,check,export}`, `gin-qa tests {plan,pin,check,run}`, `gin-qa runs export [--capability CAP] [--case TC-ID] [--since YYYY-MM-DD]`, and `gin-qa report [capability] [--out DIR] [--zip]`. Exit codes: 0 ok; 1 findings; 2 usage or environment error. `gin-qa e2e init [--base-url URL] [--install]` also writes `playwright.config.ts` when the Playwright folder has none. That folder is `e2e` in the [QA home](../guides/qa.md#the-qa-home), or the repository root for an existing root setup; an invalid URL exits 2 and writes nothing. It adds the evidence folder to `.gitignore`. On an existing `evidence.ts` without `ariaSnapshot`, it merges the step snapshots when the file matches the template, and otherwise prints a line to merge by hand and leaves the file. `gin-qa cases next-id CAP` prints the lowest number free in the capability (a number an e2e spec or a test marker still names stays taken); `gin-qa cases renumber CAP [--dry-run]` closes the gaps to 001..N and rewrites the case files, e2e specs, test markers, and the e2e evidence of the renamed cases, or exits 1 and writes nothing on a flat file, a duplicate, an orphan spec or marker, an uncommitted file, or an existing target.
+The optional `gin-qa` plugin adds its own CLI with `gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export,due}`, `gin-qa e2e {init,plan,pin,run,check,export}`, `gin-qa tests {plan,pin,check,run}`, `gin-qa parity {plan,run,accept,verdict}`, `gin-qa runs export [--capability CAP] [--case TC-ID] [--since YYYY-MM-DD]`, and `gin-qa report [capability] [--out DIR] [--zip]`. Exit codes: 0 ok; 1 findings; 2 usage or environment error. `gin-qa e2e init [--base-url URL] [--install]` also writes `playwright.config.ts` when the Playwright folder has none. That folder is `e2e` in the [QA home](../guides/qa.md#the-qa-home), or the repository root for an existing root setup; an invalid URL exits 2 and writes nothing. It adds the evidence folder to `.gitignore`. On an existing `evidence.ts` without `ariaSnapshot`, it merges the step snapshots when the file matches the template, and otherwise prints a line to merge by hand and leaves the file. `gin-qa cases next-id CAP` prints the lowest number free in the capability (a number an e2e spec or a test marker still names stays taken); `gin-qa cases renumber CAP [--dry-run]` closes the gaps to 001..N and rewrites the case files, e2e specs, test markers, and the e2e evidence of the renamed cases, or exits 1 and writes nothing on a flat file, a duplicate, an orphan spec or marker, an uncommitted file, or an existing target.
 
 `--install` first reads `package.json` in the Playwright folder; a missing or invalid file, or a `scripts` that is not an object, exits 2 before anything changes. It then runs the install commands for the package manager picked by the nearest lockfile (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`; npm when none), looked up from the Playwright folder up to the repository root and never above it. The commands run in the Playwright folder: they add `@playwright/test`, unless it is already installed, and run `playwright install chromium`. It adds `"e2e": "playwright test"` to `scripts` when missing. A manager not found or a failed command exits 2 and names the commands to run by hand. Without the flag, `init` only prints those steps. `gin-qa e2e plan` and `gin-qa tests plan` exit 2 when the capability is a TC-ID, and name its capability.
 
 ### `gin-qa cases check`
 
-Reports problems in the case files: structure, IDs, the `REQ:` or `Source:` fields, case files that match `artifacts.test_globs`, and, in the SDD layout, missing, stale, and obsolete cases. A `Checked:` line that is not 8 hex characters, or has no `Result:` line, is a finding (`Checked must be 8 hex characters`, `Checked: needs a Result: line`). A `- Regression:` line under `## Manual runs` of the guidelines with a value other than `none`, `high`, or `high+medium` is a finding (`<guidelines>:<line>: Regression must be none, high, or high+medium`). When the guidelines file has a `## Types` section, it also reports each entry that is not `` - `<type>` `` optionally followed by `:` and a description, a section that lists no types, and each case whose type is not listed (`<file>:<line>: <TC-ID>: type '<type>' is not listed under '## Types' in <guidelines>`). Guidelines without the section accept any type. Exit 0 prints `ok`; exit 1 lists the findings.
+Reports problems in the case files: structure, IDs, the `REQ:` or `Source:` fields, case files that match `artifacts.test_globs`, and, in the SDD layout, missing, stale, and obsolete cases. A `Checked:` line that is not 8 hex characters, or has no `Result:` line, is a finding (`Checked must be 8 hex characters`, `Checked: needs a Result: line`). A `- Regression:` line under `## Manual runs` of the guidelines with a value other than `none`, `high`, or `high+medium` is a finding (`<guidelines>:<line>: Regression must be none, high, or high+medium`). When the guidelines file has a `## Types` section, it also reports each entry that is not `` - `<type>` `` optionally followed by `:` and a description, a section that lists no types, and each case whose type is not listed (`<file>:<line>: <TC-ID>: type '<type>' is not listed under '## Types' in <guidelines>`). Guidelines without the section accept any type. A `parity` case whose `Legacy:` line has no reference with a `#<screen>` part is a finding (`<file>:<line>: <TC-ID>: a parity case needs a Legacy: field with at least one <description.md path>#<screen>`). Exit 0 prints `ok`; exit 1 lists the findings.
 
 ### `gin-qa cases result`
 
@@ -940,12 +940,92 @@ In a workspace, `run.json` of `gin-qa e2e run` and of `gin-qa tests run` also ha
 
 ### `gin-qa tests`
 
-`gin-qa tests` plans, pins, checks, and runs the tests of the automated types declared under `## Automated types` in the guidelines file (`qa.guidelines`). One `### <type>` per type, with `- Tests:` (backticked globs, relative to the repository root, never absolute or containing `..`) and `- Run:` (one backticked command that holds `{junit}` and optionally `{files}` as a whole argument). `e2e` and `manual` cannot be declared. A declaration error is a finding of `check` and makes the other subcommands exit 2.
+`gin-qa tests` plans, pins, checks, and runs the tests of the automated types declared under `## Automated types` in the guidelines file (`qa.guidelines`). One `### <type>` per type, with `- Tests:` (backticked globs, relative to the repository root, never absolute or containing `..`) and `- Run:` (one backticked command that holds `{junit}` and optionally `{files}` as a whole argument). `e2e`, `manual`, and `parity` cannot be declared: `gin-qa tests` never plans or runs a parity case, and [`gin-qa parity`](#gin-qa-parity) owns it. A declaration error is a finding of `check` and makes the other subcommands exit 2.
 
 - `plan [capability] [--type T]`: `missing` (a case of the type with no `TC: <TC-ID>@<hash8>` line in the type's test files). The other rows are `stale` (a marker whose hash8 is not the case's), and `orphan` (a marker of a case that is gone or of another type). `--format json` adds `types` and `guidelines`.
 - `pin <TC-ID>...`: rewrites the hash8 of every marker of each case; writes nothing when any ID fails.
 - `check [--type T]`: the declaration errors when there are any; otherwise the `plan` rows, as findings.
 - `run --type T [TC-ID|capability ...]`: runs the command from the repository root, without a shell, into `evidence/<UTC stamp>-<T>/` of the QA home (`run.json`, `junit.xml`), which it adds to `.gitignore`. `{junit}` becomes the JUnit file's path and `{files}` the test files of the selected cases. A JUnit test case whose name or classname holds the TC-ID (in any case, `_` read as `-`) belongs to that case. The case records `failed` (a failure or error), `blocked` (skipped), or `passed`, the worst over its tests, and `blocked` with a finding when none ran. When `junit.xml` is missing or unreadable, every selected case records `blocked` with one finding. `--actor ID` works as in `gin-qa cases result`; each recorded case appends a run record whose `evidence` is the run folder. `--format json` prints `{"run", "exit", "findings", "recorded"}`. Exit: the command's non-zero exit, else 1 on findings, else 0; a command not found exits 2.
+
+### `gin-qa parity`
+
+`gin-qa parity {plan,run,accept,verdict} <capability>` compares a legacy system with its rewrite on the same inputs and reads a verdict from the outputs. Every subcommand takes `--repository PATH` and `--format text|json`. Exit codes: 0 ok; 1 findings, a difference, a failed side command, or a `not proven` verdict; 2 usage or environment error. The [`/gin-qa:parity`](../guides/qa.md#parity-proof-gin-qaparity) skill walks the flow.
+
+`gin-qa report` shows the verdict of each capability that has a confirmed legacy folder under `Parity with the legacy system`: the six checks with their state and reason, the masks and tolerances, the accepted differences, and the screens recorded as not compared. A capability with no `parity` case reads `not proven (no parity case)`. Other layouts than SDD have no such section.
+
+#### Declaration
+
+The `## Parity` section of the guidelines file holds `- New:`, an optional `- Legacy:`, `- Legacy environment: <name>; writes: yes|no` (required with `Legacy:`), and an optional `- Malformed inputs: yes|no`. `New:` and `Legacy:` each hold one backticked command with `{inputs}` (a folder of input files) and `{out}` (the folder where it writes one output file per input, named like the input). The command runs from the repository root without a shell, for at most 600 seconds. Without `Legacy:`, the legacy side comes from recorded outputs. A section with an error exits 2.
+
+#### Files
+
+All paths are in the [QA home](../guides/qa.md#the-qa-home).
+
+- `parity/<capability>/inputs/`: one input file per entry.
+- `parity/<capability>/cases.json`: the manifest.
+- `parity/<capability>/fresh/inputs/` and `fresh/cases.json`: the inputs and manifest of the fresh run.
+- `parity/<capability>/runs/<UTC stamp>-<kind>/`: one run folder, with `-2`, `-3`, ... when the name is taken. It holds `run.json`, `cases.json`, `EQUIVALENCE.json`, the copied `inputs/`, and the outputs in `legacy/` and `new/`. A canary run also holds `canary.patch`.
+- `legacy/<capability>/`: the recorded legacy outputs, for the recorded mode.
+
+#### Manifest keys
+
+The manifest is a JSON object with a `cases` list; `system` and the keys below are optional.
+
+| Key | Meaning |
+|---|---|
+| `cases[].id` | the entry id: unique across the manifest and the fresh manifest, without `#` |
+| `cases[].input` | the input file name, without `/` |
+| `cases[].case` | the pin `<TC-ID>@<hash8>` of a parity case; the fresh manifest has none |
+| `cases[].legacy` | the recorded output file name in `legacy/<capability>/`; recorded mode only |
+| `cases[].mask` | a list of `{"regex": ...}` or `{"bytes": "<from>-<to>"}`, each with a `why`, for a field that varies between runs |
+| `cases[].tolerance`, `tolerance` | `{"rel", "abs", "why"}` for numbers printed a little differently, per entry or for all |
+| `cases[].approvedDifference`, `approvedBy`, `approvedAt` | written by `accept` |
+| `notCompared` | rows `{"screen", "reason", "by", "at"}`, written by `accept` |
+
+#### Subcommands
+
+- `plan <capability>`: lists `missing` (a parity case with no entry), `stale` (an entry whose pin is not the case's current `hash8`), `orphan` (an entry whose case is gone), `uncovered` (a confirmed legacy screen that no case names and no `notCompared` row covers), and `findings`. A finding is an unreadable or incomplete manifest, a missing input or recorded output, a mask or tolerance with no `why`, a duplicate id, a `Legacy:` reference to a missing file or screen, or a missing `## Parity` section. `--format json` adds `guidelines`. Exit 1 when there is a finding; `missing`, `stale`, `orphan`, and `uncovered` alone exit 0. With no rows, text prints `nothing to do`.
+- `run <capability> [--canary PATCH | --fresh]`: runs one kind of run (below). Text prints one `<id> <verdict>` line per entry, the findings, the recorded results, and `run: <folder>`; JSON prints `{"run", "kind", "mode", "exit", "entries", "recorded", "findings"}`. Exit 1 when an entry is `differs` or `missing`, a side timed out or exited non-zero, or the comparison failed. Exit 2 when the section is missing, no entry is current, an input or recorded output is not a file, the two options are combined, or the comparison refuses its input. An entry with a stale pin is skipped and listed under `stale` in `run.json`.
+- `accept <capability> <target> --reason TEXT`: a person records an acceptance. A `<target>` with `#` is a screen of a confirmed legacy description, added to `notCompared` with the reason, `git config user.email`, and the date. Any other target is an entry id, which gets `approvedDifference`, `approvedBy`, and `approvedAt`. It exits 2 for an unknown target, an empty or multi-line reason, or no `user.email`. Text prints `accepted <target> (entry|screen) in <manifest>`.
+- `verdict <capability> [--source PATH]...`: prints the verdict and writes nothing. `--source` limits the screens to the named `description.md` files, which must be confirmed legacy descriptions of the capability. Text prints the verdict, one line per check, the masks, tolerances, accepted differences, screens not compared, the runs it read, and the lines `does not prove`. JSON has `capability`, `verdict`, `checks`, `masks`, `tolerances`, `accepted`, `not_compared`, `runs`, and `does_not_prove`. Exit 1 on `not proven`.
+
+#### Run kinds
+
+| Kind | What it does |
+|---|---|
+| `full` | runs both sides, or the new side only in recorded mode, on every current entry; records `passed`, `failed`, or `blocked` on each parity case as `gin-qa cases result` does, with the run folder as `Run` and evidence |
+| `canary` | needs an earlier `full` run; runs only the new side with `canary.patch` saved, compares it with the legacy outputs of that run, and records no case result |
+| `fresh` | runs both sides on `fresh/inputs/`; needs a `Legacy:` command, and records no case result |
+
+`run.json` holds the kind, the mode (`live` or `recorded`), the start time, the HEAD commit, the commands, the exit of each side, the entries, the stale entries, and the base run of a canary. In a workspace it also holds `checkouts`, as in `gin-qa tests run`.
+
+#### Verdict
+
+Each check is `pass`, `fail`, or `gap`, read from the latest run of each kind.
+
+| Check | `pass` | `fail` | `gap` |
+|---|---|---|---|
+| `Ran` | the full run compared at least one entry and none is `missing` | no full run, nothing compared, or an output is `missing` | none |
+| `Same behaviour` | every entry is `same`, or `differs` with an acceptance | an entry differs and no one accepted it | none |
+| `Screens covered` | every confirmed legacy screen has a current case whose entries read `same` or accepted | none | a screen has no current case, or is recorded as not compared, or the capability has no confirmed folder |
+| `Fresh inputs` | the fresh run has at least 10 inputs whose legacy output is non-empty and not in the full run | a fresh entry differs and no one accepted it | no `Legacy:` command, no fresh run, or fewer than 10 inputs count |
+| `Canary` | the canary turned a `same` entry into `differs` | the canary changed no entry | no canary run |
+| `Comparison self-check` | every run read detected a one-byte change to its legacy outputs | a run did not, or has no self-check, or there is no run | none |
+
+| Verdict | When | Exit |
+|---|---|---|
+| `proven` | all six checks pass | 0 |
+| `partly proven` | no check fails and at least one is a gap | 0 |
+| `not proven` | at least one check fails | 1 |
+
+A verdict does not prove four things, and `verdict` prints each as `does not prove`:
+
+- Fields the drivers do not extract are not compared.
+- The runs may not have tested the commit being shipped; the verdict lists the commit of each run.
+- Screens recorded as not compared are not covered.
+- Inputs nobody tried are not covered.
+
+The `parity` step of [`gin ship check`](#gin-ship-check) reads this verdict.
 
 ### `gin-qa report`
 

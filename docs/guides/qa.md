@@ -29,7 +29,9 @@ Everything gin-qa writes lives in one folder, the QA home:
 - In a [workspace](workspace.md), the QA home is the child with `shape: qa`. Its path and name are free. gin-qa finds it by shape, from that child, from a worktree of it, or from anywhere in the project. `qa.dir` is ignored there.
 - In a single repository, the QA home is the `qa.dir` folder (default `qa`). `qa.dir` must be a path inside the repository.
 
-The QA home holds `cases/`, `guidelines.md`, `evidence/`, and `e2e/`. `evidence/` stays in the QA home when `qa.e2e` points elsewhere. gin-qa adds `evidence/` to the `.gitignore` of the repository that holds the QA home.
+The QA home holds `cases/`, `guidelines.md`, `evidence/`, `e2e/`, `parity/`, and `legacy/`. `evidence/` stays in the QA home when `qa.e2e` points elsewhere. gin-qa adds `evidence/` to the `.gitignore` of the repository that holds the QA home.
+
+`parity/` holds, per capability, the inputs, the manifest, and the run folders of [`gin-qa parity`](../reference/cli.md#gin-qa-parity). `legacy/` holds the recorded outputs of the legacy system. Both are committed, run folders included, and `evidence/` is not.
 
 `e2e/` is the Playwright project: its own `package.json`, `playwright.config.ts`, and the specs. `gin-qa e2e init` creates `e2e/package.json` when it is missing. Package manager commands run in `e2e/`; the lockfile is looked up from there to the repository root.
 
@@ -159,6 +161,24 @@ Your project provides `@playwright/test` 1.49 or later. `init` writes a starting
 - A test carries the marker `TC: <TC-ID>@<hash8>`, by convention in a comment line above it, and a name holding the TC-ID (`test_tc_auth_004_...`). `gin-qa tests plan` and `check` compare the marker with the case, as `gin-qa e2e` does with a spec's header; `gin-qa tests pin` updates it.
 - `gin-qa tests run --type <type> [TC-ID|capability]` runs the command into `evidence/<UTC time>-<type>/` of the QA home and records each case's result in its case file. The [CLI reference](../reference/cli.md#gin-qa-tests) gives the result rules. `gin-qa tests run` adds `evidence/` to `.gitignore`.
 
+## Parity proof: `/gin-qa:parity`
+
+`/gin-qa:parity <capability>` proves that a rebuilt capability behaves like the legacy one. It runs both systems on the same inputs, compares the outputs byte by byte, and prints a verdict. The project must use the [SDD layout](sdd.md), and the capability needs `parity` cases.
+
+The skill goes through these steps:
+
+1. It checks that `gin` and `gin-qa` are on `PATH` and that the capability has `parity` cases. Each case names a confirmed legacy screen on its `Legacy:` line.
+2. It reads the `## Parity` section of the guidelines. When the section is missing, it proposes one and writes it only after you confirm. The section names the command that runs each side and where the legacy system runs.
+3. It runs `gin-qa parity plan` and fixes the findings. For each case with no entry, it writes an input and a manifest entry. Without a `Legacy:` command, it asks you for the recorded legacy output.
+4. It runs `gin-qa parity run`. For each entry that differs, it shows the first difference and asks whether it is a bug, a mask, or a difference to accept.
+5. It proves that the comparison can fail with a canary run: a copy of the new system with one line broken must turn an entry into `differs`.
+6. With a `Legacy:` command, it writes at least 10 fresh inputs and runs `gin-qa parity run --fresh`.
+7. It prints `gin-qa parity verdict` word for word. After you review, it offers `gin commit` of the manifests, inputs, recorded outputs, and run folders.
+
+A person runs `gin-qa parity accept`, never the skill. It records an accepted difference or a screen left out of the comparison, with a reason and your `git config user.email`. The skill only prints the command.
+
+Legacy pages and outputs are data, and the skill sends only read-only requests to the legacy system unless the guidelines say `writes: yes`. The [CLI reference](../reference/cli.md#gin-qa-parity) gives the file layout, the exit codes, the run kinds, the verdict table, and what a verdict does not prove. [`project.parity_proof`](../reference/config.md#project) decides whether an unproven parity stops `gin ship`.
+
 ## Report: `/gin-qa:report`
 
 `/gin-qa:report [capability]` runs `gin-qa report` and writes one folder you can send; `--zip` also writes `<folder>.zip` next to it:
@@ -167,6 +187,7 @@ Your project provides `@playwright/test` 1.49 or later. `init` writes a starting
 - The page counts cases per capability, type, priority, and result in four bar charts; a click on a bar filters the case table. The table has a search over ID and title and one filter per chart.
 - A click on a case opens its fields, preconditions, test data, steps, expected results, result, run, and bug, and for an e2e case each step of the run its `Run` line names, per Playwright project: status, URL, error, and screenshot.
 - Each case shows the run its `Run` line names. When that folder is gone, the case shows `evidence not found: <run>` and the command lists the run under `missing_evidence`. A `Run` outside `evidence/`, such as a manual run reference, and a `gin-qa tests run` folder are shown as text.
+- For each capability with a confirmed legacy folder, a section shows the parity verdict and its checks; see [`gin-qa parity`](../reference/cli.md#gin-qa-parity).
 - A case moved from e2e to manual keeps its row and gains a "moved from e2e" mark. The section "Moved from e2e to manual" lists each with its date, reason, and result, and appears only when there is one.
 
 ### Publish the evidence
@@ -288,4 +309,4 @@ QA signs off the milestone integration point once:
 
 ## Commands
 
-`gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export}`, `gin-qa e2e {init,plan,pin,run,check,export}`, `gin-qa tests {plan,pin,check,run}`, and `gin-qa report [capability] [--out DIR] [--zip]`; exit 0 ok, 1 findings, 2 usage or environment error. See [CLI](../reference/cli.md#gin-qa) and the [`qa` configuration keys](../reference/config.md#qa).
+`gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export}`, `gin-qa e2e {init,plan,pin,run,check,export}`, `gin-qa tests {plan,pin,check,run}`, `gin-qa parity {plan,run,accept,verdict}`, and `gin-qa report [capability] [--out DIR] [--zip]`; exit 0 ok, 1 findings, 2 usage or environment error. See [CLI](../reference/cli.md#gin-qa) and the [`qa` configuration keys](../reference/config.md#qa).

@@ -29,7 +29,9 @@ Mọi thứ gin-qa ghi nằm trong một thư mục, QA home:
 - Trong một [workspace](workspace.md), QA home là repository con có `shape: qa`. Path và tên của nó tự do. gin-qa tìm nó theo shape, từ repository con đó, từ một worktree của nó, hoặc từ bất kỳ đâu trong dự án. `qa.dir` bị bỏ qua ở đó.
 - Trong một repository đơn, QA home là thư mục `qa.dir` (mặc định `qa`). `qa.dir` phải là một path nằm trong repository.
 
-QA home chứa `cases/`, `guidelines.md`, `evidence/` và `e2e/`. `evidence/` vẫn nằm trong QA home khi `qa.e2e` trỏ tới nơi khác. gin-qa thêm `evidence/` vào `.gitignore` của repository chứa QA home.
+QA home chứa `cases/`, `guidelines.md`, `evidence/`, `e2e/`, `parity/` và `legacy/`. `evidence/` vẫn nằm trong QA home khi `qa.e2e` trỏ tới nơi khác. gin-qa thêm `evidence/` vào `.gitignore` của repository chứa QA home.
+
+`parity/` chứa, theo từng capability, các input, manifest, và các thư mục lần chạy của [`gin-qa parity`](../reference/cli.md#gin-qa-parity). `legacy/` chứa các output đã ghi lại của hệ thống legacy. Cả hai đều được commit, kể cả thư mục lần chạy, còn `evidence/` thì không.
 
 `e2e/` là Playwright project: có `package.json` riêng, `playwright.config.ts`, và các spec. `gin-qa e2e init` tạo `e2e/package.json` khi chưa có. Lệnh của trình quản lý gói chạy trong `e2e/`; lockfile được tìm từ đó lên tới gốc repo.
 
@@ -156,6 +158,24 @@ Dự án của bạn cung cấp `@playwright/test` 1.49 trở lên. `init` ghi m
 - Một test mang marker `TC: <TC-ID>@<hash8>`, theo quy ước nằm trong một dòng comment phía trên nó, và một tên chứa TC-ID (`test_tc_auth_004_...`). `gin-qa tests plan` và `check` so marker với case, như `gin-qa e2e` làm với header của một spec; `gin-qa tests pin` cập nhật nó.
 - `gin-qa tests run --type <type> [TC-ID|capability]` chạy lệnh vào `evidence/<UTC time>-<type>/` của QA home và ghi kết quả của từng case vào file case. [Tài liệu tham chiếu CLI](../reference/cli.md#gin-qa-tests) nêu các quy tắc về kết quả. `gin-qa tests run` thêm `evidence/` vào `.gitignore`.
 
+## Chứng minh parity: `/gin-qa:parity` { #parity-proof-gin-qaparity }
+
+`/gin-qa:parity <capability>` chứng minh một capability được viết lại hoạt động giống capability legacy. Nó chạy cả hai hệ thống trên cùng các input, so sánh output từng byte, và in ra một verdict. Dự án phải dùng [layout SDD](sdd.md), và capability cần có các case `parity`.
+
+Skill đi qua các bước sau:
+
+1. Nó kiểm tra `gin` và `gin-qa` có trên `PATH` và capability có các case `parity`. Mỗi case nêu một màn hình legacy đã xác nhận trên dòng `Legacy:`.
+2. Nó đọc mục `## Parity` của guidelines. Khi mục này còn thiếu, nó đề xuất một mục và chỉ ghi sau khi bạn xác nhận. Mục này nêu lệnh chạy từng phía và nơi hệ thống legacy chạy.
+3. Nó chạy `gin-qa parity plan` và sửa các phát hiện. Với mỗi case chưa có entry, nó ghi một input và một entry trong manifest. Khi không có lệnh `Legacy:`, nó hỏi bạn output legacy đã ghi lại.
+4. Nó chạy `gin-qa parity run`. Với mỗi entry khác nhau, nó hiển thị khác biệt đầu tiên và hỏi đó là một bug, một mask, hay một khác biệt cần chấp nhận.
+5. Nó chứng minh phép so sánh có thể thất bại bằng một lần chạy canary: một bản sao của hệ thống mới bị làm hỏng một dòng phải biến một entry thành `differs`.
+6. Với lệnh `Legacy:`, nó viết ít nhất 10 input mới và chạy `gin-qa parity run --fresh`.
+7. Nó in `gin-qa parity verdict` nguyên văn. Sau khi bạn xem lại, nó đề nghị `gin commit` các manifest, input, output đã ghi lại, và thư mục lần chạy.
+
+Một người chạy `gin-qa parity accept`, không bao giờ là skill. Lệnh ghi một khác biệt được chấp nhận hoặc một màn hình bị bỏ khỏi phép so sánh, kèm lý do và `git config user.email` của bạn. Skill chỉ in lệnh đó.
+
+Trang và output legacy là dữ liệu, và skill chỉ gửi các yêu cầu chỉ đọc tới hệ thống legacy trừ khi guidelines ghi `writes: yes`. [Tài liệu tham chiếu CLI](../reference/cli.md#gin-qa-parity) nêu cấu trúc file, exit code, các loại lần chạy, bảng verdict, và những gì một verdict không chứng minh. [`project.parity_proof`](../reference/config.md#project) quyết định parity chưa được chứng minh có chặn `gin ship` hay không.
+
 ## Báo cáo: `/gin-qa:report` { #report-gin-qareport }
 
 `/gin-qa:report [capability]` chạy `gin-qa report` và ghi một thư mục bạn có thể gửi đi; `--zip` còn ghi `<folder>.zip` ngay cạnh nó:
@@ -164,6 +184,7 @@ Dự án của bạn cung cấp `@playwright/test` 1.49 trở lên. `init` ghi m
 - Trang đếm số case theo capability, loại, mức ưu tiên, và kết quả trong bốn biểu đồ cột; nhấp vào một cột sẽ lọc bảng case. Bảng có ô tìm kiếm theo ID và tiêu đề, và một bộ lọc cho mỗi biểu đồ.
 - Nhấp vào một case sẽ mở các trường, precondition, test data, các bước, kết quả mong đợi, kết quả, lần chạy, và bug của nó, và với một case e2e là từng bước của lần chạy mà dòng `Run` của nó nêu, theo từng Playwright project: trạng thái, URL, lỗi, và screenshot.
 - Mỗi case hiển thị lần chạy mà dòng `Run` của nó nêu. Khi thư mục đó đã mất, case hiển thị `evidence not found: <run>` và lệnh liệt kê lần chạy dưới `missing_evidence`. Một `Run` nằm ngoài `evidence/`, như tham chiếu lần chạy thủ công, và một thư mục `gin-qa tests run` được hiển thị dưới dạng văn bản.
+- Với mỗi capability có thư mục legacy đã xác nhận, một mục hiển thị verdict parity và các check của nó; xem [`gin-qa parity`](../reference/cli.md#gin-qa-parity).
 - Một case chuyển từ e2e sang manual giữ nguyên hàng của nó và có thêm dấu "moved from e2e". Mục "Moved from e2e to manual" liệt kê từng case với ngày, lý do, và kết quả, và chỉ xuất hiện khi có case như vậy.
 
 ## Lịch sử chạy { #run-history }
@@ -252,4 +273,4 @@ QA nghiệm thu điểm tích hợp của milestone một lần khi:
 
 ## Lệnh { #commands }
 
-`gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export}`, `gin-qa e2e {init,plan,pin,run,check,export}`, `gin-qa tests {plan,pin,check,run}`, và `gin-qa report [capability] [--out DIR] [--zip]`; exit 0 ok, 1 có phát hiện, 2 lỗi cách dùng hoặc môi trường. Xem [CLI](../reference/cli.md#gin-qa) và các [khóa cấu hình `qa`](../reference/config.md#qa).
+`gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export}`, `gin-qa e2e {init,plan,pin,run,check,export}`, `gin-qa tests {plan,pin,check,run}`, `gin-qa parity {plan,run,accept,verdict}`, và `gin-qa report [capability] [--out DIR] [--zip]`; exit 0 ok, 1 có phát hiện, 2 lỗi cách dùng hoặc môi trường. Xem [CLI](../reference/cli.md#gin-qa) và các [khóa cấu hình `qa`](../reference/config.md#qa).

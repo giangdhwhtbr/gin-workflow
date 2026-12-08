@@ -6,12 +6,15 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Upgrade notes
 
+- Reinstall gin-qa with `./install.sh --plugin gin-qa` so the `parity` step of `gin ship check` can run. With an older gin-qa the step is `skipped`, as `parity proof (this gin-qa has no parity command)`.
 - Remove `agent` from `team.members` before installing an earlier version, because that version refuses the key.
 - Run `./install.sh` (or `install.ps1` on Windows) again on each machine: the Claude Code hooks file gains the `SessionStart` and `PreCompact` entries that run `gin prime`.
 - A `bd prime` hook installed by `bd setup claude` can go: the card already carries the Beads memories.
 
 ### Added
 
+- gin-qa proves that a rebuilt capability behaves like the legacy one: `gin-qa parity {plan,run,accept,verdict}` and `/gin-qa:parity` run both systems on the same inputs, compare the outputs, and print a verdict of `proven`, `partly proven`, or `not proven`. A `parity` case needs a `Legacy:` reference with a screen, and `gin-qa report` shows the verdict. See [`gin-qa parity`](reference/cli.md#gin-qa-parity) and the [guide](guides/qa.md#parity-proof-gin-qaparity).
+- `project.parity_proof` (`off`, `warn`, `block`; default `off`) sets what an unproven parity does to the new `parity` step of `gin ship check`, which runs for an epic of `Kind: parity`. See [`project`](reference/config.md#project) and [`gin ship check`](reference/cli.md#gin-ship-check).
 - [Agents as team members](guides/agent-members.md) shows how to add an agent account without giving it `requirement_confirmed` or `ship`, with a config the tests check, and states what is known about scheduled Claude Code sessions.
 - [JSON output](reference/json.md) lists the keys of `gin state`, `gin milestone list` and `show`, and `gin team check`, `pending`, `whoami`, and `ready`, and states that keys are added and never renamed or removed. A test compares the page with the real output.
 - Each row of `gin team pending --format json` has `missing_roles`: the role ids, and the area under `area_lead`, of each approval still needed. `missing` is unchanged. See [`gin team`](reference/cli.md#gin-team).

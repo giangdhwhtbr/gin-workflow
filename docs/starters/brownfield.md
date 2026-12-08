@@ -390,7 +390,7 @@ flowchart LR
   T5 --> T6
 ```
 
-Where the suite runs follows `verify.run_at` ([configuration](../reference/config.md#verifyrun_at)). With the `standard` default, `push`, a track runs only the tests of what it changed. `/gin:ship` runs each repository's `verify.checks` once on the feature branch before the push, and the `pre-push` hook reuses that record. With `host`, the host CI owns the tests. The checks come from the service's `verify.checks.test` ([configuration](../reference/config.md#verifychecks)); parity tests run from `qa/` with `/gin-qa:tests --type api`.
+Where the suite runs follows `verify.run_at` ([configuration](../reference/config.md#verifyrun_at)). With the `standard` default, `push`, a track runs only the tests of what it changed. `/gin:ship` runs each repository's `verify.checks` once on the feature branch before the push, and the `pre-push` hook reuses that record. With `host`, the host CI owns the tests. The checks come from the service's `verify.checks.test` ([configuration](../reference/config.md#verifychecks)); the parity proof runs from `qa/` with `/gin-qa:parity`.
 
 ## Test cases
 
@@ -405,15 +405,15 @@ Epic: shop-portal-catalog-read.
 Legacy behaviors the new API must match: hidden products never listed; customer price list with list-price fallback; the legacy pagination; the "Notify me" button on out-of-stock items.
 ```
 ```text
-/gin-qa:tests catalog --type api
+/gin-qa:parity catalog
 Compare the new API, built from this pull request, with the payloads recorded from the legacy system on staging under qa/legacy/catalog/.
 ```
 
 Put in the prompt: the epic, and the legacy behaviors that the new API must match.
 
-Passing unit tests does not show that the new code behaves like the old. The tester owns the parity tests (a team convention): `api` cases whose `Legacy:` line names the confirmed capture screen and a payload recorded once from the legacy system on staging and committed under `qa/legacy/catalog/`. They run against the new service built from the pull request branch, in CI or locally, and assert no unexpected difference from the recorded payload.
+Passing unit tests does not show that the new code behaves like the old. The tester owns the parity proof (a team convention). It uses `parity` cases whose `Legacy:` line names the confirmed capture screen, and payloads recorded once from the legacy system on staging and committed under `qa/legacy/catalog/`. `/gin-qa:parity` runs the new service built from the pull request branch on the same inputs, compares its outputs with the recorded ones, and prints a verdict. See [parity proof](../guides/qa.md#parity-proof-gin-qaparity).
 
-**You get:** one file per case under `qa/cases/catalog/`, for example `TC-CATALOG-001-list-products.api.md`, `TC-CATALOG-002-search-by-name.e2e.md`, and `TC-CATALOG-003-legacy-pagination.manual.md`. Each case is tied to a requirement and its content hash, and `gin-qa cases pin` records the hash again after a case is updated; `gin-qa cases plan` flags cases that went stale. The types `api`, `e2e`, and `manual` are listed under `## Types` in `qa/guidelines.md`. `/gin-qa:tests` writes and runs the `api` tests from the `Tests:` globs and the `Run:` command declared under `## Automated types`. A repository that still has the flat per-capability case file converts it once with `gin-qa cases split catalog`. Cases written from a confirmed legacy capture carry `Legacy:`.
+**You get:** one file per case under `qa/cases/catalog/`, for example `TC-CATALOG-001-list-products.api.md`, `TC-CATALOG-002-search-by-name.e2e.md`, and `TC-CATALOG-003-legacy-pagination.manual.md`, plus a `.parity.md` file for each legacy screen. Each case is tied to a requirement and its content hash, and `gin-qa cases pin` records the hash again after a case is updated; `gin-qa cases plan` flags cases that went stale. The types `api`, `e2e`, `manual`, and `parity` are listed under `## Types` in `qa/guidelines.md`. `/gin-qa:tests` writes and runs the `api` tests from the `Tests:` globs and the `Run:` command declared under `## Automated types`; the `## Parity` section of the guidelines declares the commands that `/gin-qa:parity` runs. A repository that still has the flat per-capability case file converts it once with `gin-qa cases split catalog`. Cases written from a confirmed legacy capture carry `Legacy:`.
 
 **Gate or approval:** none.
 
@@ -504,6 +504,8 @@ Put in the prompt: the epic and whether to merge now or keep the branch.
 **You get:** the merged deliverable. In team mode the gate's PR proof is written to the epic bead's `gates` metadata, so teammates see it in `gin state` without your local event store.
 
 **Gate or approval:** the BA accepts each epic with an acceptance comment before ship ([during the build](../guides/ba.md#during-the-build)). Merging into the base branch needs explicit approval; the host's required approvals and status checks come first.
+
+For an epic of `Kind: parity`, such as `shop-portal-cart-parity`, `/gin:ship` also runs the `parity` step of [`gin ship check`](../reference/cli.md#gin-ship-check), which reads the `gin-qa parity verdict`. A convention for adopting it is to set [`project.parity_proof`](../reference/config.md#project) to `off` while the parity cases are written, to `warn` once the first capability has a verdict, and to `block` when every parity epic must be proven before it ships. The tool enforces only the key's value, not this order.
 
 **Common mistakes:** shipping one member's lane as if the feature were complete. Once the merged lane pull requests list every track and, when `feat/<topic>` exists on the parent's `origin`, its pull request have merged, an area lead runs `gin team complete <epic>`.
 

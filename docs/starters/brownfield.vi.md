@@ -390,7 +390,7 @@ flowchart LR
   T5 --> T6
 ```
 
-Nơi chạy bộ test theo `verify.run_at` ([cấu hình](../reference/config.md#verifyrun_at)). Với mặc định `push` của rigor `standard`, một track chỉ chạy test của phần nó đổi. `/gin:ship` chạy `verify.checks` của từng repository một lần trên feature branch trước khi push, và hook `pre-push` dùng lại bản ghi đó. Với `host`, CI của host sở hữu các test. Các check lấy từ `verify.checks.test` của service ([cấu hình](../reference/config.md#verifychecks)); parity test chạy từ `qa/` bằng `/gin-qa:tests --type api`.
+Nơi chạy bộ test theo `verify.run_at` ([cấu hình](../reference/config.md#verifyrun_at)). Với mặc định `push` của rigor `standard`, một track chỉ chạy test của phần nó đổi. `/gin:ship` chạy `verify.checks` của từng repository một lần trên feature branch trước khi push, và hook `pre-push` dùng lại bản ghi đó. Với `host`, CI của host sở hữu các test. Các check lấy từ `verify.checks.test` của service ([cấu hình](../reference/config.md#verifychecks)); phép chứng minh parity chạy từ `qa/` bằng `/gin-qa:parity`.
 
 ## Test case { #test-cases }
 
@@ -405,15 +405,15 @@ Epic: shop-portal-catalog-read.
 Legacy behaviors the new API must match: hidden products never listed; customer price list with list-price fallback; the legacy pagination; the "Notify me" button on out-of-stock items.
 ```
 ```text
-/gin-qa:tests catalog --type api
+/gin-qa:parity catalog
 Compare the new API, built from this pull request, with the payloads recorded from the legacy system on staging under qa/legacy/catalog/.
 ```
 
 Đưa vào prompt: epic, và các hành vi legacy mà API mới phải khớp.
 
-Unit test qua không chứng tỏ code mới hành xử như code cũ. Tester sở hữu parity test (một quy ước của nhóm): các case `api` có dòng `Legacy:` nêu màn hình capture đã xác nhận và một payload được ghi lại một lần từ hệ thống legacy trên staging, rồi commit dưới `qa/legacy/catalog/`. Chúng chạy trên service mới được build từ nhánh pull request, trong CI hoặc chạy cục bộ, và khẳng định không có khác biệt ngoài dự kiến nào so với payload đã ghi lại.
+Unit test qua không chứng tỏ code mới hành xử như code cũ. Tester sở hữu phép chứng minh parity (một quy ước của nhóm). Nó dùng các case `parity` có dòng `Legacy:` nêu màn hình capture đã xác nhận, và các payload được ghi lại một lần từ hệ thống legacy trên staging rồi commit dưới `qa/legacy/catalog/`. `/gin-qa:parity` chạy service mới được build từ nhánh pull request trên cùng các input, so output của nó với output đã ghi lại, và in ra một verdict. Xem [chứng minh parity](../guides/qa.md#parity-proof-gin-qaparity).
 
-**Kết quả:** mỗi case một file dưới `qa/cases/catalog/`, ví dụ `TC-CATALOG-001-list-products.api.md`, `TC-CATALOG-002-search-by-name.e2e.md` và `TC-CATALOG-003-legacy-pagination.manual.md`. Mỗi case gắn với một requirement và content hash của nó, và `gin-qa cases pin` ghi lại hash sau khi một case được cập nhật; `gin-qa cases plan` đánh dấu các case đã lỗi thời. Các loại `api`, `e2e` và `manual` được liệt kê dưới `## Types` trong `qa/guidelines.md`. `/gin-qa:tests` viết và chạy các test `api` từ các glob `Tests:` và lệnh `Run:` khai báo dưới `## Automated types`. Một repository vẫn còn file case phẳng theo từng capability thì chuyển nó một lần bằng `gin-qa cases split catalog`. Case được viết từ một capture legacy đã xác nhận mang `Legacy:`.
+**Kết quả:** mỗi case một file dưới `qa/cases/catalog/`, ví dụ `TC-CATALOG-001-list-products.api.md`, `TC-CATALOG-002-search-by-name.e2e.md` và `TC-CATALOG-003-legacy-pagination.manual.md`, cùng một file `.parity.md` cho mỗi màn hình legacy. Mỗi case gắn với một requirement và content hash của nó, và `gin-qa cases pin` ghi lại hash sau khi một case được cập nhật; `gin-qa cases plan` đánh dấu các case đã lỗi thời. Các loại `api`, `e2e`, `manual` và `parity` được liệt kê dưới `## Types` trong `qa/guidelines.md`. `/gin-qa:tests` viết và chạy các test `api` từ các glob `Tests:` và lệnh `Run:` khai báo dưới `## Automated types`; mục `## Parity` của guidelines khai báo các lệnh mà `/gin-qa:parity` chạy. Một repository vẫn còn file case phẳng theo từng capability thì chuyển nó một lần bằng `gin-qa cases split catalog`. Case được viết từ một capture legacy đã xác nhận mang `Legacy:`.
 
 **Cổng hoặc phê duyệt:** không có.
 
@@ -504,6 +504,8 @@ Open a pull request instead of merging locally; the host's required approvals co
 **Kết quả:** sản phẩm bàn giao đã merge. Ở chế độ nhóm, bằng chứng PR của cổng được ghi vào metadata `gates` của epic bead, để đồng đội thấy nó trong `gin state` mà không cần event store cục bộ của bạn.
 
 **Cổng hoặc phê duyệt:** BA nghiệm thu mỗi epic bằng một comment nghiệm thu trước khi ship ([trong lúc build](../guides/ba.md#during-the-build)). Merge vào base branch cần phê duyệt rõ ràng; các lượt duyệt và status check bắt buộc của host đến trước.
+
+Với epic `Kind: parity`, như `shop-portal-cart-parity`, `/gin:ship` còn chạy bước `parity` của [`gin ship check`](../reference/cli.md#gin-ship-check), bước đọc `gin-qa parity verdict`. Một quy ước để áp dụng dần là đặt [`project.parity_proof`](../reference/config.md#project) thành `off` khi các case parity đang được viết, thành `warn` khi capability đầu tiên đã có verdict, và thành `block` khi mọi epic parity phải được chứng minh trước khi ship. Công cụ chỉ thực thi giá trị của khóa, không thực thi thứ tự này.
 
 **Lỗi thường gặp:** ship lane của một thành viên như thể tính năng đã hoàn tất; khi các pull request của lane đã merge liệt kê đủ mọi track và, nếu `feat/<topic>` có trên `origin` của repository cha, cả pull request của nó đã merge, area lead chạy `gin team complete <epic>`.
 
