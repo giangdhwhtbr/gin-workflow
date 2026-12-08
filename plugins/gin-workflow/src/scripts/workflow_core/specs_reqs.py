@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .signoff import SIGNOFF_FILE
-from .specs import (_EPIC_LINE, Block, SpecsError, block_hash, change_file, changes_dir, delta_blocks, find_change,
+from .specs import (_DATED_CHANGE, _EPIC_LINE, Block, SpecsError, block_hash, change_file, changes_dir, delta_blocks, find_change,
                     is_retired, line_value, living_blocks, living_files, parse_blocks, retired_blocks, shown)
 
 _STEPS = ("GIVEN", "WHEN", "THEN")
@@ -55,8 +55,9 @@ def find_changes(root: Path, cfg: Mapping[str, Any], change_id: str) -> list[Pat
         if not str(error).startswith("unknown change"):
             raise
     archive = changes_dir(root, cfg) / "archive"
-    found = sorted({path for pattern in (f"????-??-??-{change_id}", f"????-??-??-{change_id}-*")
-                    for path in archive.glob(pattern) if path.is_dir()}) if archive.is_dir() else []
+    found = (sorted({path for pattern in (f"????-??-??-{change_id}", f"????-??-??-{change_id}-*")
+                    for path in archive.glob(pattern) if path.is_dir() and _DATED_CHANGE.match(path.name)})
+             if archive.is_dir() else [])
     if not found:
         raise SpecsError(f"unknown change {change_id!r} under {cfg['changes']} or {cfg['changes']}/archive")
     return found
@@ -78,7 +79,7 @@ def _delta_rows(root: Path, cfg: Mapping[str, Any], change: Path) -> list[dict[s
     if errors:
         raise SpecsError("; ".join(errors))
     epic, delta = _epic(change), change_file(change, "spec-delta")
-    if change.parent.name != "archive":
+    if change.parent != changes_dir(root, cfg) / "archive":
         return [_row(root, delta, block, change.name, epic) for block in blocks]
     current = {**retired_blocks(root, cfg), **living_blocks(root, cfg)}
     rows = []
