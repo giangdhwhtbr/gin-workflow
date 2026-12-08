@@ -33,7 +33,7 @@ class TestPackaging(unittest.TestCase):
                          {p["name"]: p["source"]["path"] for p in marketplace["plugins"]})
 
     def test_skill_budget_and_links(self):
-        expected = {"cases": ["../../templates/guidelines.md", "../../templates/qa-readme.md", "../../templates/cases.md"], "e2e": ["references/explore-case.md"] * 2, "report": [], "run": [], "setup": ["../../templates/guidelines.md", "../../templates/qa-readme.md", "../../templates/project-skill.md"], "tests": []}
+        expected = {"cases": ["../../templates/guidelines.md", "../../templates/qa-readme.md", "../../templates/cases.md"], "e2e": ["references/explore-case.md"] * 2, "parity": [], "report": [], "run": [], "setup": ["../../templates/guidelines.md", "../../templates/qa-readme.md", "../../templates/project-skill.md"], "tests": []}
         self.assertEqual(sorted(expected), sorted(p.name for p in (QA / "src/skills").iterdir()))
         self.assertLessEqual(description_chars(QA / "src"), 1_000)
         for name, want in expected.items():
@@ -77,6 +77,24 @@ class TestPackaging(unittest.TestCase):
             text = (root / "qa/guidelines.md").read_text(encoding="utf-8")
             self.assertIn("## Automated types\n", text)
             self.assertEqual(({}, []), declared(root, Effective("legacy", "qa/cases", "qa/guidelines.md", [])))
+
+    def test_guidelines_template_declares_no_parity(self):
+        from gin_qa.parity import declared
+        from gin_qa.reqs import Effective
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "qa").mkdir()
+            shutil.copyfile(QA / "src/templates/guidelines.md", root / "qa/guidelines.md")
+            text = (root / "qa/guidelines.md").read_text(encoding="utf-8")
+            self.assertIn("## Parity\n", text)
+            self.assertEqual((None, []), declared(root, Effective("legacy", "qa/cases", "qa/guidelines.md", [])))
+
+    def test_the_parity_skill_never_tells_the_agent_to_run_accept(self):
+        text = (QA / "src/skills/parity/SKILL.md").read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if "parity accept" in line]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertIn("person", line)
 
     def test_core_never_refers_to_gin_qa(self):
         # The `qa-track` skill is the core file that exists to drive gin-qa (gin-workflow-qa-lifecycle R2).
