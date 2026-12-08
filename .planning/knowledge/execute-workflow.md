@@ -11,4 +11,5 @@ Epic `gin-workflow-execute-workflow` (2026-11-30, plan `.planning/plans/2026-11-
 **Consequences**
 - Track 8 (a measured run on Claude Code) was closed without the measurement by user decision on 2026-12-06: no token or time numbers exist for the workflow path.
 - `execute.py` still carries `simplified:` stand-ins for `reviewer.cycles_used` and the review event reader, although master with `gin-workflow-review-by-risk` is merged into the branch; replace them with the `reviewer.py` functions.
-- Known gap: `gin-workflow-uwdl` (run-tracks reviews only this run's commits).
+- `gin-workflow-uwdl` fixed by epic `gin-workflow-dn99` (plan `.planning/plans/2026-12-07-execute-review-base.md`): prepare records each track's start, and run-tracks reviews from the track's base and counts cycles after a self check.
+- Tests in `tests/workflow_core`: `orchestrate._tracker(['show', id])` returns a list, so check a track's status through `list --parent` (see `test_execute_prepare.py`).
