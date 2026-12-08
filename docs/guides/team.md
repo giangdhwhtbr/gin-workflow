@@ -16,7 +16,7 @@ flowchart TD
 Run `/team-setup` and answer as the lead. It asks for:
 
 - the host (`github`, `gitlab`, `gitea`, or `codecommit`) and the commit convention (`conventional` or `none`);
-- members: git email, roles, and host login for each person (on `codecommit`, the `aws_identity` instead);
+- members: git email, roles, and host login for each person (on `codecommit`, also the `aws_identity`);
 - areas: a name, path globs (including the area's tests), the `lead` role, and optionally the `roles` allowed to own tracks;
 - approvals: which roles approve `requirement_confirmed`, `ship`, and the `/roadmap` pull request (`roadmap`), as `host` (the host enforces approvals, see [Approval policies](#approval-policies); `/team-setup` proposes it), a role list, or an [`{all, any}` policy](#approval-policies), and `area_lead` or roles for `plan_approved` (`[]` for none);
 - optionally shared Beads: a separate repository used as `team.beads_sync.remote`.
@@ -158,13 +158,13 @@ Two limits apply. gin identifies a Gitea repository by host, owner, and reposito
 
 Set `team.host: codecommit`. CodeCommit has no CODEOWNERS file, pull request template, or CI workflow, so `team init` writes only the commit-msg hook, and `team init --ci` is refused with exit 2: use CodeBuild or CodePipeline for CI.
 
-Each member who holds an approving role needs `aws_identity`, which gin matches against the approver. It is the IAM user name, or `<role>/<session>` for an assumed role (`arn:aws:sts::<account>:assumed-role/Dev/alice` matches `Dev/alice`). gin matches the role too, so a session named `alice` under another role is not alice. Anyone who may assume the same role can still pick any session name: use AWS SSO, which sets the session name, or an `sts:RoleSessionName` condition in the role trust policy. A bare session name such as `alice` matches no assumed role, so prefix it with the role. `gin team check` reports an approver without it as an error.
+Every member needs `login`, as on any host. Each member who holds an approving role also needs `aws_identity`, which gin matches against the approver. It is the IAM user name, or `<role>/<session>` for an assumed role (`arn:aws:sts::<account>:assumed-role/Dev/alice` matches `Dev/alice`). gin matches the role too, so a session named `alice` under another role is not alice. Anyone who may assume the same role can still pick any session name: use AWS SSO, which sets the session name, or an `sts:RoleSessionName` condition in the role trust policy. A bare session name such as `alice` matches no assumed role, so prefix it with the role. `gin team check` reports an approver without it as an error.
 
 ```yaml
 team:
   host: codecommit
   members:
-    alice@example.com: {roles: [be_lead], aws_identity: Dev/alice}
+    alice@example.com: {roles: [be_lead], login: alice, aws_identity: Dev/alice}
 ```
 
 gin calls `aws` with your environment, so it needs credentials (`aws configure` or `aws sso login`) and a region. The region comes from the `origin` remote (`codecommit::<region>://<repo>` or the https form `git-codecommit.<region>.amazonaws.com`), else from `AWS_REGION`, else from `AWS_DEFAULT_REGION`. When the remote is `codecommit://<profile>@<repo>`, set `AWS_PROFILE` to that profile, because gin does not read the profile from the remote.
