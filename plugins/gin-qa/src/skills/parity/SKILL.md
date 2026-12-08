@@ -12,7 +12,7 @@ description: Prove a rebuilt capability behaves like the legacy one: run both on
 3. `plan <capability> --format json` gives the work: `missing`, `stale`, `orphan`, `uncovered`, `findings`. Fix each finding first. Remove an `orphan` entry or repin it to an existing case.
 4. For each `missing` or `stale` case:
    - write its input under `parity/<capability>/inputs/` in the QA home;
-   - add or update its entry in `parity/<capability>/cases.json`, a `{"cases": [...]}` object whose entries hold `id` (unique, no `#`), `input` (the input file name), `case` (the pin), `legacy` (recorded mode only), and an optional `mask` list; the pin `<TC-ID>@<hash8>` (`current` in a `stale` row, `hash8` in `gin-qa cases export --format json` for a missing case);
+   - add or update its entry in `parity/<capability>/cases.json`, a `{"cases": [...]}` object whose entries hold `id` (unique, no `#`), `input` (the input file name), `case` (the pin), `legacy` (recorded mode only), and an optional `mask` list; the pin is `<TC-ID>@<hash8>` (`current` in a `stale` row, `hash8` in `gin-qa cases export --format json` for a missing case);
    - without a `Legacy:` command, ask the user for the recorded legacy output and save it under `legacy/<capability>/`, named by the entry's `legacy` (a file name without `/`);
    - add a mask, `{"regex": ...}` or `{"bytes": "<from>-<to>"}` with a `why`, only for a field that must vary between runs.
 
