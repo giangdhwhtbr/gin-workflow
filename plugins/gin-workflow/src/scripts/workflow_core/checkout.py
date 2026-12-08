@@ -15,8 +15,21 @@ def main_checkout(repo: Path) -> Path:
                               text=True, capture_output=True, check=False, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return repo
+    if done.returncode != 0:
+        return repo
     common = Path(done.stdout.strip())
-    return common.parent.resolve() if done.returncode == 0 and common.name == ".git" else repo
+    if common.name == ".git":
+        return common.parent.resolve()
+    # The git dir lives outside the checkout (a submodule's .git/modules/<x>): its core.worktree, relative to the
+    # git dir, names the main checkout. `git worktree list` reports the git dir there instead. Without one (a bare
+    # repository, a plain --separate-git-dir) git records no main checkout, so `repo` stays.
+    try:
+        config = subprocess.run(["git", "config", "--file", str(common / "config"), "--get", "core.worktree"],
+                                cwd=repo, text=True, capture_output=True, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return repo
+    worktree = config.stdout.strip()
+    return (common / worktree).resolve() if config.returncode == 0 and worktree else repo
 
 
 @dataclass(frozen=True)

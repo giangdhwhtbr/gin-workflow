@@ -910,6 +910,30 @@ class TestTeamClaimWorktree(unittest.TestCase):
                 self.assertIn(f"renewed {bead} at {target} on {branch}", again.stdout)
                 self.assertFalse((target / ".planning").exists())
 
+    def test_claim_from_inside_the_lane_worktree_of_a_submodule_keeps_that_worktree(self):
+        # gin-workflow-nghc: with the git dir outside the checkout (a child converted from a submodule),
+        # claim from the lane worktree targeted a worktree nested inside it.
+        origin = self.base / "remotes/split.git"
+        git(self.base, "init", "-q", "--bare", "-b", "main", str(origin))
+        root = make_team_repo(self.base / "split")
+        git(root, "init", "-q", f"--separate-git-dir={self.base / 'split.git'}")
+        git(root, "config", "core.worktree", str(root))  # as in a submodule's .git/modules/<x>
+        self.assertTrue((root / ".git").is_file())
+        git(root, "remote", "set-url", "origin", str(origin))
+        git(root, "add", ".agent-workflow/config.yaml")
+        git(root, "commit", "-q", "-m", "base")
+        git(root, "push", "-q", "origin", "main")
+        init_beads(root)
+        bead = create(root, "Split", "area:backend")
+        bd(root, "update", bead, "--description", "Plan: .planning/plans/2026-11-14-y.md, Track 1")
+        first = run_cli(root, "team", "claim", bead)
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        target = root / ".planning/worktrees" / bead
+        again = run_cli(target, "team", "claim", bead)
+        self.assertEqual(0, again.returncode, again.stdout + again.stderr)
+        self.assertIn(f"renewed {bead} at {target} on feat/y-t1", again.stdout)
+        self.assertFalse((target / ".planning").exists())
+
     def test_takeover_of_a_child_track_checks_it_out_in_the_child(self):
         bead = self.track_bead("Takeover")
         claimed = run_cli(self.root, "team", "claim", bead)
