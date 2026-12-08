@@ -9,10 +9,11 @@ import sys
 import tempfile
 import unittest
 
-from workflow_core import schema_check, schemas
+from workflow_core import execute_schemas, schema_check, schemas
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = {name: getattr(schemas, name) for name in dir(schemas) if name.endswith("_SCHEMA")}
+SCHEMAS.update({name: getattr(execute_schemas, name) for name in ("DEVELOPER_RESULT", "REVIEWER_RESULT", "SUMMARY")})
 
 
 def _keywords(schema, found):
@@ -54,6 +55,7 @@ CASES = [
     ({"if": {"type": "object", "propertyNames": {"not": {"enum": ["all", "any"]}}},
       "then": {"additionalProperties": {"type": "string"}}, "else": {"minProperties": 2}},
      [{"x": "y"}, {"x": 1}, {"all": 1}, {"all": 1, "any": 2}]),
+    ({"type": "string", "maxLength": 3}, ["abc", "abcd", "é" * 3]),
 ]
 
 
@@ -69,7 +71,7 @@ class SchemaCheckTest(unittest.TestCase):
             2: [True, True, False], 3: [True, False, True, True, False], 4: [True, False, False],
             5: [True, False, True, False], 6: [False, True, False, False], 7: [False, True, False, True],
             8: [True, False, False], 9: [True, False, False, False], 10: [False, True, False],
-            11: [True, False], 12: [True, True, False], 13: [False, True], 14: [True, False, False, True],
+            11: [True, False], 12: [True, True, False], 13: [False, True], 14: [True, False, False, True], 15: [True, False, True],
         }
         for index, (schema, instances) in enumerate(CASES):
             for instance, valid in zip(instances, expected[index]):

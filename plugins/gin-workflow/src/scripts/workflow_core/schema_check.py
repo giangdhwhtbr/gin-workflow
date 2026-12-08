@@ -10,7 +10,7 @@ from typing import Any, Iterator, Mapping
 
 KEYWORDS = frozenset({
     "$schema", "type", "properties", "required", "additionalProperties", "minProperties", "propertyNames",
-    "enum", "const", "items", "minItems", "uniqueItems", "minLength", "pattern", "minimum", "exclusiveMinimum",
+    "enum", "const", "items", "minItems", "uniqueItems", "minLength", "maxLength", "pattern", "minimum", "exclusiveMinimum",
     "anyOf", "not", "if", "then", "else",
 })
 
@@ -63,6 +63,8 @@ def iter_errors(instance: Any, schema: Mapping[str, Any] | bool, path: tuple = (
     if isinstance(instance, str):
         if len(instance) < schema.get("minLength", 0):
             yield path, f"{instance!r} is too short"
+        if len(instance) > schema.get("maxLength", len(instance)):
+            yield path, f"{instance!r} is too long"
         if "pattern" in schema and not re.search(schema["pattern"], instance):
             yield path, f"{instance!r} does not match {schema['pattern']!r}"
     if _number(instance):

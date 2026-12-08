@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import unittest
+from unittest import mock
 
 from workflow_core import execute_schemas as es
 
@@ -57,6 +58,29 @@ class DeveloperResultTests(unittest.TestCase):
     def test_developer_result_rejects_a_commit_that_is_no_sha(self):
         with self.assertRaises(ValueError):
             es.validate_developer(developer(commits=["not-a-sha"]))
+
+
+class DeveloperLimitTests(unittest.TestCase):
+    """maxLength holds with jsonschema and on the schema_check fallback (jsonschema forced off)."""
+
+    def _modes(self):
+        yield "jsonschema", mock.patch.dict("sys.modules")
+        yield "fallback", mock.patch.dict("sys.modules", {"jsonschema": None})
+
+    def test_summary_and_evidence_output_limits_are_enforced(self):
+        cases = (("summary", lambda n: developer(summary="x" * n), 600),
+                 ("output", lambda n: developer(evidence=[{"command": "c", "output": "x" * n}]), 400))
+        for mode, patch in self._modes():
+            if mode == "jsonschema":
+                try:
+                    import jsonschema  # noqa: F401
+                except ImportError:
+                    continue
+            for name, build, limit in cases:
+                with self.subTest(mode=mode, field=name), patch:
+                    es.validate_developer(build(limit))
+                    with self.assertRaisesRegex(ValueError, "too long"):
+                        es.validate_developer(build(limit + 1))
 
 
 class ReviewerResultTests(unittest.TestCase):
