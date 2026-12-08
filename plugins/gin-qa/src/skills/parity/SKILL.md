@@ -1,6 +1,6 @@
 ---
 name: parity
-description: Prove a rebuilt capability behaves like the legacy one: run both on the same inputs, compare the outputs, and read the verdict.
+description: Prove a rebuilt capability behaves like the legacy one by running both on the same inputs, comparing the outputs, and reading the verdict.
 ---
 
 # Parity Proof

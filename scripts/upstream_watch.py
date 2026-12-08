@@ -27,9 +27,9 @@ _BD_NAMES = r"(?:bd|bd_bin|executable)"
 _BD_CALL = re.compile(r'(?:_bd|_bd_json|_beads_json)\s*\([^\[\n]*\[\s*"([a-z][a-z-]*)"'
                       r'|\[\s*(?:"bd"|' + _BD_NAMES + r')\s*,\s*"([a-z][a-z-]*)"')
 # `[executable, "<word>"` also starts a call of another tool: `cases` runs the specs tool
-# (specs_trace_all.py:62), `auth` and `api` run tea or gh (hosts/gitea.py:55, :194, :198), and
-# `("bd", "gh")` in executables.py names two tools.
-_NOT_BD = {"gh", "cases", "auth", "api"}
+# (specs_trace_all.py:62), `auth` and `api` run tea or gh (hosts/gitea.py:55, :194, :198), `parity` runs
+# gin-qa (ship.py `_parity_verdict`), and `("bd", "gh")` in executables.py names two tools.
+_NOT_BD = {"gh", "cases", "auth", "api", "parity"}
 _VERSION = re.compile(r"\d+(?:\.\d+)*")
 
 
