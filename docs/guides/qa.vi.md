@@ -31,7 +31,7 @@ Mọi thứ gin-qa ghi nằm trong một thư mục, QA home:
 
 QA home chứa `cases/`, `guidelines.md`, `evidence/`, `e2e/`, `parity/` và `legacy/`. `evidence/` vẫn nằm trong QA home khi `qa.e2e` trỏ tới nơi khác. gin-qa thêm `evidence/` vào `.gitignore` của repository chứa QA home.
 
-`parity/` chứa, theo từng capability, các input, manifest, và các thư mục lần chạy của [`gin-qa parity`](../reference/cli.md#gin-qa-parity). `legacy/` chứa các output đã ghi lại của hệ thống legacy. Cả hai đều được commit, kể cả thư mục lần chạy, còn `evidence/` thì không.
+`parity/` chứa, theo từng capability, các input, manifest, và các thư mục lần chạy của [`gin-qa parity`](../reference/cli.md#gin-qa-parity). `legacy/` chứa các output đã ghi lại của hệ thống legacy. Skill đề nghị commit cả hai, kể cả thư mục lần chạy. `evidence/` bị git bỏ qua.
 
 `e2e/` là Playwright project: có `package.json` riêng, `playwright.config.ts`, và các spec. `gin-qa e2e init` tạo `e2e/package.json` khi chưa có. Lệnh của trình quản lý gói chạy trong `e2e/`; lockfile được tìm từ đó lên tới gốc repo.
 

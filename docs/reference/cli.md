@@ -955,7 +955,7 @@ In a workspace, `run.json` of `gin-qa e2e run` and of `gin-qa tests run` also ha
 
 #### Declaration
 
-The `## Parity` section of the guidelines file holds `- New:`, an optional `- Legacy:`, `- Legacy environment: <name>; writes: yes|no` (required with `Legacy:`), and an optional `- Malformed inputs: yes|no`. `New:` and `Legacy:` each hold one backticked command with `{inputs}` (a folder of input files) and `{out}` (the folder where it writes one output file per input, named like the input). The command runs from the repository root without a shell, for at most 600 seconds. Without `Legacy:`, the legacy side comes from recorded outputs. A section with an error exits 2.
+The `## Parity` section of the guidelines file holds `- New:`, an optional `- Legacy:`, `- Legacy environment: <name>; writes: yes|no` (required with `Legacy:`), and an optional `- Malformed inputs: yes|no`. `New:` and `Legacy:` each hold one backticked command with `{inputs}` (a folder of input files) and `{out}` (the folder where it writes one output file per input, named like the input). The command runs from the repository root without a shell, for at most 600 seconds. Without `Legacy:`, the legacy side comes from recorded outputs. `run`, `accept`, and `verdict` exit 2 on a section with an error. `plan` lists it as a finding.
 
 #### Files
 
@@ -984,8 +984,8 @@ The manifest is a JSON object with a `cases` list; `system` and the keys below a
 
 #### Subcommands
 
-- `plan <capability>`: lists `missing` (a parity case with no entry), `stale` (an entry whose pin is not the case's current `hash8`), `orphan` (an entry whose case is gone), `uncovered` (a confirmed legacy screen that no case names and no `notCompared` row covers), and `findings`. A finding is an unreadable or incomplete manifest, a missing input or recorded output, a mask or tolerance with no `why`, a duplicate id, a `Legacy:` reference to a missing file or screen, or a missing `## Parity` section. `--format json` adds `guidelines`. Exit 1 when there is a finding; `missing`, `stale`, `orphan`, and `uncovered` alone exit 0. With no rows, text prints `nothing to do`.
-- `run <capability> [--canary PATCH | --fresh]`: runs one kind of run (below). Text prints one `<id> <verdict>` line per entry, the findings, the recorded results, and `run: <folder>`; JSON prints `{"run", "kind", "mode", "exit", "entries", "recorded", "findings"}`. Exit 1 when an entry is `differs` or `missing`, a side timed out or exited non-zero, or the comparison failed. Exit 2 when the section is missing, no entry is current, an input or recorded output is not a file, the two options are combined, or the comparison refuses its input. An entry with a stale pin is skipped and listed under `stale` in `run.json`.
+- `plan <capability>`: lists `missing` (a parity case with no entry), `stale` (an entry whose pin is not the case's current `hash8`), `orphan` (an entry whose pin is missing or invalid, or whose case is gone), `uncovered` (a confirmed legacy screen that no case names and no `notCompared` row covers), and `findings`. A finding is an unreadable or incomplete manifest, a missing input or recorded output, a mask or tolerance with no `why`, a duplicate id, a `Legacy:` reference to a missing file or screen, or a missing `## Parity` section. `--format json` adds `guidelines`. Exit 1 when there is a finding; `missing`, `stale`, `orphan`, and `uncovered` alone exit 0. With no rows, text prints `nothing to do`.
+- `run <capability> [--canary PATCH | --fresh]`: runs one kind of run (below). Text prints one `<id> <verdict>` line per entry, the findings, the recorded results, and `run: <folder>`; JSON prints `{"run", "kind", "mode", "exit", "entries", "recorded", "findings"}`. Exit 1 when an entry is `differs` or `missing`. Exit 1 also when a side timed out or exited non-zero, or the comparison failed. Exit 2 when the section is missing or has an error. Exit 2 also when no entry is current, an input or recorded output is not a file, or the two options are combined. Exit 2 when the comparison refuses its input. An entry with a stale pin is skipped and listed under `stale` in `run.json`.
 - `accept <capability> <target> --reason TEXT`: a person records an acceptance. A `<target>` with `#` is a screen of a confirmed legacy description, added to `notCompared` with the reason, `git config user.email`, and the date. Any other target is an entry id, which gets `approvedDifference`, `approvedBy`, and `approvedAt`. It exits 2 for an unknown target, an empty or multi-line reason, or no `user.email`. Text prints `accepted <target> (entry|screen) in <manifest>`.
 - `verdict <capability> [--source PATH]...`: prints the verdict and writes nothing. `--source` limits the screens to the named `description.md` files, which must be confirmed legacy descriptions of the capability. Text prints the verdict, one line per check, the masks, tolerances, accepted differences, screens not compared, the runs it read, and the lines `does not prove`. JSON has `capability`, `verdict`, `checks`, `masks`, `tolerances`, `accepted`, `not_compared`, `runs`, and `does_not_prove`. Exit 1 on `not proven`.
 
@@ -997,7 +997,7 @@ The manifest is a JSON object with a `cases` list; `system` and the keys below a
 | `canary` | needs an earlier `full` run; runs only the new side with `canary.patch` saved, compares it with the legacy outputs of that run, and records no case result |
 | `fresh` | runs both sides on `fresh/inputs/`; needs a `Legacy:` command, and records no case result |
 
-`run.json` holds the kind, the mode (`live` or `recorded`), the start time, the HEAD commit, the commands, the exit of each side, the entries, the stale entries, and the base run of a canary. In a workspace it also holds `checkouts`, as in `gin-qa tests run`.
+`run.json` holds the kind, the mode (`live` or `recorded`), the start time, the HEAD commit, the commands, the exit of each side, the sides that timed out (`timed_out`), the entries, the stale entries, the base run of a canary, and the exit of the comparison (`compare_exit`). In a workspace it also holds `checkouts`, as in `gin-qa tests run`.
 
 #### Verdict
 
@@ -1006,7 +1006,7 @@ Each check is `pass`, `fail`, or `gap`, read from the latest run of each kind.
 | Check | `pass` | `fail` | `gap` |
 |---|---|---|---|
 | `Ran` | the full run compared at least one entry and none is `missing` | no full run, nothing compared, or an output is `missing` | none |
-| `Same behaviour` | every entry is `same`, or `differs` with an acceptance | an entry differs and no one accepted it | none |
+| `Same behaviour` | every entry is `same`, or `differs` with an acceptance | no full run, or an entry differs and no one accepted it | none |
 | `Screens covered` | every confirmed legacy screen has a current case whose entries read `same` or accepted | none | a screen has no current case, or is recorded as not compared, or the capability has no confirmed folder |
 | `Fresh inputs` | the fresh run has at least 10 inputs whose legacy output is non-empty and not in the full run | a fresh entry differs and no one accepted it | no `Legacy:` command, no fresh run, or fewer than 10 inputs count |
 | `Canary` | the canary turned a `same` entry into `differs` | the canary changed no entry | no canary run |

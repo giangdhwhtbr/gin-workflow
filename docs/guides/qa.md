@@ -31,7 +31,7 @@ Everything gin-qa writes lives in one folder, the QA home:
 
 The QA home holds `cases/`, `guidelines.md`, `evidence/`, `e2e/`, `parity/`, and `legacy/`. `evidence/` stays in the QA home when `qa.e2e` points elsewhere. gin-qa adds `evidence/` to the `.gitignore` of the repository that holds the QA home.
 
-`parity/` holds, per capability, the inputs, the manifest, and the run folders of [`gin-qa parity`](../reference/cli.md#gin-qa-parity). `legacy/` holds the recorded outputs of the legacy system. Both are committed, run folders included, and `evidence/` is not.
+`parity/` holds, per capability, the inputs, the manifest, and the run folders of [`gin-qa parity`](../reference/cli.md#gin-qa-parity). `legacy/` holds the recorded outputs of the legacy system. The skill offers to commit both, run folders included. `evidence/` is ignored by git.
 
 `e2e/` is the Playwright project: its own `package.json`, `playwright.config.ts`, and the specs. `gin-qa e2e init` creates `e2e/package.json` when it is missing. Package manager commands run in `e2e/`; the lockfile is looked up from there to the repository root.
 
