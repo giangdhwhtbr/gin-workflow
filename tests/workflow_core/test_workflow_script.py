@@ -61,12 +61,12 @@ def literal(text: str, prefix: str) -> object:
 
 
 def track(bead="t.1", *, mode="independent", reason=None, cycle=1, max_cycles=3, model="sonnet",
-          effort="medium", files=("a.py",), role="backend"):
+          effort="medium", files=("a.py",), role="backend", base=None):
     return {"id": bead, "number": 1, "title": "Track", "plan": ".planning/plans/p.md", "text": f"Track text of {bead}",
             "files": list(files), "reads": [], "provider_role": role, "worktree": f"/w/{bead}",
             "branch": "feat/topic", "developer": {"model": model, "effort": effort, "actor": f"developer:claude:{bead}"},
             "review": {"mode": mode, "reason": reason, "model": model, "effort": effort,
-                       "actor": "reviewer:claude:session-1", "cycle": cycle},
+                       "actor": "reviewer:claude:session-1", "cycle": cycle, "base": base},
             "max_cycles": max_cycles, "validation": ["pytest"], "run_at": "track", "answers": []}
 
 
@@ -168,8 +168,23 @@ class BehaviourTests(unittest.TestCase):
         self.assertIn("git diff aaa0000..HEAD", review_prompt)
         self.assertIn("gin reviewer record --task-id t.1 --mode independent", review_prompt)
         self.assertIn("--actor reviewer:claude:session-1", review_prompt)
-        self.assertIn("gin rules --files a.py", review_prompt)
+        self.assertIn("gin rules --files $(git diff --name-only aaa0000..HEAD)", review_prompt)
         self.assertIn("/w/t.1", out["calls"][0]["prompt"])
+
+    def test_resumed_track_reviews_from_the_recorded_base(self):
+        out = run([track(base="bbb0000")], {"t.1 develop": [dev()], "t.1 review 1": [rev()]})
+        self.assert_valid(out)
+        prompt = out["calls"][1]["prompt"]
+        self.assertIn("git diff bbb0000..HEAD", prompt)
+        self.assertIn("gin rules --files $(git diff --name-only bbb0000..HEAD)", prompt)
+        self.assertNotIn("aaa0000..HEAD", prompt)
+
+    def test_review_after_a_recorded_self_check_starts_at_cycle_1(self):
+        out = run([track(mode="self_check", reason="docs_only", cycle=2)],
+                  {"t.1 develop": [dev(changed=("b.py",), self_check="recorded")], "t.1 review 1": [rev()]})
+        self.assert_valid(out)
+        self.assertEqual(1, entry(out)["review"]["cycles"])
+        self.assertEqual("t.1 review 1", out["calls"][1]["opts"]["label"])
 
     def test_self_checked_track_runs_no_reviewer(self):
         out = run([track(mode="self_check", reason="docs_only", files=("docs/a.md",))],
