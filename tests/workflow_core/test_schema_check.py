@@ -56,6 +56,7 @@ CASES = [
       "then": {"additionalProperties": {"type": "string"}}, "else": {"minProperties": 2}},
      [{"x": "y"}, {"x": 1}, {"all": 1}, {"all": 1, "any": 2}]),
     ({"type": "string", "maxLength": 3}, ["abc", "abcd", "é" * 3]),
+    ({"maxLength": 1}, [[1, 2], "ab"]),
 ]
 
 
@@ -72,6 +73,7 @@ class SchemaCheckTest(unittest.TestCase):
             5: [True, False, True, False], 6: [False, True, False, False], 7: [False, True, False, True],
             8: [True, False, False], 9: [True, False, False, False], 10: [False, True, False],
             11: [True, False], 12: [True, True, False], 13: [False, True], 14: [True, False, False, True], 15: [True, False, True],
+            16: [True, False],
         }
         for index, (schema, instances) in enumerate(CASES):
             for instance, valid in zip(instances, expected[index]):
