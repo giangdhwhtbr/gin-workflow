@@ -13,7 +13,7 @@ from . import cases as tc
 from . import bugs, e2e, numbering, parity, report, runs, tests
 from .reqs import Effective, QaError, current_hashes, locate, specs_reqs
 
-VERSION = "3.5.4"
+VERSION = "3.6.0"
 
 
 def _parser() -> argparse.ArgumentParser:

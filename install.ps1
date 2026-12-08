@@ -15,8 +15,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$LauncherVersion = '3.5.4'
-$QaLauncherVersion = '3.5.4'
+$LauncherVersion = '3.6.0'
+$QaLauncherVersion = '3.6.0'
 $ScriptRoot = $PSScriptRoot
 $UserHome = $env:HOME
 if ([string]::IsNullOrWhiteSpace($UserHome)) {

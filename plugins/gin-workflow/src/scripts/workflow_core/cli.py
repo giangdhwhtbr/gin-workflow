@@ -9,7 +9,7 @@ import sys
 from typing import Any, Sequence
 
 
-CLI_VERSION = "3.5.4"
+CLI_VERSION = "3.6.0"
 TOP_COMMANDS = ("setup", "state", "unblock", "record", "quick-check", "rules", "specs", "docs", "team",
                 "reviewer", "hooks", "evidence", "ship", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
                 "points", "attach", "version", "prime", "orchestrate", "stage")
