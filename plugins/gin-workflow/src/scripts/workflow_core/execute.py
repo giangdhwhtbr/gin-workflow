@@ -19,7 +19,8 @@ import os
 from pathlib import Path
 import sys
 import uuid
-from typing import Any, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Sequence
 
 from . import close_guard, orchestrate, routes, tasks, team_beads, team_host, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
@@ -216,6 +217,48 @@ def _left(bead: str, track: Mapping[str, Any], reason: str, epic: str, after: Se
     return {"id": bead, "title": str(track.get("title") or ""), "reason": reason, "next": step}
 
 
+@dataclass(frozen=True)
+class Selection:
+    """What `prepare` would select, read without a write: `open` every open track in dependency order, `tracks` the
+    selected ones, `left` the tracks it leaves out; `in_session` why the run would stay in the session, `lane` and
+    `lane_problem` the team lane, or why none could be chosen."""
+    workflow_id: str
+    epic: str
+    open: tuple[str, ...]
+    tracks: tuple[str, ...]
+    left: tuple[dict[str, str], ...]
+    in_session: str | None
+    lane: str | None
+    lane_problem: str | None
+
+
+def _select(open_tracks: Mapping[str, Mapping[str, Any]], held: set[str], late: set[str], ready: set[str],
+            comments: Sequence[Any], events: Sequence[WorkflowEvent], workflow_id: str, epic: str, max_cycles: int,
+            team: bool, blocker_closed: Callable[[str], bool]
+            ) -> tuple[list[tuple[str, Mapping[str, Any], list[dict[str, str]], int]], list[dict[str, str]]]:
+    """Each open track in order: selected, or left out with its reason. Reads no tracker and writes nothing."""
+    selected: list[tuple[str, Mapping[str, Any], list[dict[str, str]], int]] = []
+    left: list[dict[str, str]] = []
+    for bead, track in open_tracks.items():
+        answers, asked = _answers(comments, bead)
+        cycle = _cycles_used(events, bead) + 1
+        if bead in held:
+            gate = "human_gate" if HUMAN_GATE in (track.get("labels") or []) else "depends_on_human_gate"
+            left.append(_left(bead, track, gate, epic))
+        elif bead in late or (bead not in ready and (team or track.get("status") != "in_progress")):
+            after = [dep for dep in _blocks(track) if not blocker_closed(dep)]
+            left.append(_left(bead, track, "open_dependency", epic, after))
+        elif asked:
+            left.append(_left(bead, track, "question", epic))
+        elif cycle > max_cycles:
+            left.append(_left(bead, track, "review_cap", epic))
+        elif state := _held(events, workflow_id, bead):
+            left.append(_left(bead, track, state, epic))
+        else:
+            selected.append((bead, track, answers, cycle))
+    return selected, left
+
+
 def _claimed_lane(children: Sequence[Mapping[str, Any]], member: Member, epic: str, lane: str | None) -> str:
     """`lane`, else the one lane of the epic with an open track the member holds an unexpired claim on."""
     now = team_beads.utc_now()
@@ -336,24 +379,9 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     comments = (record or {}).get("comments") or []
     status = {str(child["id"]): child.get("status") for child in children}
 
-    selected: list[tuple[str, Mapping[str, Any], list[dict[str, str]], int]] = []
-    for bead, track in open_tracks.items():
-        answers, asked = _answers(comments, bead)
-        cycle = _cycles_used(events, bead) + 1
-        if bead in held:
-            gate = "human_gate" if HUMAN_GATE in (track.get("labels") or []) else "depends_on_human_gate"
-            result["left"].append(_left(bead, track, gate, epic))
-        elif bead in late or (bead not in ready and (team is not None or track.get("status") != "in_progress")):
-            after = [dep for dep in _blocks(track) if not orchestrate._blocker_closed(root, dep, status)]
-            result["left"].append(_left(bead, track, "open_dependency", epic, after))
-        elif asked:
-            result["left"].append(_left(bead, track, "question", epic))
-        elif cycle > settings.max_cycles:
-            result["left"].append(_left(bead, track, "review_cap", epic))
-        elif state := _held(events, workflow_id, bead):
-            result["left"].append(_left(bead, track, state, epic))
-        else:
-            selected.append((bead, track, answers, cycle))
+    selected, left = _select(open_tracks, held, late, ready, comments, events, workflow_id, epic, settings.max_cycles,
+                             team is not None, lambda dep: orchestrate._blocker_closed(root, dep, status))
+    result["left"].extend(left)
     places: dict[str, tuple[Path, str]] = {}
     if team is not None:
         # the claim runs before the read-only steps below, because the lane worktree and deps_for come from it
@@ -434,6 +462,63 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     except OSError as error:
         raise PrepareError(f"cannot write {run_file}: {error}", 1) from error
     return result, 0
+
+
+def selection(root: Path, workflow_id: str) -> Selection:
+    """The read path of `prepare` without a write: no claim, event, run file, route, or `team_beads.deps`."""
+    if not _SAFE_WORKFLOW_ID.fullmatch(workflow_id):
+        raise PrepareError(f"unsafe path characters in workflow id '{workflow_id}'", 2)
+    checkout = main_checkout(root)
+    try:
+        config = resolve_effective_config(checkout, write=False).config
+    except ConfigValidationError as error:
+        raise PrepareError(f"invalid configuration: {error}", 2) from error
+    cfg = config.to_dict()
+    settings = project_settings(cfg)
+    team = load_team(cfg)
+    try:
+        events = orchestrate._events(root)
+    except orchestrate.OrchestrateError as error:
+        raise PrepareError(str(error), 1) from error
+    epic = _recorded_epic(events, workflow_id)
+    if not epic:
+        raise PrepareError(f"no epic recorded for {workflow_id}; run /gin:orchestrate first", 1)
+    harness = config.harness or str(detect_project(root).get("harness") or "")
+    in_session = _in_session(checkout, harness, settings.review_ledger)
+    children = list(_tracker(root, ["list", "--parent", epic, "--all", "--limit", "0"]))
+    beads = tracks_of(children)
+    if not beads:
+        return Selection(workflow_id, epic, (), (), (), in_session or "a standalone bead runs in the session",
+                         None, None)
+    open_tracks, held, _ = unattended(beads)
+    late: set[str] = set()
+    lane: str | None = None
+    if team is None:
+        try:
+            ready = set(orchestrate._ready(root, epic))
+        except orchestrate.OrchestrateError as error:
+            raise PrepareError(str(error), 1) from error
+    else:
+        try:
+            member = require_member(root, team)
+        except TeamError as error:
+            raise PrepareError(str(error), 1) from error
+        try:
+            lane = _claimed_lane(children, member, epic, None)
+        except PrepareError as error:
+            return Selection(workflow_id, epic, tuple(open_tracks), (), (), in_session, None, str(error))
+        open_tracks, held, late = unattended(beads, waiting=_external_waiting(root))
+        open_tracks = {bead: track for bead, track in open_tracks.items() if team_beads.lane_of(track) == lane}
+        ready = _lane_candidates(root, team, member, lane, open_tracks)
+    record, cause = _epic_record(root, epic, comments=True)
+    if cause:
+        raise PrepareError(f"tracker unavailable: {cause}", 1)
+    comments = (record or {}).get("comments") or []
+    status = {str(child["id"]): child.get("status") for child in children}
+    chosen, left = _select(open_tracks, held, late, ready, comments, events, workflow_id, epic, settings.max_cycles,
+                           team is not None, lambda dep: orchestrate._blocker_closed(root, dep, status))
+    return Selection(workflow_id, epic, tuple(open_tracks), tuple(item[0] for item in chosen), tuple(left),
+                     in_session, lane, None)
 
 
 def _is_ancestor(path: Path, commit: str, tip: str) -> bool:
