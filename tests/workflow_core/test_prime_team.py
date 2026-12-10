@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -117,7 +118,38 @@ class PrimeTeamTests(unittest.TestCase):
             out = self.prime("--workflow-id", "wf-1")[1]
         self.assertIn("kind parity", out)
         self.assertNotIn(("query", "show"), shows)
-        self.assertEqual(2, shows.count(("bd", "show")))  # gin state's own: the workflow bead, then its gates
+        self.assertEqual(1, shows.count(("bd", "show")))  # one read of the workflow bead: gates and kind
+
+    def test_a_workflow_that_names_no_bead_is_not_looked_up_again_for_its_kind(self):
+        calls = []
+
+        def bd(root, argv, **kwargs):
+            calls.append(argv[0])
+            if argv[0] == "show":
+                return subprocess.CompletedProcess(argv, 1, "", "Error: no issue found matching \"wf-1\"")
+            return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+        with mock.patch("workflow_core.team_beads._bd", side_effect=bd), \
+                mock.patch("workflow_core.tasks.backend", return_value="beads"), \
+                mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"), \
+                mock.patch("workflow_core.tasks.query_result", side_effect=lambda r, a, timeout=30: ([], None)) as query:
+            self.prime("--workflow-id", "wf-1")
+        self.assertNotIn(["show", "wf-1"], [call.args[1] for call in query.call_args_list])
+
+    def test_the_memories_come_before_the_slow_lane_read(self):
+        order = []
+        self.ready.side_effect = lambda *args, **kwargs: order.append("lanes") or time.sleep(0.2) or []
+        def query(root, argv, timeout=30):
+            order.append(argv[0])
+            return ({"k": "v"} if argv[0] == "memories" else []), None
+
+        with mock.patch("workflow_core.tasks.backend", return_value="beads"), \
+                mock.patch("workflow_core.tasks.query_result", side_effect=query), \
+                mock.patch.object(prime, "ROUND_TIMEOUT", 0.1):
+            out = self.prime("--workflow-id", "wf-1")[1]
+        self.assertLess(order.index("memories"), order.index("lanes"))
+        self.assertIn("- k: v", out)
+        self.assertIn("Claimed lane: unknown (timed out after 0.1s); run gin team ready", out)
 
 
 if __name__ == "__main__":

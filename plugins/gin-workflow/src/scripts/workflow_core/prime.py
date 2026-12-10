@@ -114,7 +114,7 @@ def bounded(jobs: Mapping[str, Callable[[], Any]], timeout: float,
 def _run_hint(cause: str | None, command: str) -> str:
     """`; run <command>` for a cause of time (a timeout, or a job the round never started), else nothing: the
     command fills the line the card could not."""
-    return f"; run {command}" if cause and cause.startswith(("timed out", "not started")) else ""
+    return f"; run {command}" if cause and ("timed out" in cause or cause.startswith("not started")) else ""
 
 
 def query(root: Path, argv: Sequence[str]) -> Any:
@@ -337,11 +337,11 @@ def memories(root: Path) -> dict[str, str]:
     return {str(key): str(value) for key, value in data.items()} if isinstance(data, Mapping) else {}
 
 
-TEAM_TIMEOUT = 4.0  # the host's answer for the waiting pull requests, counted from its start before the round
+TEAM_TIMEOUT = 4.0  # the host's answer for the waiting pull requests, run after the round, within the time it left
 
 
 def team_jobs(ctx: Context) -> dict[str, Callable[[], Any]]:
-    """The member and lane sources of team mode, for the round just before `memories`: `ready` calls Beads.
+    """The member and lane sources of team mode, for the round after `memories`: `ready` calls Beads.
     `require_member` is local; it stays a job so a failure marks only the `Member:` line."""
     from . import team as team_core, team_beads
 
@@ -449,10 +449,10 @@ def workflow_lines(ctx: Context, found: Found, recent: Sequence[str], shipped: s
         jobs["cycles"] = (
             (lambda: review_cycles(ctx.root, epic, ctx.settings.max_cycles)) if ctx.settings.review_ledger
             else (lambda: recorded_cycles(ctx.root, epic, ctx.events, ctx.settings.max_cycles)))
+    if ctx.beads:
+        jobs["memories"] = lambda: memories(ctx.root)  # before the team jobs: `team_lanes` is the slowest call
     if pending is not None:
         jobs.update(team_jobs(ctx))
-    if ctx.beads:
-        jobs["memories"] = lambda: memories(ctx.root)
     got = bounded(jobs, ROUND_TIMEOUT)
     state, state_cause = got["state"]
     kind_cause = None
@@ -507,7 +507,7 @@ def workflow_lines(ctx: Context, found: Found, recent: Sequence[str], shipped: s
     still_open = [other for other in others if other not in (done or set())]
     if done_cause:
         lines.append(f"Other open workflows: unknown ({done_cause})"
-                     f"{_run_hint(done_cause, 'bd list --status closed')}")
+                     f"{_run_hint(done_cause, 'gin prime')}")
     elif still_open:
         lines.append("Other open workflows: " + _inline([f"{other} ({local_stage(ctx.events, other)})"
                                                           for other in still_open]))
@@ -517,19 +517,19 @@ def workflow_lines(ctx: Context, found: Found, recent: Sequence[str], shipped: s
 def no_workflow_lines(ctx: Context, open_ids: Sequence[str], shipped_cause: str | None = None,
                       pending: _Deferred | None = None) -> tuple[list[str], tuple[Any, str | None] | None]:
     """The card without a workflow and the memories result of its round (None outside Beads): the open
-    workflows, or `unknown (<cause>)` when the shipped check failed. Memories are the last job of the round."""
+    workflows, or `unknown (<cause>)` when the shipped check failed. Memories come before the team jobs."""
     lines = ["gin state card: no workflow is bound to this session or this folder"]
     shown = [] if shipped_cause else list(open_ids[:OPEN_CAP])
     jobs: dict[str, Callable[[], Any]] = {f"wf:{wf}": (lambda wf=wf: _state(ctx, wf)) for wf in shown}
+    if ctx.beads:
+        jobs["memories"] = lambda: memories(ctx.root)  # before the team jobs: `team_lanes` is the slowest call
     if pending is not None:
         jobs.update(team_jobs(ctx))
-    if ctx.beads:
-        jobs["memories"] = lambda: memories(ctx.root)
     got = bounded(jobs, ROUND_TIMEOUT) if jobs else {}
     memo = got.get("memories")
     team = team_lines(got, pending)
     if shipped_cause:
-        return [*lines, f"Open workflows: unknown ({shipped_cause})", *team], memo
+        return [*lines, f"Open workflows: unknown ({shipped_cause}){_run_hint(shipped_cause, 'gin prime')}", *team], memo
     if not open_ids:
         return [*lines, "Open workflows: none; start one with /gin:discuss", *team], memo
     lines.append("Open workflows:")

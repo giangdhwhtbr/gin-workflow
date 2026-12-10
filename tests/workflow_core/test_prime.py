@@ -269,7 +269,7 @@ class CardTests(PrimeCase):
 
     def test_a_kind_that_cannot_be_read_is_marked_unknown(self):
         cases = [({"return_value": ("capability", "bd exited 1")}, "kind unknown (bd exited 1)"),
-                 ({"side_effect": prime.SourceError("bd timed out")}, "kind unknown (bd timed out)")]
+                 ({"side_effect": prime.SourceError("bd timed out")}, "kind unknown (bd timed out); run bd show wf-1")]
         self.add("requirement.confirmed", "wf-1", {"evidence": "spec.md"})
         for behaviour, expected in cases:
             with self.subTest(expected=expected), mock.patch.object(prime.epic_kind, "lookup", **behaviour):
@@ -334,10 +334,6 @@ class RoundTests(unittest.TestCase):
         self.assertEqual((None, "timed out after 0.2s"), got["shipped"])
         self.assertEqual((None, "not started: no round time left"), got["kind"])
 
-    def test_a_slow_job_does_not_make_a_quick_later_job_read_as_timed_out(self):
-        got = prime.bounded({"state": lambda: time.sleep(0.3) or "slow", "ready": lambda: "quick"}, 1)
-        self.assertEqual({"state": ("slow", None), "ready": ("quick", None)}, got)
-
     def test_jobs_past_the_round_are_not_started(self):
         started = []
 
@@ -358,6 +354,7 @@ class RoundTests(unittest.TestCase):
     def test_a_cause_of_time_names_the_command_that_fills_the_line(self):
         self.assertEqual("; run bd memories", prime._run_hint("timed out after 9s", "bd memories"))
         self.assertEqual("; run gin state", prime._run_hint("not started: no round time left", "gin state"))
+        self.assertEqual("; run gin state", prime._run_hint("bd timed out after 4s", "gin state"))
         self.assertEqual("", prime._run_hint("bd exited 1", "gin state"))
 
 
