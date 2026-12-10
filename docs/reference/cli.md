@@ -511,6 +511,8 @@ gin routes dispatch --workflow-id ID --task-id ID [--escalate REASON] [--reposit
 
 Both actions always print JSON; `--json` is accepted and changes nothing.
 
+When the assignment manifest is missing, `dispatch` exits 2 and its message names `gin routes resolve --workflow-id ID --tracks <file>`, which writes the manifest. A standalone bead needs this before dispatch.
+
 `resolve` resolves execution routes for plan tracks. `FILE` is a JSON list of tracks, each `{"task_id", "provider_role", "model", "effort"}`, where `model` and `effort` come from the main harness's [catalog](config.md#models) and `effort` is left out or `null` when the catalog lists no efforts. Every track goes to the main harness at its model and effort. It prints `{"workflow_id", "main_harness", "routes", "diagnostics", "warnings", "manifest"}`. `warnings` names the strongest model when two or more tracks all route to the last model of a catalog with two or more models; the exit code does not change. On success, it writes the assignment manifest to `.agent-workflow/runtime/assignments/<workflow-id>.yaml`: per track, `requested` (role, model, effort), `resolved`, `fallback`, and `escalations`.
 
 `resolve` writes nothing, lists every diagnostic, and exits 2 when the workflow id is unsafe or any track has one of these problems:
@@ -559,6 +561,39 @@ Prints a Claude Code `/goal` for the epic recorded by `orchestration-ready`. The
 In team mode the goal covers only the tracks assigned to you. `--lane NAME` picks one lane and also covers its unassigned tracks; outside team mode it exits 1 with `--lane needs team mode`. The condition then drops the `implementation_complete` clause and requires that `git status -sb` in each lane's worktree shows the branch is not ahead of `origin`. A track that depends on an open `external:` placeholder is left out, and the goal says `Do not start <beads>: they wait for another lane to merge.` Next to the sentence `Do not start <beads>: they need a human.`, two more `No goal:` lines exist: `No goal: <member> has no open track in epic <epic>.` (or `in lane <name> of epic <epic>`), and `No goal: every open track of epic <epic> assigned to <member> waits on a human or on another lane to merge: <beads>.` A lane bead is no track: when you have a lane bead to plan and no open track, it prints `No goal: lane <name> has no tracks yet; run /plan for it.` for each such lane.
 
 Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is unavailable.
+
+## `gin schedule`
+
+```
+gin schedule list [--format text|json] [--repository PATH]
+gin schedule add ID... [--repository PATH]
+gin schedule remove ID... [--repository PATH]
+gin schedule block ID --cause TEXT [--repository PATH]
+gin schedule show [--format text|json] [--repository PATH]
+gin schedule goal [--repository PATH]
+```
+
+Sorts the open work of a repository into what an agent can finish alone and what needs you, queues the first kind, and prints one Claude Code `/goal` that runs the queue. The schedule needs Beads, because the queue is two labels: with another task backend every subcommand exits 1 with `error: the schedule needs Beads`. It runs only on Claude Code.
+
+An item is an epic, or a standalone bead: a bead with a description or acceptance criteria that is not an epic, a child, or labelled `roadmap` or `prep`. In team mode a bead assigned to another member is in no group. `list` puts each open item in the first group that fits:
+
+1. `blocked`: labelled `schedule:blocked`.
+2. `queued`: labelled `schedule:queued`.
+3. `needs_you`: an epic missing a gate (`needs a spec`, `needs a plan`, `needs orchestration`), with a track that needs you or a team lane problem, or with every track closed; or a bead with an unanswered `[gin question]`. A bead labelled `human-gate` is also here, with reason `human_gate`. Each item carries the command that resumes it in `next`.
+4. `unattended`: an orchestrated epic with at least one track `gin execute prepare` would take, or a ready bead.
+5. `waiting`: everything else, such as an epic whose tracks wait on open beads.
+
+Text output prints one heading per non-empty group (`Unattended`, `Needs you`, `Waiting`, `Queued`, `Blocked`) and one line per item with its id, kind, title, and reason, followed by ` → <next>` when set. With `--format json`, `list` prints an object with the keys `unattended`, `needs_you`, `waiting`, `queued`, and `blocked`. Each item has `id`, `title`, `kind` (`epic` or `bead`), `workflow_id`, `priority`, `reason`, `next`, and `tracks`. New keys may be added; none is removed.
+
+`add` queues each id: it sets `schedule:queued` and clears `schedule:blocked`. In team mode it also claims a standalone bead that nobody holds. It accepts an `unattended` item, or a `blocked` item that is runnable again, and prints `queued <id>`. It prints `refused <id>: <reason>` for any other id and exits 1 when it refused any; the accepted ids stay queued. `remove` clears both labels. `block` swaps `schedule:queued` for `schedule:blocked` and appends `schedule blocked: <cause>` to the bead notes, without a comment; for an id that is not queued it exits 1 with `error: <id> is not queued`. A scheduled run uses `block` for work that needs you.
+
+`show` reads the queue and changes nothing. It prints `Order` (the items to run, dependencies first, then started items, then priority), `Finished`, `Waiting` (on a bead that will not run first), and `Stale`. An item that no longer qualifies is stale: it is never run, and each one also prints `warning: <id> no longer qualifies: <reason>` on stderr. With `--format json` it prints an object with the keys `order`, `finished`, `waiting`, and `stale`, each a list of items as above.
+
+`goal` prints the `/goal` text alone. With a non-empty order it reads: `/goal` `gin schedule show --format json` shows an empty `order`, to work through that order one item at a time, each with `/gin:execute --scheduled <workflow_id>`, and then it names each `<workflow_id> (<id>)`. It adds that an item blocked with `gin schedule block` counts as handled. With nothing to run it prints `No goal: the schedule is empty.`, or `No goal: nothing in the schedule can run:` and each waiting, stale, or blocked item with its reason. The run stops at the weekly limit, after three automatic continuations, or when the terminal closes. Labels and bead states persist, and `gin schedule goal` resumes.
+
+`/gin:execute --scheduled <workflow_id>` runs one queued item without asking: when the item needs you, it runs `gin schedule block` and moves on. The skill `/gin:schedule` describes the whole session.
+
+Exit codes: 0 ok; 1 a refused id, an unqueued id for `block`, an unknown id, an unavailable task backend, or a backend other than Beads; 2 usage.
 
 ## `gin execute`
 

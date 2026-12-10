@@ -469,6 +469,23 @@ def line_with(text: str, *needles: str) -> str:
     return next((line for line in text.splitlines() if all(n in line for n in needles)), "")
 
 
+class ScheduledRunTests(unittest.TestCase):
+    def test_scheduled_flag_routes_to_the_scheduled_page(self):
+        self.assertIn("--scheduled", line_with(read("templates/stage/execute.native.md"), "scheduled.md"))
+
+    def test_scheduled_page_never_asks(self):
+        text = read("skills/execute/scheduled.md")
+        for needle in ("gin schedule block", "gin schedule remove", "[gin question]"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+        self.assertNotIn("ask the user", text.lower())
+
+    def test_schedule_skill_prints_the_goal_verbatim(self):
+        text = read("skills/schedule/SKILL.md")
+        at = [text.index(n) for n in ("gin schedule list", "gin schedule add", "gin schedule goal", "autoContinueAtUsageLimit")]
+        self.assertEqual(at, sorted(at))
+
+
 class LeanLifecycleSkillTests(unittest.TestCase):
     """The skills follow project.run_at, review_ledger, review, and worktree (gin-workflow-ws-ship-records)."""
 
