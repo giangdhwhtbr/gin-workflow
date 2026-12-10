@@ -859,6 +859,14 @@ class TestPlanChecks(unittest.TestCase):
             with self.subTest(finding):
                 self.assertEqual([finding], check_plan(self.team, write(self.root, PLAN_PATH, text)))
 
+    def test_dependencies_are_read_as_orchestrate_reads_them(self):
+        def tracks(deps: str) -> str:
+            return PLAN + f"\n### Track 9: Extra\n- **Dependencies**: {deps}\n"
+        self.assertEqual([], [f for f in check_plan(self.team, write(self.root, PLAN_PATH, tracks("Tracks 1, 2")))
+                              if "Dependencies" in f])
+        found = check_plan(self.team, write(self.root, PLAN_PATH, tracks("see the spec")))
+        self.assertIn("Track 9: cannot read Dependencies 'see the spec'", found)
+
     def test_tracks_are_checked_against_their_declared_lane(self):
         self.assertEqual([], check_plan(self.team, write(self.root, PLAN_PATH, MIXED)))
         cases = [
