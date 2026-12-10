@@ -10,8 +10,10 @@ from typing import Any, Iterable, Mapping
 from .atomic import atomic_write_text
 from .checkout import main_checkout
 from .configuration import require_yaml
+from .version_pin import bd_version, parse
 
 KNOWN_TOOLS = ("git", "bd", "gh", "glab", "gt", "aws", "npm", "npx", "gin", "codegraph")
+BD_MINIMUM = "1.3.4"  # team claims and closes rely on this bd refusing to take a bead another member holds
 LOCAL_FILE = ".agent-workflow/executables.local.yaml"
 
 
@@ -103,4 +105,8 @@ def doctor_report(root: Path, *, require_bd: bool) -> tuple[bool, dict[str, Any]
         actions.append("git: not found; install git")
     if require_bd and "bd" in missing:
         actions.append("bd: not found; install Beads or set providers.task_tracking=markdown")
+    elif require_bd:
+        have = bd_version(tool("bd", base))
+        if have and parse(have) < parse(BD_MINIMUM):
+            actions.append(f"bd: {have} is older than the {BD_MINIMUM} gin needs; update Beads")
     return not (stale or problems), details, actions

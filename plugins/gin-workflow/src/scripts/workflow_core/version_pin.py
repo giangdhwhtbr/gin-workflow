@@ -107,6 +107,12 @@ def version_of(executable: str, name: str, timeout: float = 30) -> str | None:
     return parts[1] if len(parts) == 2 and parts[0] == name else None
 
 
+def bd_version(executable: str, timeout: float = 30) -> str | None:
+    """The X.Y.Z of `bd version X.Y.Z (<commit>)` that `<executable> --version` prints; None when it fails."""
+    match = re.search(r"^bd version ([0-9]+\.[0-9]+\.[0-9]+)\b", _output([executable, "--version"], timeout) or "", re.M)
+    return match.group(1) if match else None
+
+
 def qa_version() -> str | None:
     """The version the QA extension's `--version` prints, or None when it is missing or fails."""
     return version_of(QA, QA)

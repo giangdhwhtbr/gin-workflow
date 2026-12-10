@@ -61,6 +61,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `gin-qa cases bug` files a case with `Priority: critical` as a P0 bug, and `gin-qa cases due` includes critical cases in the `high` and `high+medium` regression levels ([#44](https://github.com/giangdhwhtbr/gin-workflow/issues/44)).
 - `gin specs reqs --change <epic>` finds the change after `gin specs archive`: it looks in `docs/changes/archive/` for `<YYYY-MM-DD>-<epic>[-*]` and returns the current living block of each requirement of the archived delta, with `change` set to the archived folder. `gin-qa cases due`, `plan`, and `check --change` keep the per-epic scope after ship ([#43](https://github.com/giangdhwhtbr/gin-workflow/issues/43)).
 - `gin orchestrate --plan <change>/04-plan.lane-<lane>.md` in team mode with the SDD layout accepts the lane plan beside the change's `04-plan.md` instead of reporting `Plan: the SDD layout reads <change>/04-plan.md`, and gives the lane's track beads `--spec-id <change>` ([#53](https://github.com/giangdhwhtbr/gin-workflow/issues/53)).
+- `gin setup doctor` with `providers.task_tracking: beads` reads `bd --version` and adds the action `bd: <version> is older than the 1.3.4 gin needs; update Beads` for an older bd. With such a bd, `gin team claim` takes over a live claim instead of refusing it. The check still passes ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).
 
 ## [3.5.4] - 2026-11-27
 
