@@ -588,9 +588,11 @@ def _knowledge_warning(repo_path: Path, config: Any, events: Sequence[WorkflowEv
 
 
 def state_payload(repo_path: Path, workflow_id: str, *, start: Path | None = None, scope_hash: str | None = None,
-                  bind: bool = True, warnings: bool = True) -> tuple[dict[str, Any], int]:
+                  bind: bool = True, warnings: bool = True,
+                  record: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
     """The payload of `gin state` and its exit code. `gin prime` passes bind=False, because it never writes, and
-    warnings=False, which skips the knowledge and learn-comment checks."""
+    warnings=False, which skips the knowledge and learn-comment checks, and `record`, which receives the workflow
+    bead's `show` row when team mode reads it."""
     resolved_config = resolve_effective_config(repo_path, write=False)
     config = resolved_config.config
 
@@ -625,7 +627,7 @@ def state_payload(repo_path: Path, workflow_id: str, *, start: Path | None = Non
         if share:
             from .team_beads import shared_gates
 
-            shared_epic, shared, shared_cause = shared_gates(repo_path, workflow_id, recorded)
+            shared_epic, shared, shared_cause = shared_gates(repo_path, workflow_id, recorded, record)
             for gate in ("requirement_confirmed", "plan_approved", "orchestration_ready"):
                 if gate in shared and isinstance(shared[gate], Mapping) and shared[gate].get("waived"):
                     shared_waived[gate] = shared[gate]

@@ -12,6 +12,7 @@ import sys
 from typing import Any, Mapping, Sequence
 
 from . import tasks, workspace, worktrees
+from .epic_kind import bd_not_found
 from .executables import tool
 from .prep import is_prep
 from .team import Area, Member, TeamConfig, TeamError, lead_plan, plan_tracks
@@ -917,14 +918,20 @@ def write_gate(root: Path, epic: str, gate: str, proof: Mapping[str, Any], *, ac
         raise TeamError(f"bd update {epic} --set-metadata gates failed: {completed.stderr.strip()}")
 
 
-def epic_for(root: Path, workflow_id: str, recorded: str) -> str:
+def epic_for(root: Path, workflow_id: str, recorded: str, record: dict[str, Any] | None = None) -> str:
     """The bead that shares a workflow's gates: the bead's id when the workflow id names one, else the recorded
-    epic, else the epic labelled workflow:<id>; "" when none exists. Raises TeamError when bd is unavailable."""
+    epic, else the epic labelled workflow:<id>; "" when none exists. Raises TeamError when bd is unavailable.
+    A caller that passes `record` gets the bead's `show` row in it, or `{"labels": []}` when bd says no bead has
+    that id, so it need not call bd again."""
     shown = _bd(root, ["show", workflow_id, "--json"], timeout=30)
     if shown.returncode == 0:
         data = json.loads(shown.stdout or "[]")
         row = data[0] if isinstance(data, list) and data else data
+        if record is not None and isinstance(row, dict):
+            record.update(row)
         return str(row.get("id") or workflow_id) if isinstance(row, dict) else workflow_id
+    if record is not None and bd_not_found((shown.stderr or "") + (shown.stdout or ""), workflow_id):
+        record["labels"] = []
     if recorded:
         return recorded
     rows = [row for row in _bd_json(root, ["list", "--label", f"workflow:{workflow_id}", "--all", "--limit", "0"],
@@ -932,10 +939,17 @@ def epic_for(root: Path, workflow_id: str, recorded: str) -> str:
     return str(rows[0]["id"]) if rows else ""
 
 
-def shared_gates(root: Path, workflow_id: str, recorded: str) -> tuple[str, dict[str, Any], str | None]:
-    """(epic, its `gates` metadata, None), or ("", {}, cause) when the tracker cannot answer."""
+def shared_gates(root: Path, workflow_id: str, recorded: str,
+                 record: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str | None]:
+    """(epic, its `gates` metadata, None), or ("", {}, cause) when the tracker cannot answer. `record` is as in
+    `epic_for`."""
     try:
-        epic = epic_for(root, workflow_id, recorded)
-        return epic, (gates_of(_show(root, epic, timeout=30)) if epic else {}), None
+        row: dict[str, Any] = {}
+        epic = epic_for(root, workflow_id, recorded, row)
+        if record is not None:
+            record.update(row)
+        if not epic:
+            return epic, {}, None
+        return epic, gates_of(row if row.get("id") == epic else _show(root, epic, timeout=30)), None
     except (TeamError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
         return "", {}, f"tracker unavailable: {error}"

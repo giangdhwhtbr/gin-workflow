@@ -167,6 +167,23 @@ class TestLookup(unittest.TestCase):
         query.assert_not_called()
         self.assertEqual(("capability", None), self.lookup(None, "e-1", "missing.md", NOT_FOUND)[0])
 
+    def test_a_record_with_labels_replaces_the_bd_call(self):
+        with mock.patch("workflow_core.tasks.query_result") as query:
+            result = epic_kind.lookup(self.root, "e-1", None, {"labels": ["kind:parity"]})
+        self.assertEqual(("parity", None), result)
+        query.assert_not_called()
+
+    def test_a_record_without_labels_gives_no_bead_kind_and_no_bd_call(self):
+        with mock.patch("workflow_core.tasks.query_result") as query:
+            self.assertEqual(("technical", None), epic_kind.lookup(self.root, "e-1", "spec.md", {"labels": []}))
+        query.assert_not_called()
+
+    def test_an_empty_record_still_calls_bd(self):
+        shown = [{"id": "e-1", "labels": ["kind:parity"]}]
+        with mock.patch("workflow_core.tasks.query_result", return_value=(shown, None)) as query:
+            self.assertEqual(("parity", None), epic_kind.lookup(self.root, "e-1", None, {}))
+        query.assert_called_once_with(self.root, ["show", "e-1"])
+
     def test_bead_label_in_either_json_shape(self):
         for shown in ([{"id": "e-1", "labels": ["roadmap", "kind:parity"]}], {"id": "e-1", "labels": ["kind:parity"]}):
             with self.subTest(shown=shown):
