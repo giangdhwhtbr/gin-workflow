@@ -2,6 +2,12 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- `gin ship check` no longer suggests `gin ship close --evidence <pr-url>` for a merged pull request of the same branch name whose head is not the branch head, such as an older spec-only pull request; it reports the stale pull request instead.
+
 ## [3.6.0] - 2026-12-08
 
 ### Upgrade notes

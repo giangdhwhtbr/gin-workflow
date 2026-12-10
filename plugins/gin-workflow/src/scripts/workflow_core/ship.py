@@ -885,6 +885,18 @@ def pull_request(context: Context) -> StepResult:
         return StepResult("pull request", "skipped", f"the host was not asked: {error}")
     if found is None:
         return StepResult("pull request", "ok", f"none for {branch}")
+    if found.state == "merged":
+        tip = _git(context.worktree, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip()
+        if not tip:
+            return StepResult("pull request", "skipped", f"{found.url} (merged): the head of {branch} is unknown")
+        if _git(context.worktree, "merge-base", "--is-ancestor", tip, context.base).returncode:
+            try:  # not on the base: a squash or rebase merge keeps the head of the pull request, which must be the tip
+                head = team_host.fetch_pr(found.url, _host(context), context.worktree).head_sha
+            except (team_host.HostUnavailable, ValueError) as error:
+                return StepResult("pull request", "skipped", f"the head of {found.url} was not read: {error}")
+            if head != tip:
+                return StepResult("pull request", "ok", f"none for {branch} with its current head; {found.url} "
+                                  f"(merged) has {'an older head ' + head[:12] if head else 'no head commit'}")
     return StepResult("pull request", "ok", f"{found.url} ({found.state})",
                       next=f"gin ship close --evidence {found.url}" if found.state == "merged" else "")
 

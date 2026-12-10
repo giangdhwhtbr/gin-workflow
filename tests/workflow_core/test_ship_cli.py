@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -882,16 +883,35 @@ class TestPendingAndOptions(ShipCheckCase):
                          [item["line"] for item in payload["options"]])
         self.assertEqual("skipped", self.step(payload, "pull request")["status"])
 
-    def test_pull_request_merged_names_close(self):
+    def _merged_pr(self, head):
         git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
         url = "https://github.com/org/app/pull/7"
         found = team_host.PrInfo(url, "merged", True, "m" * 40, "", "", (), ())
-        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found) as asked:
-            code, payload = self.check_json()
-        self.assertEqual(0, code)
-        asked.assert_called_once_with("github", "feat/login", self.root)
-        step = self.step(payload, "pull request")
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
+                mock.patch("workflow_core.team_host.fetch_pr", return_value=replace(found, head_sha=head)):
+            _, payload = self.check_json()
+        return url, self.step(payload, "pull request")
+
+    def test_pull_request_merged_with_older_head_is_stale(self):
+        url, step = self._merged_pr("a" * 40)
+        self.assertEqual("", step["next"])
+        self.assertEqual(f"none for feat/login with its current head; {url} (merged) has an older head {'a' * 12}",
+                         step["detail"])
+
+    def test_pull_request_merged_with_the_branch_head_names_close(self):
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        url, step = self._merged_pr(head)
         self.assertEqual((f"{url} (merged)", f"gin ship close --evidence {url}"), (step["detail"], step["next"]))
+
+    def test_pull_request_head_unreadable_is_skipped(self):
+        git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
+        found = team_host.PrInfo("https://github.com/org/app/pull/7", "merged", True, "m" * 40, "", "", (), ())
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
+                mock.patch("workflow_core.team_host.fetch_pr", side_effect=team_host.HostUnavailable("boom")):
+            _, payload = self.check_json()
+        step = self.step(payload, "pull request")
+        self.assertEqual(("skipped", ""), (step["status"], step["next"]))
+        self.assertIn("boom", step["detail"])
 
     def test_pull_request_host_unavailable_is_skipped(self):
         git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
