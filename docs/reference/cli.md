@@ -50,6 +50,8 @@ In a workspace child, or a worktree of one, `doctor` without `--repository` chec
 
 Other options: `--dry-run`, `--non-interactive`, `--approve`, `--reset`, `--harness`.
 
+With `providers.task_tracking: beads`, `doctor` runs `bd --version` and adds a `bd:` action when bd is older than 1.3.4 or its version cannot be read; it is never a failed check.
+
 `doctor` reports versions as findings, never as a failed check. `checks_details.version` holds `installed`, `required`, and `status`. An initialized project without `.ginrc` gets `version: no .ginrc; run gin setup update --approve`; a project without `.agent-workflow/config.yaml` does not. A pin of an older major version gets `version: .ginrc <pin> is an older major version; run gin setup update --approve`. A `gin-qa`, found as `gin version` finds it, whose version differs from gin's gets `version: <name> <version> differs from gin <installed>; run ./install.sh --plugin <name>`.
 
 Exit codes: 0 success; 2 setup, migration, bundle, or validation error; 3 a required dependency is missing (for example `boto3` for S3 attachments).

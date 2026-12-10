@@ -2,6 +2,12 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- `gin setup doctor` in a Beads project adds a `bd:` action when `bd --version` is older than 1.3.4 or cannot be read, instead of staying silent ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).
+
 ## [3.6.0] - 2026-12-08
 
 ### Upgrade notes
