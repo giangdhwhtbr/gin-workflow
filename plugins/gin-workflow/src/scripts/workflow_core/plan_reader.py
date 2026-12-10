@@ -44,6 +44,9 @@ _QUOTED = re.compile(r"`([^`]*)`")
 _NOTE = re.compile(r"\s*\([^()]*\)\s*$")
 _TRACK_REFERENCE = re.compile(r"Track (\d+)")
 _ID_REFERENCE = re.compile(r"track-(\d+)")
+_LISTED = re.compile(r"(Tracks?\s+)?(\d+)", re.IGNORECASE)  # `Track 1`, `Tracks 1`, or a bare `2` after a first item
+_EXTERNAL = re.compile(r"external\s+`?[^`\s]*#lane-\S+?`?", re.IGNORECASE)
+_PARENTHESIZED = re.compile(r"\([^()]*\)")
 _OTHER_FIELD = re.compile(r"\*\*[A-Z][^*]*(?:\*\*:|:\*\*)")  # `**Provider role**:` or `**Provider role:**`
 _MULTILINE = ("Why", "Human gate", "Acceptance criteria", "Decisions", "Interfaces", "Tests", "Steps")  # a value may continue on later lines
 # a Steps block that is not a list label: `**Steps**`, `**Steps:**`, `Steps:`, `#### Steps`, a checkbox step
@@ -69,13 +72,22 @@ def _dependencies(value: str, number: int) -> tuple[tuple[int, ...], str | None]
     if text.lower() in ("none", "[]"):
         return (), None
     if text.startswith("[") and text.endswith("]"):
-        items, reference = text[1:-1].split(","), _ID_REFERENCE
-    else:
-        items, reference = text.split(","), _TRACK_REFERENCE
-    found = [reference.fullmatch(_unquoted(item.strip())) for item in items]
-    if not all(found):
-        return (), f"Track {number}: cannot read Dependencies '{value}'"
-    return tuple(int(match.group(1)) for match in found), None
+        found = [_ID_REFERENCE.fullmatch(_unquoted(item.strip())) for item in text[1:-1].split(",")]
+        if not all(found):
+            return (), f"Track {number}: cannot read Dependencies '{value}'"
+        return tuple(int(match.group(1)) for match in found), None
+    numbers: list[int] = []
+    # a note in parentheses may follow any item and may hold commas; `,` and `;` separate items
+    for position, item in enumerate(re.split(r"[,;]", _unquoted(_PARENTHESIZED.sub("", value.strip().rstrip(".")).strip()))):
+        item = _unquoted(item.strip())
+        if _EXTERNAL.fullmatch(item):
+            return (), (f"Track {number}: Dependencies names a lane of another plan ('{item}'); "
+                        "declare it in the lead plan's `Depends on lanes:` instead")
+        found = _LISTED.fullmatch(item)
+        if not found or (position == 0 and not found.group(1)):
+            return (), f"Track {number}: cannot read Dependencies '{value}'"
+        numbers.append(int(found.group(2)))
+    return tuple(numbers), None
 
 
 def _track_fields(text: str) -> list[dict[str, str]]:

@@ -4,8 +4,14 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings. In team mode they also reach `gin record plan-approved` and the `lane plan` step of `gin ship check`, which run the same check.
+
 ### Fixed
 
+- `gin orchestrate` accepts a `Dependencies:` line such as `Tracks 1, 2` and no longer warns about a bead titled `Track N: <title>`. An item `external <path>#lane-<lane>` is a finding: declare it in the lead plan's `Depends on lanes:`.
+- `gin setup doctor` in a Beads project adds a `bd:` action when `bd --version` is older than 1.3.4 or cannot be read, instead of staying silent ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).
 - `gin ship check` no longer suggests `gin ship close --evidence <pr-url>` for a merged pull request of the same branch name whose head is not the branch head, such as an older spec-only pull request; it reports the stale pull request instead.
 
 ## [3.6.0] - 2026-12-08

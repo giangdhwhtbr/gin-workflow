@@ -64,6 +64,12 @@ class DependenciesTests(unittest.TestCase):
             "- **Dependencies:** Track 1": (1,),
             "- **Dependencies**: `Track 1`": (1,),
             "- **Dependencies**: Track 1, Track 3": (1, 3),
+            "- **Dependencies**: Tracks 1, 3": (1, 3),
+            "- **Dependencies**: tracks 1, 3": (1, 3),
+            "- **Dependencies**: `Track 1, Track 3`": (1, 3),
+            "- **Dependencies**: Track 1, 3": (1, 3),
+            "- **Dependencies**: Track 3; Track 1 (lane `contracts`: the merged contract, a, b)": (3, 1),
+            "- **Dependencies**: Track 1 (first), Track 3 (second)": (1, 3),
             "- Dependencies: [`track-1`]": (1,),
             "- Dependencies: [`track-1`, `track-3`]": (1, 3),
             "- **Dependencies**: Track 1 (edits `team.py` and `team_fixtures.py`)": (1,),
@@ -72,6 +78,14 @@ class DependenciesTests(unittest.TestCase):
         for line, expected in cases.items():
             with self.subTest(line=line):
                 self.assertEqual((expected, ()), dependencies_of(line))
+
+    def test_an_external_lane_dependency_is_a_diagnostic(self):
+        for item in ("external `plans/lead.md#lane-contracts`", "external plans/lead.md#lane-contracts"):
+            with self.subTest(item=item):
+                found, diagnostics = dependencies_of(f"- **Dependencies**: Track 1; {item} (merged)")
+                self.assertEqual((), found)
+                self.assertEqual(1, len(diagnostics))
+                self.assertIn("Depends on lanes:", diagnostics[0])
 
     def test_a_line_that_joins_several_fields_is_a_diagnostic(self):
         line = "- **Dependencies**: none. **Provider role**: `backend`. **Reasoning**: `low`. **Complexity**: low."

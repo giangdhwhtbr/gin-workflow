@@ -551,6 +551,15 @@ class MarkdownTests(Shared, Base):
         self.assertEqual("Reader", titles[first])
         self.assertEqual("open", next(bead for bead in self.beads() if bead["id"] == second)["status"])
 
+    def test_a_bead_titled_with_the_track_prefix_is_not_drift(self):
+        doc = read_plan(Path(PLAN_PATH), plan_text(TRACK_1))
+        child = {"id": "b1", "title": "Track 1: Reader", "description": f"Plan: {PLAN_PATH}, Track 1"}
+        matched, warnings = orchestrate._match([child], PLAN_PATH, doc.tracks)
+        self.assertEqual(([1], []), (list(matched), warnings))
+        child["title"] = "Track 1: Other"
+        self.assertEqual(["Track 1: b1 is titled 'Track 1: Other'; the plan says 'Reader'"],
+                         orchestrate._match([child], PLAN_PATH, doc.tracks)[1])
+
     def test_state_json_unchanged(self):
         self.ready_repo()
         before = lifecycle_cli.state_payload(self.root, "demo", bind=False)[0]
