@@ -334,7 +334,9 @@ def _new_run_folder(root: Path, eff: Effective, capability: str, kind: str) -> s
 def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
     """Kills the command and everything it started, so nothing keeps the checkout busy."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+        if subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
+                          check=False).returncode:
+            proc.kill()  # at least the command itself, so the wait that follows ends
         return
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -358,6 +360,10 @@ def _execute(root: Path, program: str, argv: list[str], side: str, record: dict[
                 record["timed_out"].append(side)
                 findings.append(f"{side}: timed out after {TIMEOUT_SECONDS} seconds")
                 return
+            except BaseException:  # an interrupt must not orphan the command tree
+                _kill_tree(proc)
+                proc.wait()
+                raise
     except OSError as error:
         findings.append(f"{side}: {error}")
         return

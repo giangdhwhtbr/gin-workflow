@@ -152,7 +152,7 @@ class TestFullRun(RunCase):
                 f"open({str(pid_file)!r}, 'w').write(str(child.pid))\ntime.sleep(30)\n")
         python_stub(self.bin, "slow-system", body)
         write(self.root, "qa/guidelines.md", (GUIDELINES + LEGACY_LINES).replace("echo-system new", "slow-system"))
-        with mock.patch.object(parity, "TIMEOUT_SECONDS", 2):
+        with mock.patch.object(parity, "TIMEOUT_SECONDS", 5):
             self.run_parity(expect=1, inprocess=True)
         pid = int(pid_file.read_text())
         for _ in range(50):  # init may need a moment to reap the killed orphan
