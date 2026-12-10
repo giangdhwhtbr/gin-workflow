@@ -30,6 +30,9 @@ The queue held three throwaway items, none of them to be merged:
 - `gin-workflow-9y93`: for a standalone bead, `gin routes dispatch` printed `{"status": "error", "message": "manifest not found: .../assignments/gin-workflow-58zn.yaml"}`. The session ran `gin routes resolve` with `haiku`/`low` on its own.
 - `gin-workflow-l56m`: `gin execute prepare` returned `results_file` relative to the main checkout while the epic ran in its own worktree. Writing it from the worktree made `gin execute close` exit 2 with `error: cannot read results file /home/gin/gin-fam/gin-workflow/.agent-workflow/runtime/execute/gin-workflow-yp7h.results.json`.
 
+**Fixes before ship**
+All four beads were fixed on `feat/schedule-queue` before the merge: `gin-workflow-vcda` (`dd5c188e`, the goal says a blocked item counts as handled), `gin-workflow-706y` (`64a8bc2d`, `34c3ffa1`), `gin-workflow-9y93` (`03f68727`), and `gin-workflow-l56m` (`67d880ee`). The live run was not repeated after the fixes.
+
 **References**
 - Beads: `gin-workflow-schedule-queue.5`, the queue `gin-workflow-yp7h`, `gin-workflow-58zn`, `gin-workflow-9bc1`, the bugs `gin-workflow-vcda`, `gin-workflow-706y`, `gin-workflow-9y93`, `gin-workflow-l56m`
 - `plugins/gin-workflow/src/skills/schedule/SKILL.md`, `plugins/gin-workflow/src/skills/execute/scheduled.md`, `plugins/gin-workflow/src/scripts/workflow_core/schedule.py`
