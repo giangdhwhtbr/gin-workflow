@@ -580,6 +580,15 @@ class MilestoneCliTests(unittest.TestCase):
         self.run_cli("kickstart", "t-m1", "--date", "2026-10-20")
         self.assertIn("drop --date", self.refused("kickstart", "t-m1", "--recommit", "--date", "2026-10-21"))
 
+    def test_kickstart_without_date_counts_an_epic_reparented_without_a_trace(self):
+        self.spill_seed()
+        self.run_points("t-e1", "5", "--reason", "x")
+        self.bd("update", "t-e1", "--parent", "t-m2")  # no milestone_moves entry
+        self.assertEqual(0, self.run_cli("kickstart", "t-m2")[0])
+        self.assertEqual("5", str(self.metadata("t-m2")["committed_points"]))
+        self.assertEqual(0, self.run_cli("kickstart", "t-m1")[0])
+        self.assertEqual("0", str(self.metadata("t-m1")["committed_points"]))
+
     def test_past_date_kickstart_includes_epics_closed_after_it(self):
         self.spill_seed()
         for epic in ("t-a", "t-e1"):
@@ -587,8 +596,6 @@ class MilestoneCliTests(unittest.TestCase):
         self.bd("close", "t-e1")
         self.assertEqual(0, self.run_cli("kickstart", "t-m1", "--date", "2026-10-20")[0])
         self.assertEqual("10", str(self.metadata("t-m1")["committed_points"]))
-        self.assertEqual(0, self.run_cli("kickstart", "t-m1")[0])
-        self.assertEqual("5", str(self.metadata("t-m1")["committed_points"]))
 
     def test_req_005_move(self):
         self.seed_writes()

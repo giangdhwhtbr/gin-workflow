@@ -505,23 +505,27 @@ def _member_on(epic: Mapping[str, Any], milestone_id: str, day: date) -> bool:
 
 
 def scope_on(milestone_id: str, beads: Beads, day: date, today: date) -> list[Mapping[str, Any]]:
-    """The epics in `milestone_id` on `day` that were not yet closed then. For a past `day` an epic closed on
-    or after it counts; today's open epics are the current children."""
+    """The epics in `milestone_id` on `day` that were not closed before it: an epic closed on or after `day`
+    counts whatever the day the command runs. Up to today the members are the current children; for a past
+    `day` they are read from the `milestone_moves`."""
     scope = []
     for epic in beads.values():
-        if epic.get("issue_type") != "epic" or not _member_on(epic, milestone_id, day):
+        if epic.get("issue_type") != "epic":
             continue
-        ended = _day(epic.get("closed_at"))
-        if epic.get("status") == "closed" and not (day < today and ended is not None and ended >= day):
+        if epic.get("status") == "closed" and ((ended := _day(epic.get("closed_at"))) is None or ended < day):
             continue
-        scope.append(epic)
+        if (epic.get("parent") == milestone_id) if day >= today else _member_on(epic, milestone_id, day):
+            scope.append(epic)
     return scope
 
 
 def moved_out(milestone: Mapping[str, Any], beads: Beads) -> list[tuple[Mapping[str, Any], str | None]]:
-    """The epics that left `milestone` after its kick-off (any time without one) and are not its children now,
+    """The epics that left `milestone` after its kick-off (any time, for a closed milestone without one) and are
+    not its children now,
     each with the milestone it went to (None when it went to none), by id."""
     kickoff = _day(_meta(milestone).get("kickoff"))
+    if kickoff is None and milestone.get("status") != "closed":
+        return []
     found = []
     for epic in sorted(beads.values(), key=lambda bead: bead["id"]):
         if epic.get("issue_type") != "epic" or epic.get("parent") == milestone["id"]:
@@ -545,7 +549,8 @@ def velocity(milestone: Mapping[str, Any], beads: Beads, today: date) -> dict[st
     pace = round(sum(d for _, d in measured) / sum(p for p, _ in measured), 2) if measured else None
     kickoff = _day(meta.get("kickoff"))
     added = sum(points_of(epic) or 0 for epic in epics
-                if kickoff is not None and _moved_in_after(epic, milestone["id"], kickoff))
+                if kickoff is not None and _moved_in_after(epic, milestone["id"], kickoff)
+                and not _member_on(epic, milestone["id"], kickoff))
     spilled = [epic for epic, _ in moved_out(milestone, beads)]
     return {"committed_points": committed, "completed_points": completed, "added_points": added,
             "spilled_points": sum(points_of(epic) or 0 for epic in spilled),

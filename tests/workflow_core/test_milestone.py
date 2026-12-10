@@ -996,6 +996,29 @@ class SpilloverTests(unittest.TestCase):
         self.assertEqual([], ids("2026-11-21"))  # A closed before this day, the rest moved out
         self.assertEqual([], sorted(e["id"] for e in milestone.scope_on("m1", beads, later, later)))  # today: open children
 
+    def test_a_milestone_without_kickoff_has_spillover_only_once_closed(self):
+        for status, expected in (("open", []), ("closed", ["B"])):
+            beads = world(milestone_bead(status=status), milestone_bead("m2"),
+                          bead("B", parent="m2", meta={"points": 5, **trace(("m1", "m2", "2026-11-10"))}))
+            self.assertEqual(expected, milestone.velocity(beads["m1"], beads, TODAY)["spilled_epics"], status)
+
+    def test_an_epic_closed_on_the_scope_day_counts_on_any_run_day(self):
+        beads = world(milestone_bead(), bead("A", status="closed", parent="m1", closed_at="2026-11-02T10:00:00Z"))
+        for run_day in (D("2026-11-02"), D("2026-11-09")):
+            self.assertEqual(["A"], [e["id"] for e in milestone.scope_on("m1", beads, D("2026-11-02"), run_day)])
+        self.assertEqual([], milestone.scope_on("m1", beads, D("2026-11-03"), D("2026-11-09")))
+
+    def test_an_epic_that_left_and_came_back_is_not_added(self):
+        moves = trace((None, "m1", "2026-10-01"), ("m1", "m2", "2026-11-05"), ("m2", "m1", "2026-11-06"))
+        beads = world(milestone_bead(kickoff="2026-11-02"), bead("A", parent="m1", meta={"points": 5, **moves}))
+        self.assertEqual(0, milestone.velocity(beads["m1"], beads, TODAY)["added_points"])
+
+    def test_scope_up_to_today_is_the_current_children_whatever_the_moves_say(self):
+        beads = world(milestone_bead(), milestone_bead("m2"), bead("A", parent="m2"))  # re-parented, no trace
+        today = D("2026-11-02")
+        self.assertEqual(["A"], [e["id"] for e in milestone.scope_on("m2", beads, today, today)])
+        self.assertEqual([], milestone.scope_on("m1", beads, today, today))
+
 
 if __name__ == "__main__":
     unittest.main()
