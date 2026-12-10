@@ -97,12 +97,17 @@ def _kind_source(target: Path) -> Path:
 
 
 # bd's message for an id no bead has: `Error fetching <id>: no issue found matching "<id>"` before bd 1.3,
-# `Issue <id> not found` since.
-_BD_NOT_FOUND = "no issue found matching"
+# `Issue <id> not found` on stderr and `no issues found matching the provided IDs` on stdout since.
+_BD_NOT_FOUND = ("no issue found matching", "no issues found matching")
 # bd's message in a project without a Beads database.
 _BD_NO_DATABASE = "no beads database found"
 # tasks.query_result's cause for any failing markdown query.
 _MARKDOWN_FAILED = "markdown task query failed"
+
+
+def bd_not_found(text: str, workflow_id: str) -> bool:
+    """Whether bd's output `text` says no bead has the id `workflow_id`, in the wording of any bd version."""
+    return f"Issue {workflow_id} not found" in text or any(phrase in text for phrase in _BD_NOT_FOUND)
 
 
 def _bead_labels(root: Path, workflow_id: str) -> tuple[list[str], str | None]:
@@ -118,7 +123,7 @@ def _bead_labels(root: Path, workflow_id: str) -> tuple[list[str], str | None]:
         if not isinstance(record, Mapping):
             return [], "unexpected show output"
         return list(record.get("labels") or ()), None
-    if (_BD_NOT_FOUND in cause or f"Issue {workflow_id} not found" in cause
+    if (bd_not_found(cause, workflow_id)
             or (_BD_NO_DATABASE in cause and team_for_repo(root) is None)):
         return [], None
     if cause == _MARKDOWN_FAILED and tasks.query_result(root, ["list", "--limit", "1"])[1] is None:

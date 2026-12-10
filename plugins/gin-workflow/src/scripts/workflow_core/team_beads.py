@@ -12,6 +12,7 @@ import sys
 from typing import Any, Mapping, Sequence
 
 from . import tasks, workspace, worktrees
+from .epic_kind import bd_not_found
 from .executables import tool
 from .prep import is_prep
 from .team import Area, Member, TeamConfig, TeamError, lead_plan, plan_tracks
@@ -917,9 +918,6 @@ def write_gate(root: Path, epic: str, gate: str, proof: Mapping[str, Any], *, ac
         raise TeamError(f"bd update {epic} --set-metadata gates failed: {completed.stderr.strip()}")
 
 
-_NOT_FOUND = "no issue found matching"  # bd's answer for an id no bead has, as in epic_kind
-
-
 def epic_for(root: Path, workflow_id: str, recorded: str, record: dict[str, Any] | None = None) -> str:
     """The bead that shares a workflow's gates: the bead's id when the workflow id names one, else the recorded
     epic, else the epic labelled workflow:<id>; "" when none exists. Raises TeamError when bd is unavailable.
@@ -932,7 +930,7 @@ def epic_for(root: Path, workflow_id: str, recorded: str, record: dict[str, Any]
         if record is not None and isinstance(row, dict):
             record.update(row)
         return str(row.get("id") or workflow_id) if isinstance(row, dict) else workflow_id
-    if record is not None and _NOT_FOUND in (shown.stderr or "") + (shown.stdout or ""):
+    if record is not None and bd_not_found((shown.stderr or "") + (shown.stdout or ""), workflow_id):
         record["labels"] = []
     if recorded:
         return recorded
