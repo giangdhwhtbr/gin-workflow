@@ -883,35 +883,53 @@ class TestPendingAndOptions(ShipCheckCase):
                          [item["line"] for item in payload["options"]])
         self.assertEqual("skipped", self.step(payload, "pull request")["status"])
 
-    def _merged_pr(self, head):
-        git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
-        url = "https://github.com/org/app/pull/7"
-        found = team_host.PrInfo(url, "merged", True, "m" * 40, "", "", (), ())
-        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
-                mock.patch("workflow_core.team_host.fetch_pr", return_value=replace(found, head_sha=head)):
+    URL = "https://github.com/org/app/pull/7"
+
+    def _merged_pr(self, head=None, *, merge=None, fetch_error=None):
+        """The step of `ship check` for a merged pull request of `feat/login`: its merge commit, and the head the
+        host reports (`head`, or an error). The branch is one commit past the head of an older, merged pull request."""
+        if not git(self.root, "remote").strip():
+            git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
+        older = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "commit", "--allow-empty", "-q", "-m", "later work")
+        tip = git(self.root, "rev-parse", "HEAD").strip()
+        found = team_host.PrInfo(self.URL, "merged", True, (merge or "m" * 40).replace("TIP", tip), "", "", (), ())
+        head = {"OLDER": older, "TIP": tip}.get(head, head)
+        fetch = {"side_effect": fetch_error} if fetch_error else {"return_value": replace(found, head_sha=head)}
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found) as asked, \
+                mock.patch("workflow_core.team_host.fetch_pr", **fetch):
             _, payload = self.check_json()
-        return url, self.step(payload, "pull request")
+        asked.assert_called_once_with("github", "feat/login", self.root)
+        return older, self.step(payload, "pull request")
 
     def test_pull_request_merged_with_older_head_is_stale(self):
-        url, step = self._merged_pr("a" * 40)
+        older, step = self._merged_pr("OLDER")
         self.assertEqual("", step["next"])
-        self.assertEqual(f"none for feat/login with its current head; {url} (merged) has an older head {'a' * 12}",
+        self.assertEqual(f"none for feat/login with its current head; {self.URL} (merged) has an older head "
+                         f"{older[:12]}", step["detail"])
+
+    def test_pull_request_merged_without_head_is_stale(self):
+        _, step = self._merged_pr("")
+        self.assertEqual("", step["next"])
+        self.assertEqual(f"none for feat/login with its current head; {self.URL} (merged) has no head commit",
                          step["detail"])
 
     def test_pull_request_merged_with_the_branch_head_names_close(self):
-        head = git(self.root, "rev-parse", "HEAD").strip()
-        url, step = self._merged_pr(head)
-        self.assertEqual((f"{url} (merged)", f"gin ship close --evidence {url}"), (step["detail"], step["next"]))
+        _, step = self._merged_pr("TIP")
+        self.assertEqual((f"{self.URL} (merged)", f"gin ship close --evidence {self.URL}"),
+                         (step["detail"], step["next"]))
+
+    def test_pull_request_merge_commit_with_the_tip_names_close(self):
+        _, step = self._merged_pr("OLDER", merge="TIP")
+        self.assertEqual((f"{self.URL} (merged)", f"gin ship close --evidence {self.URL}"),
+                         (step["detail"], step["next"]))
 
     def test_pull_request_head_unreadable_is_skipped(self):
-        git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
-        found = team_host.PrInfo("https://github.com/org/app/pull/7", "merged", True, "m" * 40, "", "", (), ())
-        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found), \
-                mock.patch("workflow_core.team_host.fetch_pr", side_effect=team_host.HostUnavailable("boom")):
-            _, payload = self.check_json()
-        step = self.step(payload, "pull request")
-        self.assertEqual(("skipped", ""), (step["status"], step["next"]))
-        self.assertIn("boom", step["detail"])
+        for error in (team_host.HostUnavailable("boom"), ValueError("boom")):
+            with self.subTest(error=type(error).__name__):
+                _, step = self._merged_pr(fetch_error=error)
+                self.assertEqual(("skipped", ""), (step["status"], step["next"]))
+                self.assertIn("boom", step["detail"])
 
     def test_pull_request_host_unavailable_is_skipped(self):
         git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
