@@ -131,7 +131,10 @@ def dispatch(
         / f"{workflow_id}.yaml"
     )
     if not manifest_path.is_file():
-        return {"status": "error", "message": f"manifest not found: {manifest_path}"}, 2
+        return {"status": "error", "message": (
+            f"manifest not found: {manifest_path}; route the work first with "
+            f"gin routes resolve --workflow-id {workflow_id} --tracks <file>"
+        )}, 2
 
     yaml = require_yaml()
     lock_path = manifest_path.with_name(f".{manifest_path.name}.lock")

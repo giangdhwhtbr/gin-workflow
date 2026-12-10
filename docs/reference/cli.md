@@ -511,6 +511,8 @@ gin routes dispatch --workflow-id ID --task-id ID [--escalate REASON] [--reposit
 
 Both actions always print JSON; `--json` is accepted and changes nothing.
 
+When the assignment manifest is missing, `dispatch` exits 2 and its message names `gin routes resolve --workflow-id ID --tracks <file>`, which writes the manifest. A standalone bead needs this before dispatch.
+
 `resolve` resolves execution routes for plan tracks. `FILE` is a JSON list of tracks, each `{"task_id", "provider_role", "model", "effort"}`, where `model` and `effort` come from the main harness's [catalog](config.md#models) and `effort` is left out or `null` when the catalog lists no efforts. Every track goes to the main harness at its model and effort. It prints `{"workflow_id", "main_harness", "routes", "diagnostics", "warnings", "manifest"}`. `warnings` names the strongest model when two or more tracks all route to the last model of a catalog with two or more models; the exit code does not change. On success, it writes the assignment manifest to `.agent-workflow/runtime/assignments/<workflow-id>.yaml`: per track, `requested` (role, model, effort), `resolved`, `fallback`, and `escalations`.
 
 `resolve` writes nothing, lists every diagnostic, and exits 2 when the workflow id is unsafe or any track has one of these problems:

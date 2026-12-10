@@ -12,7 +12,7 @@ allowed-tools: Bash(gin stage *)
 # Execute
 
 ## 1. Select and review
-1. Require `orchestration_ready`. For a standalone bead, claim it first (`gin task update <bead> --claim`; with Beads, `record` sets it `in_progress` and a later claim is refused). Then record it as its own epic: `gin record orchestration-ready --workflow-id <bead> --epic <bead> --evidence <bead> --actor <id>`. An epic labelled `roadmap` with no confirmed spec: refuse and recommend `/discuss <epic-id>`; never record it as its own epic.
+1. Require `orchestration_ready`. For a standalone bead, claim it first (`gin task update <bead> --claim`; with Beads, `record` sets it `in_progress` and a later claim is refused). Then record it as its own epic: `gin record orchestration-ready --workflow-id <bead> --epic <bead> --evidence <bead> --actor <id>`, then route it with `gin routes resolve` before dispatch. An epic labelled `roadmap` with no confirmed spec: refuse and recommend `/discuss <epic-id>`; never record it as its own epic.
 2. Resume first: `gin task list --parent <epic> --status in_progress --exclude-label prep`; if empty, use `task ready --exclude-label prep`. Claim with `task update <id> --claim`. A bead labelled `prep` is pre-discuss work, not a track: refuse it.
 3. Resolve file scope and validation intent from the plan track, or from the task description and acceptance criteria for a standalone unit. Review critically and raise concerns before starting.
 4. Worktree (`worktrees` skill): one per track for `project.worktree: always`, or `parallel` with a parallel execution strategy, and always when the brief's mode rules ask for one. Otherwise commit on `feat/<topic>` (a standalone bead: `feat/<bead-id>` from the base) in the current checkout.
