@@ -83,6 +83,22 @@ class ExecutablesTests(unittest.TestCase):
             clear_cache()
             self.assertIsNone(tool("bd", self.root))
 
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit")
+    def test_doctor_reports_a_bd_older_than_gin_needs(self):
+        bd = self.bin / "bd"
+        write_local(self.root, {"bd": str(bd)})
+
+        def doctor_actions(version_line: str, *, require_bd: bool = True) -> list[str]:
+            bd.write_text(f"#!/bin/sh\necho '{version_line}'\n", encoding="utf-8")
+            bd.chmod(0o755)
+            return executables.doctor_report(self.root, require_bd=require_bd)[2]
+
+        older = "bd: 1.3.1 is older than the 1.3.4 gin needs; update Beads"
+        self.assertIn(older, doctor_actions("bd version 1.3.1 (9f0e1a2)"))
+        self.assertNotIn(older, doctor_actions("bd version 1.3.1 (9f0e1a2)", require_bd=False))
+        for current in ("bd version 1.3.4 (7ef2fd05e)", "bd version 1.10.0 (abc1234)", "not a version"):
+            self.assertFalse([a for a in doctor_actions(current) if a.startswith("bd:")], current)
+
 
 if __name__ == "__main__":
     unittest.main()
