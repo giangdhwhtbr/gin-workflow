@@ -100,10 +100,14 @@ def _output(argv: list[str], timeout: float = 30) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def version_of(executable: str, name: str, timeout: float = 30) -> str | None:
-    """The version `<executable> --version` prints as `<name> X.Y.Z`; None when it fails or outlasts `timeout`."""
+def version_of(executable: str, name: str, timeout: float = 30, *, trailing: bool = False) -> str | None:
+    """The version `<executable> --version` prints as `<name> X.Y.Z`; None when it fails or outlasts `timeout`.
+
+    With `trailing`, also `<name> version X.Y.Z <more>`, the shape bd prints."""
     out = _output([executable, "--version"], timeout)
     parts = out.split() if out else []
+    if trailing and len(parts) > 2 and parts[0] == name:
+        return parts[2] if parts[1] == "version" else parts[1]
     return parts[1] if len(parts) == 2 and parts[0] == name else None
 
 

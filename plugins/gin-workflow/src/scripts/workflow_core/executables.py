@@ -10,8 +10,10 @@ from typing import Any, Iterable, Mapping
 from .atomic import atomic_write_text
 from .checkout import main_checkout
 from .configuration import require_yaml
+from .version_pin import PinError, parse, version_of
 
 KNOWN_TOOLS = ("git", "bd", "gh", "glab", "gt", "aws", "npm", "npx", "gin", "codegraph")
+MIN_BD = "1.3.4"  # the oldest Beads gin supports: team claims need `--force` and a complete that closes
 LOCAL_FILE = ".agent-workflow/executables.local.yaml"
 
 
@@ -103,4 +105,13 @@ def doctor_report(root: Path, *, require_bd: bool) -> tuple[bool, dict[str, Any]
         actions.append("git: not found; install git")
     if require_bd and "bd" in missing:
         actions.append("bd: not found; install Beads or set providers.task_tracking=markdown")
+    elif require_bd:
+        found = version_of(tool("bd", base), "bd", timeout=10, trailing=True)
+        try:
+            if found is None:
+                actions.append("bd: cannot read the version from `bd --version`; gin needs " + MIN_BD + " or later")
+            elif parse(found) < parse(MIN_BD):
+                actions.append(f"bd: {found} is older than the {MIN_BD} gin needs; update Beads")
+        except PinError:
+            actions.append(f"bd: cannot read the version {found!r}; gin needs {MIN_BD} or later")
     return not (stale or problems), details, actions
