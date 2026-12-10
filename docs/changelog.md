@@ -60,6 +60,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `gin record requirement-confirmed` in team mode reads the change at the spec pull request's merge commit, so a checkout on another branch still pins the requirement hashes. Without a change of the epic it prints a warning. A later record with the same evidence adds a missing list and never removes a recorded one ([#47](https://github.com/giangdhwhtbr/gin-workflow/issues/47)).
 - `gin-qa cases bug` files a case with `Priority: critical` as a P0 bug, and `gin-qa cases due` includes critical cases in the `high` and `high+medium` regression levels ([#44](https://github.com/giangdhwhtbr/gin-workflow/issues/44)).
 - `gin specs reqs --change <epic>` finds the change after `gin specs archive`: it looks in `docs/changes/archive/` for `<YYYY-MM-DD>-<epic>[-*]` and returns the current living block of each requirement of the archived delta, with `change` set to the archived folder. `gin-qa cases due`, `plan`, and `check --change` keep the per-epic scope after ship ([#43](https://github.com/giangdhwhtbr/gin-workflow/issues/43)).
+- `gin orchestrate --plan <change>/04-plan.lane-<lane>.md` in team mode with the SDD layout accepts the lane plan beside the change's `04-plan.md` instead of reporting `Plan: the SDD layout reads <change>/04-plan.md`, and gives the lane's track beads `--spec-id <change>` ([#53](https://github.com/giangdhwhtbr/gin-workflow/issues/53)).
 
 ## [3.5.4] - 2026-11-27
 

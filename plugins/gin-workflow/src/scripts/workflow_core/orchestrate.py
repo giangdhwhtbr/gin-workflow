@@ -381,16 +381,17 @@ def _workspace_findings(space: workspace.Workspace, path: Path, tracks: Sequence
     return findings
 
 
-def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Path,
-                  plan_path: str) -> tuple[str, list[str]]:
+def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Path, plan_path: str,
+                  team: bool) -> tuple[str, list[str]]:
     """The change folder name, which is each track bead's `--spec-id`, and the finding of a plan that is not the
-    change's `04-plan.md`. A change that cannot be found is a finding of the spec."""
+    change's `04-plan.md`; in team mode a lane plan's lead plan is compared instead. A change that cannot be found
+    is a finding of the spec."""
     try:
         change = find_change(root, cfg, workflow_id)
     except SpecsError:
         return "", []
     expected = change / CHANGE_FILES["plan"]
-    if path.resolve() != expected.resolve():
+    if (Path(lead_plan(path)) if team else path).resolve() != expected.resolve():
         return change.name, [f"Plan: the SDD layout reads {shown(root, expected)}, not {plan_path}"]
     return change.name, []
 
@@ -424,7 +425,7 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
         findings += _workspace_findings(space, path, doc.tracks, team is not None)
     cfg = sdd_config(config.to_dict())
     sdd = cfg["layout"] == "sdd"
-    spec_id, found = _sdd_findings(root, cfg, workflow_id, path, plan_path) if sdd else ("", [])
+    spec_id, found = _sdd_findings(root, cfg, workflow_id, path, plan_path, team is not None) if sdd else ("", [])
     findings += found
     lane, unplanned = None, ()
     if team is not None and (doc.tracks or doc.lanes):
