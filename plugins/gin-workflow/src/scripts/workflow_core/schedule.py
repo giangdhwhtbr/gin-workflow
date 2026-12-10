@@ -153,6 +153,8 @@ def _left_blockers(selection: execute.Selection) -> list[str]:
 def _bead_group(snapshot: Snapshot, bead: str) -> tuple[str, str, str | None]:
     if _unanswered(snapshot, bead):
         return "needs_you", "has an unanswered question", f'gin task comment {bead} "[gin answer] {bead}: <answer>"'
+    if HUMAN_GATE in _labels(snapshot.beads[bead]):
+        return "needs_you", "human_gate", f"/gin:execute {bead}"
     if bead in snapshot.runnable_beads:
         return "unattended", "ready", None
     blockers = _open_blockers(snapshot, snapshot.beads[bead])

@@ -577,7 +577,7 @@ An item is an epic, or a standalone bead: a bead with a description or acceptanc
 
 1. `blocked`: labelled `schedule:blocked`.
 2. `queued`: labelled `schedule:queued`.
-3. `needs_you`: an epic missing a gate (`needs a spec`, `needs a plan`, `needs orchestration`), with a track that needs you or a team lane problem, or with every track closed; or a bead with an unanswered `[gin question]`. Each item carries the command that resumes it in `next`.
+3. `needs_you`: an epic missing a gate (`needs a spec`, `needs a plan`, `needs orchestration`), with a track that needs you or a team lane problem, or with every track closed; or a bead with an unanswered `[gin question]` or the `human-gate` label (reason `human_gate`). Each item carries the command that resumes it in `next`.
 4. `unattended`: an orchestrated epic with at least one track `gin execute prepare` would take, or a ready bead.
 5. `waiting`: everything else, such as an epic whose tracks wait on open beads.
 

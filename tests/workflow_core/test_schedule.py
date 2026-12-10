@@ -84,6 +84,12 @@ class ClassifyTests(unittest.TestCase):
         needs = {item.id: item for item in schedule.classify(fixture())["needs_you"]}
         self.assertEqual('gin task comment asked "[gin answer] asked: <answer>"', needs["asked"].next)
 
+    def test_bead_with_human_gate_needs_you_with_execute(self):
+        groups = schedule.classify(snap([row("hg", labels=("human-gate",))], runnable={"hg"}))
+        self.assertEqual([], groups["unattended"])
+        item = groups["needs_you"][0]
+        self.assertEqual(("hg", "human_gate", "/gin:execute hg"), (item.id, item.reason, item.next))
+
     def test_every_open_item_is_in_exactly_one_group(self):
         groups = schedule.classify(fixture())
         placed = [bead for items in groups.values() for bead in ids(items)]
@@ -111,6 +117,11 @@ class AddTests(unittest.TestCase):
         self.assertEqual({"gate", "waits", "nope", "q"}, set(refused))
         self.assertEqual("unknown id", refused["nope"])
         self.assertIn("blocker", refused["waits"])
+
+    def test_add_refuses_a_bead_with_human_gate(self):
+        accepted, refused = schedule.check_add(snap([row("hg", labels=("human-gate",))], runnable={"hg"}), ["hg"])
+        self.assertEqual([], accepted)
+        self.assertEqual("human_gate", refused["hg"])
 
     def test_add_takes_back_a_blocked_bead_after_its_answer(self):
         rows = [row("a", labels=(BLOCKED,)), row("e", epic=True, labels=(BLOCKED,))]
