@@ -179,7 +179,9 @@ class GoalTests(unittest.TestCase):
         line = schedule.goal_line(snapshot, schedule.show(snapshot))
         self.assertEqual(
             "/goal `gin schedule show --format json` shows an empty `order`. Work through that order first to last, "
-            "one item at a time, each with `/gin:execute --scheduled <workflow_id>`: `wf-e` (e), `b` (b).", line)
+            "one item at a time, each with `/gin:execute --scheduled <workflow_id>`: `wf-e` (e), `b` (b). "
+            "An item blocked with `gin schedule block` leaves `order` and counts as handled: the goal is met once "
+            "`order` is empty, without asking anyone.", line)
 
     def test_goal_line_empty_queue(self):
         snapshot = snap([row("a")], runnable={"a"})

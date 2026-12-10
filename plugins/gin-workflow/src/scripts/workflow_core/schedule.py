@@ -286,7 +286,9 @@ def goal_line(snapshot: Snapshot, shown: Show) -> str:
     if shown.order:
         names = ", ".join(f"`{item.workflow_id}` ({item.id})" for item in shown.order)
         return ("/goal `gin schedule show --format json` shows an empty `order`. Work through that order first to "
-                "last, one item at a time, each with `/gin:execute --scheduled <workflow_id>`: " + names + ".")
+                "last, one item at a time, each with `/gin:execute --scheduled <workflow_id>`: " + names + ". "
+                "An item blocked with `gin schedule block` leaves `order` and counts as handled: the goal is met once "
+                "`order` is empty, without asking anyone.")
     if not shown.waiting and not shown.stale:
         return "No goal: the schedule is empty."
     parts = [f"{item.id} ({item.reason})" for item in [*shown.waiting, *shown.stale]]
