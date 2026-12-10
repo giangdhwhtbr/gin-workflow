@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -140,6 +142,27 @@ class TestFullRun(RunCase):
         record = run_json(self.root, payload)
         self.assertEqual((None, ["new"]), (record["exits"]["new"], record["timed_out"]))
         self.assertEqual("blocked", result_of(self.root, "TC-AUTH-001"))
+
+    @unittest.skipIf(os.name == "nt", "reads the child pid with os.kill")
+    def test_a_timed_out_command_leaves_no_child_running(self):
+        seed(self.root, self.bin, "C01", legacy=False)
+        pid_file = Path(self.root) / "child.pid"
+        body = ("#!/usr/bin/env python3\nimport subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                f"open({str(pid_file)!r}, 'w').write(str(child.pid))\ntime.sleep(30)\n")
+        python_stub(self.bin, "slow-system", body)
+        write(self.root, "qa/guidelines.md", (GUIDELINES + LEGACY_LINES).replace("echo-system new", "slow-system"))
+        with mock.patch.object(parity, "TIMEOUT_SECONDS", 2):
+            self.run_parity(expect=1, inprocess=True)
+        pid = int(pid_file.read_text())
+        for _ in range(50):  # init may need a moment to reap the killed orphan
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        os.kill(pid, 9)
+        self.fail("the child of a timed-out command is still running")
 
     def test_stale_entries_are_not_run(self):
         pin = parity_case(self.root, self.bin, "TC-AUTH-001", "Sign in")

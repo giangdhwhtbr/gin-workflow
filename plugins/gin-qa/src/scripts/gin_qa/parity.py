@@ -5,11 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import posixpath
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from typing import Any, Sequence
@@ -329,20 +331,38 @@ def _new_run_folder(root: Path, eff: Effective, capability: str, kind: str) -> s
             shown, number = posixpath.join(base, f"{stamp}-{number}"), number + 1
 
 
+def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
+    """Kills the command and everything it started, so nothing keeps the checkout busy."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:  # the group already exited
+        pass
+
+
 def _execute(root: Path, program: str, argv: list[str], side: str, record: dict[str, Any],
              findings: list[str]) -> None:
-    """Runs one side without a shell; its stdout goes to stderr. Exit, timeout, and failure go to `record`."""
+    """Runs one side without a shell; its stdout goes to stderr. Exit, timeout, and failure go to `record`.
+
+    A timeout kills the whole process tree and waits for it before the timeout is recorded."""
     try:
-        record["exits"][side] = subprocess.run([program, *argv[1:]], cwd=root, stdout=sys.stderr,
-                                               timeout=TIMEOUT_SECONDS).returncode
-    except subprocess.TimeoutExpired:
-        record["timed_out"].append(side)
-        findings.append(f"{side}: timed out after {TIMEOUT_SECONDS} seconds")
+        with subprocess.Popen([program, *argv[1:]], cwd=root, stdout=sys.stderr,
+                              start_new_session=os.name != "nt") as proc:
+            try:
+                record["exits"][side] = proc.wait(timeout=TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                proc.wait()
+                record["timed_out"].append(side)
+                findings.append(f"{side}: timed out after {TIMEOUT_SECONDS} seconds")
+                return
     except OSError as error:
         findings.append(f"{side}: {error}")
-    else:
-        if record["exits"][side]:
-            findings.append(f"{side}: exited {record['exits'][side]}")
+        return
+    if record["exits"][side]:
+        findings.append(f"{side}: exited {record['exits'][side]}")
 
 
 def _head(root: Path) -> str:
