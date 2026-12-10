@@ -106,7 +106,7 @@ def _runnable(snapshot: Snapshot, bead: str) -> bool:
     if _is_epic(row):
         selection = snapshot.selections.get(bead)
         return bool(selection and selection.tracks)
-    return bead in snapshot.runnable_beads and not _unanswered(snapshot, bead)
+    return bead in snapshot.runnable_beads and HUMAN_GATE not in _labels(row) and not _unanswered(snapshot, bead)
 
 
 def _item(snapshot: Snapshot, bead: str, reason: str, next_step: str | None = None) -> Item:

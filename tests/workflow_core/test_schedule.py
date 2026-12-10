@@ -123,6 +123,12 @@ class AddTests(unittest.TestCase):
         self.assertEqual([], accepted)
         self.assertEqual("human_gate", refused["hg"])
 
+    def test_add_refuses_a_blocked_bead_with_human_gate(self):
+        rows = [row("hg", labels=(BLOCKED, "human-gate"))]
+        accepted, refused = schedule.check_add(snap(rows, runnable={"hg"}), ["hg"])
+        self.assertEqual([], accepted)
+        self.assertIn("hg", refused)
+
     def test_add_takes_back_a_blocked_bead_after_its_answer(self):
         rows = [row("a", labels=(BLOCKED,)), row("e", epic=True, labels=(BLOCKED,))]
         asked = [{"text": "[gin question] a: why?"}]
