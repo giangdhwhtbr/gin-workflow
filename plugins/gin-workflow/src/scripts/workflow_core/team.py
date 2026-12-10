@@ -457,6 +457,8 @@ def check_plan(team: TeamConfig, path: Path, text: str | None = None) -> list[st
             if (other.repo or ".") != (first.repo or "."):
                 errors.append(f"lane {name}: tracks {first.number} and {other.number} are in different repositories")
     errors += _lane_findings(team, declared_lanes, tracks)
+    from .plan_reader import read_plan  # plan_reader imports this module
+    errors += read_plan(path, body).diagnostics
     listed: dict[str, list[int]] = {}
     for track in tracks:
         for item in track.files:

@@ -160,7 +160,7 @@ def _match(children: Sequence[Mapping[str, Any]], plan_path: str,
             warnings.append(f"{child['id']}: names Track {number}, which the plan no longer has")
             continue
         matched[number] = child
-        if child.get("title") != titles[number]:
+        if child.get("title") not in (titles[number], f"Track {number}: {titles[number]}"):  # 3.5.x prefixed the title
             warnings.append(f"Track {number}: {child['id']} is titled '{child.get('title')}'; "
                             f"the plan says '{titles[number]}'")
     return matched, warnings

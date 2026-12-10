@@ -2,6 +2,16 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [Unreleased]
+
+### Upgrade notes
+
+- Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings.
+
+### Fixed
+
+- `gin orchestrate` accepts a `Dependencies:` line such as `Tracks 1, 2` and no longer warns about a bead titled `Track N: <title>`. An item `external <path>#lane-<lane>` is a finding: declare it in the lead plan's `Depends on lanes:`.
+
 ## [3.6.0] - 2026-12-08
 
 ### Upgrade notes
