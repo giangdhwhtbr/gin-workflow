@@ -6,7 +6,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Upgrade notes
 
-- Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings.
+- Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings. In team mode they also reach `gin record plan-approved` and the `lane plan` step of `gin ship check`, which run the same check.
 
 ### Fixed
 

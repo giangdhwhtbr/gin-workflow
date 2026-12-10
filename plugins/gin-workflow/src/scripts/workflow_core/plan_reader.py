@@ -44,7 +44,7 @@ _QUOTED = re.compile(r"`([^`]*)`")
 _NOTE = re.compile(r"\s*\([^()]*\)\s*$")
 _TRACK_REFERENCE = re.compile(r"Track (\d+)")
 _ID_REFERENCE = re.compile(r"track-(\d+)")
-_LISTED = re.compile(r"(Tracks?\s+)?(\d+)")  # `Track 1`, `Tracks 1`, or a bare `2` after a first item
+_LISTED = re.compile(r"(Tracks?\s+)?(\d+)", re.IGNORECASE)  # `Track 1`, `Tracks 1`, or a bare `2` after a first item
 _EXTERNAL = re.compile(r"external\s+`?[^`\s]*#lane-\S+?`?", re.IGNORECASE)
 _PARENTHESIZED = re.compile(r"\([^()]*\)")
 _OTHER_FIELD = re.compile(r"\*\*[A-Z][^*]*(?:\*\*:|:\*\*)")  # `**Provider role**:` or `**Provider role:**`
@@ -78,7 +78,7 @@ def _dependencies(value: str, number: int) -> tuple[tuple[int, ...], str | None]
         return tuple(int(match.group(1)) for match in found), None
     numbers: list[int] = []
     # a note in parentheses may follow any item and may hold commas; `,` and `;` separate items
-    for position, item in enumerate(re.split(r"[,;]", _PARENTHESIZED.sub("", value.strip().rstrip(".")))):
+    for position, item in enumerate(re.split(r"[,;]", _unquoted(_PARENTHESIZED.sub("", value.strip().rstrip(".")).strip()))):
         item = _unquoted(item.strip())
         if _EXTERNAL.fullmatch(item):
             return (), (f"Track {number}: Dependencies names a lane of another plan ('{item}'); "

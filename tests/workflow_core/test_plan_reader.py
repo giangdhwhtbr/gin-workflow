@@ -65,6 +65,8 @@ class DependenciesTests(unittest.TestCase):
             "- **Dependencies**: `Track 1`": (1,),
             "- **Dependencies**: Track 1, Track 3": (1, 3),
             "- **Dependencies**: Tracks 1, 3": (1, 3),
+            "- **Dependencies**: tracks 1, 3": (1, 3),
+            "- **Dependencies**: `Track 1, Track 3`": (1, 3),
             "- **Dependencies**: Track 1, 3": (1, 3),
             "- **Dependencies**: Track 3; Track 1 (lane `contracts`: the merged contract, a, b)": (3, 1),
             "- **Dependencies**: Track 1 (first), Track 3 (second)": (1, 3),
