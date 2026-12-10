@@ -53,6 +53,6 @@ Read this in team mode. A lane is the tracks of one plan that one member does in
 
 - With a lane plan, run `gin team check-plan <lane plan>` before the PR; it must exit 0, so stop while a question marked for the lane has no `Decision:`.
 - Deliver the closed tracks of the lane that no merged PR lists yet; each needs its review approved or waived. Open tracks stay for a later PR of the same lane.
-- Fill the generated PR template: `Plan:` with the plan path (the lane plan path for its tracks), `Tracks:` with every delivered track number (`gin team deps` and `gin team complete` read both), `Beads:`, and one line per track under `## Tracks`.
+- `gin ship pr` writes the PR body for a lane: `Plan:` with the plan path (the lane plan path for its tracks), `Tracks:` with every delivered track number (`gin team deps` and `gin team complete` read both), `Beads:`, and one line per track under `## Tracks`. It refuses when the delivered tracks name several plans.
 - A fix the PR reviewer asks for is committed on the lane branch and pushed. With `project.review_ledger: true`, first reopen the last approved track and have it reviewed again.
-- After the merge, when the lane has no open track, run `gin worktree cleanup <epic>-<lane>` from the main checkout (in a workspace, `gin worktree cleanup --repository <repo> <epic>-<lane>` from the parent).
+- `gin ship close` removes the lane worktree when the lane has no open track. When it runs inside that worktree, it leaves it and prints the `gin worktree cleanup` command to run from the main checkout.
