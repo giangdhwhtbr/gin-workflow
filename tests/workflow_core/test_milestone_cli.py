@@ -139,8 +139,10 @@ class MilestoneCliTests(unittest.TestCase):
             "preview": False, "today": "2026-10-29", "lanes": 1, "away": {}, "integration": None, "deadline": None,
             "finish": "2026-11-06", "overflow_days": 2,
             "days_per_point": {"value": 1.0, "measured_epics": 0, "assumed": True},
-            "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "say_do": None,
-                         "days_per_point": None, "planned_days_per_point": None, "accuracy": None},
+            "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "spilled_points": 0,
+                         "spilled_epics": [], "say_do": None, "days_per_point": None,
+                         "planned_days_per_point": None, "accuracy": None},
+            "moved_out": [],
             "epics": [
                 {"id": "t-a", "title": "A", "status": "open", "estimate_days": 3, "remaining_days": 3,
                  "assumed_days": None, "points": None, "points_reason": None, "estimate_source": "days",
@@ -244,8 +246,9 @@ class MilestoneCliTests(unittest.TestCase):
             "days_per_point": {"value": 1.0, "measured_epics": 0, "assumed": True},
             "milestones": [{"id": "t-m1", "title": "M1", "status": "planned", "start": "2026-11-02",
                             "end": "2026-11-04", "kickoff": None, "lanes": 1, "finish": "2026-11-06",
-                            "epics": {"total": 2, "closed": 0}, "warnings": 3, "error": None,
-                            "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "say_do": None,
+                            "epics": {"total": 2, "closed": 0, "moved_out": 0}, "warnings": 3, "error": None,
+                            "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0,
+                                         "spilled_points": 0, "spilled_epics": [], "say_do": None,
                          "days_per_point": None, "planned_days_per_point": None, "accuracy": None}}]}, json.loads(out))
 
     def test_req_009_preview_does_not_write(self):
@@ -539,6 +542,53 @@ class MilestoneCliTests(unittest.TestCase):
         self.bd("close", "t-ac")
         self.bd("close", "t-mc")
         self.refused("kickstart", "t-mc")
+
+    def spill_seed(self):
+        self.seed_writes()
+        for n in (1, 2, 3):
+            self.epic(f"t-e{n}", f"E{n}", "t-m1")
+        for epic in ("t-a", "t-e1", "t-e2", "t-e3"):
+            self.bd("update", epic, "--add-label", "roadmap")
+
+    def test_closed_milestone_keeps_its_spillover_and_recommits(self):  # gin-workflow-59tb
+        self.spill_seed()
+        code, _, err = self.run_cli("kickstart", "t-m1", "--date", "2026-10-20")
+        self.assertEqual(0, code, err)
+        self.assertIn("no points on t-a, t-e1, t-e2, t-e3", err)
+        for epic in ("t-a", "t-e1", "t-e2", "t-e3"):
+            self.assertEqual(0, (r := self.run_points(epic, "5", "--reason", "x", "--stage", "close"))[0], r)
+        self.bd("close", "t-a")
+        self.bd("close", "t-e1")
+        self.assertEqual(0, self.run_cli("move", "t-e2", "t-e3", "--to", "t-m2")[0])
+        self.assertEqual(0, self.run_cli("close", "t-m1", "--reason", "x")[0])
+        listed = {e["id"]: e for e in json.loads(self.run_cli("list", "--all", "--json")[1])["milestones"]}
+        self.assertEqual({"total": 4, "closed": 2, "moved_out": 2}, listed["t-m1"]["epics"])
+        shown = json.loads(self.run_cli("show", "t-m1", "--json")[1])
+        self.assertEqual([("t-e2", "t-m2"), ("t-e3", "t-m2")], [(r["id"], r["moved_out_to"]) for r in shown["moved_out"]])
+        self.assertEqual((0, 10, ["t-e2", "t-e3"]), (shown["velocity"]["committed_points"],
+                         shown["velocity"]["spilled_points"], shown["velocity"]["spilled_epics"]))
+        code, out, err = self.run_cli("kickstart", "t-m1", "--recommit")
+        self.assertEqual(0, code, err)
+        self.assertEqual("20", str(self.metadata("t-m1")["committed_points"]))
+        self.assertIn("0 -> 20", self.bd("comments", "t-m1"))
+        shown = json.loads(self.run_cli("show", "t-m1", "--json")[1])
+        self.assertEqual(0.5, shown["velocity"]["say_do"])
+
+    def test_recommit_refuses_a_milestone_without_kickoff_and_a_date(self):
+        self.spill_seed()
+        self.assertIn("no kickoff", self.refused("kickstart", "t-m1", "--recommit"))
+        self.run_cli("kickstart", "t-m1", "--date", "2026-10-20")
+        self.assertIn("drop --date", self.refused("kickstart", "t-m1", "--recommit", "--date", "2026-10-21"))
+
+    def test_past_date_kickstart_includes_epics_closed_after_it(self):
+        self.spill_seed()
+        for epic in ("t-a", "t-e1"):
+            self.run_points(epic, "5", "--reason", "x")
+        self.bd("close", "t-e1")
+        self.assertEqual(0, self.run_cli("kickstart", "t-m1", "--date", "2026-10-20")[0])
+        self.assertEqual("10", str(self.metadata("t-m1")["committed_points"]))
+        self.assertEqual(0, self.run_cli("kickstart", "t-m1")[0])
+        self.assertEqual("5", str(self.metadata("t-m1")["committed_points"]))
 
     def test_req_005_move(self):
         self.seed_writes()

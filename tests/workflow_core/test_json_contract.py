@@ -156,6 +156,8 @@ def milestone_payloads() -> dict[str, list]:
             case.bd("update", "t-b", "--add-label", "roadmap")
             case.bd("create", "Bug", "--id", "t-bug", "--type", "bug")
             case.bd("dep", "add", "t-bug", "t-a", "--type", "discovered-from")
+            case.epic("t-s", "Spilled", "t-m1")
+            assert case.run_cli("move", "t-s", "--to", "t-m2")[0] == 0  # moved out after the kickoff, so `moved_out` has a row
             return {"gin milestone list --json": [run("list", "--json")],
                     "gin milestone show --json": [run("show", "t-m1", "--json")]}
         finally:

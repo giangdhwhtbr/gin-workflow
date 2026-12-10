@@ -106,14 +106,17 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `milestones[].lanes` | số nguyên | Số epic chạy song song. |
 | `milestones[].finish` | chuỗi (ngày) hoặc null | Ngày epic cuối kết thúc; null khi không tính được lịch. |
 | `milestones[].epics` | object | Tiến độ epic. |
-| `milestones[].epics.total` | số nguyên | Số epic trong milestone. |
+| `milestones[].epics.total` | số nguyên | Số epic trong milestone; với milestone đã đóng, gồm cả epic đã chuyển ra sau kick-off. |
 | `milestones[].epics.closed` | số nguyên | Số epic đã đóng. |
+| `milestones[].epics.moved_out` | số nguyên | Số epic đã chuyển ra khỏi milestone sau kick-off. |
 | `milestones[].warnings` | số nguyên hoặc null | Số cảnh báo của các epic; null khi có `error`. |
 | `milestones[].error` | chuỗi hoặc null | Lý do lịch lỗi, như vòng phụ thuộc; ngược lại là null. |
 | `milestones[].velocity` | object | Các chỉ số velocity của milestone. |
 | `milestones[].velocity.committed_points` | số nguyên hoặc null | Số point cam kết lúc kick-off; null trước kick-off. |
 | `milestones[].velocity.completed_points` | số nguyên | Tổng point của các epic đã đóng có point. |
 | `milestones[].velocity.added_points` | số nguyên | Tổng point của các epic được chuyển vào sau kick-off. |
+| `milestones[].velocity.spilled_points` | số nguyên | Tổng point của các epic đã chuyển ra sau kick-off. |
+| `milestones[].velocity.spilled_epics` | mảng chuỗi | Id các epic đã chuyển ra sau kick-off. |
 | `milestones[].velocity.say_do` | số hoặc null | Điểm hoàn thành chia điểm cam kết, làm tròn 2 chữ số; null khi không có cam kết. |
 | `milestones[].velocity.days_per_point` | số hoặc null | Số ngày làm việc đo được trên mỗi point của các epic đã đóng; null khi chưa đo được. |
 | `milestones[].velocity.planned_days_per_point` | số hoặc null | Số ngày trên mỗi point ghi lúc kick-off; null khi không có. |
@@ -175,12 +178,20 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `velocity.committed_points` | số nguyên hoặc null | Số point cam kết lúc kick-off; null trước kick-off. |
 | `velocity.completed_points` | số nguyên | Tổng point của các epic đã đóng có point. |
 | `velocity.added_points` | số nguyên | Tổng point của các epic được chuyển vào sau kick-off. |
+| `velocity.spilled_points` | số nguyên | Tổng point của các epic đã chuyển ra sau kick-off. |
+| `velocity.spilled_epics` | mảng chuỗi | Id các epic đã chuyển ra sau kick-off. |
 | `velocity.say_do` | số hoặc null | Điểm hoàn thành chia điểm cam kết, làm tròn 2 chữ số; null khi không có cam kết. |
 | `velocity.days_per_point` | số hoặc null | Số ngày làm việc đo được trên mỗi point của các epic đã đóng; null khi chưa đo được. |
 | `velocity.planned_days_per_point` | số hoặc null | Số ngày trên mỗi point ghi lúc kick-off; null khi không có. |
 | `velocity.accuracy` | số hoặc null | Số ngày trên mỗi point theo kế hoạch chia số đo được; null khi thiếu một trong hai. |
 | `finish` | chuỗi (ngày) hoặc null | Ngày epic cuối kết thúc; null khi chưa xếp epic nào. |
 | `overflow_days` | số nguyên | Số ngày làm việc quá `end`. |
+| `moved_out` | mảng đối tượng | Các epic đã chuyển ra sau kick-off, theo id. |
+| `moved_out[].id` | chuỗi | Id bead của epic. |
+| `moved_out[].title` | chuỗi | Tiêu đề. |
+| `moved_out[].status` | chuỗi | Trạng thái bead. |
+| `moved_out[].points` | số nguyên hoặc null | Story point; null khi không có. |
+| `moved_out[].moved_out_to` | chuỗi hoặc null | Milestone nhận epic; null khi chuyển ra ngoài mọi milestone. |
 | `epics` | mảng của object | Các epic của milestone, theo ngày bắt đầu dự kiến. |
 | `epics[].id` | chuỗi | Id bead của epic. |
 | `epics[].title` | chuỗi | Tiêu đề. |

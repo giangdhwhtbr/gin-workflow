@@ -106,14 +106,17 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `milestones[].lanes` | integer | How many epics run in parallel. |
 | `milestones[].finish` | string (date) or null | When the last epic ends; null when no schedule could be computed. |
 | `milestones[].epics` | object | Epic progress. |
-| `milestones[].epics.total` | integer | Epics in the milestone. |
+| `milestones[].epics.total` | integer | Epics in the milestone; for a closed milestone also the epics moved out after kick-off. |
 | `milestones[].epics.closed` | integer | Closed epics. |
+| `milestones[].epics.moved_out` | integer | Epics moved out of the milestone after kick-off. |
 | `milestones[].warnings` | integer or null | The number of epic warnings; null when `error` is set. |
 | `milestones[].error` | string or null | Why the schedule failed, such as a dependency cycle; else null. |
 | `milestones[].velocity` | object | The velocity figures of the milestone. |
 | `milestones[].velocity.committed_points` | integer or null | Points committed at kick-off; null before kick-off. |
 | `milestones[].velocity.completed_points` | integer | Points of the closed epics that have points. |
 | `milestones[].velocity.added_points` | integer | Points of epics moved in after kick-off. |
+| `milestones[].velocity.spilled_points` | integer | Points of epics moved out after kick-off. |
+| `milestones[].velocity.spilled_epics` | array of strings | Ids of epics moved out after kick-off. |
 | `milestones[].velocity.say_do` | number or null | Completed over committed points, rounded to 2 places; null without a commitment. |
 | `milestones[].velocity.days_per_point` | number or null | Measured working days per point of the closed epics; null when none is measured. |
 | `milestones[].velocity.planned_days_per_point` | number or null | The days per point recorded at kick-off; null when none. |
@@ -175,12 +178,20 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `velocity.committed_points` | integer or null | Points committed at kick-off; null before kick-off. |
 | `velocity.completed_points` | integer | Points of the closed epics that have points. |
 | `velocity.added_points` | integer | Points of epics moved in after kick-off. |
+| `velocity.spilled_points` | integer | Points of epics moved out after kick-off. |
+| `velocity.spilled_epics` | array of strings | Ids of epics moved out after kick-off. |
 | `velocity.say_do` | number or null | Completed over committed points, rounded to 2 places; null without a commitment. |
 | `velocity.days_per_point` | number or null | Measured working days per point of the closed epics; null when none is measured. |
 | `velocity.planned_days_per_point` | number or null | The days per point recorded at kick-off; null when none. |
 | `velocity.accuracy` | number or null | Planned over measured days per point; null when either is missing. |
 | `finish` | string (date) or null | When the last epic ends; null without a placed epic. |
 | `overflow_days` | integer | Working days past `end`. |
+| `moved_out` | array of objects | Epics moved out after kick-off, by id. |
+| `moved_out[].id` | string | The epic bead id. |
+| `moved_out[].title` | string | The title. |
+| `moved_out[].status` | string | The bead status. |
+| `moved_out[].points` | integer or null | The story points; null when none. |
+| `moved_out[].moved_out_to` | string or null | The milestone it moved to; null when it moved to none. |
 | `epics` | array of objects | The epics of the milestone, by planned start. |
 | `epics[].id` | string | The epic bead id. |
 | `epics[].title` | string | The title. |

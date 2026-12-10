@@ -8,8 +8,13 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 - Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings. In team mode they also reach `gin record plan-approved` and the `lane plan` step of `gin ship check`, which run the same check.
 
+### Added
+
+- `gin milestone kickstart <id> --recommit` rebuilds the commitment of a milestone, closed ones included, from `milestone_moves` with the current points, and comments the old and new value ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
+
 ### Fixed
 
+- A closed milestone that moved epics out keeps them in its figures: `gin milestone list --json` reads 7/12 instead of 7/7 (`epics.moved_out`), `velocity` gains `spilled_points` and `spilled_epics`, and `show` lists `moved_out` with `moved_out_to`. `gin milestone kickstart` warns about open epics without points, and with a past `--date` builds the scope from `milestone_moves` on that date ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
 - `gin orchestrate` accepts a `Dependencies:` line such as `Tracks 1, 2` and no longer warns about a bead titled `Track N: <title>`. An item `external <path>#lane-<lane>` is a finding: declare it in the lead plan's `Depends on lanes:`.
 - `gin setup doctor` in a Beads project adds a `bd:` action when `bd --version` is older than 1.3.4 or cannot be read, instead of staying silent ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).
 - `gin prime` in team mode with a slow Beads no longer shows nearly every line as `unknown (timed out after 9s)` ([#56](https://github.com/giangdhwhtbr/gin-workflow/issues/56)). In team mode the kind reuses the workflow bead that `gin state` read, the memories run before the slow lane read, the pull-request call starts after the round instead of beside it, and a line that timed out or was never started names the command that fills it, such as `run bd memories`.

@@ -50,6 +50,7 @@ def _parser() -> argparse.ArgumentParser:
     item = sub.add_parser("kickstart", parents=[common])
     item.add_argument("id")
     item.add_argument("--date")
+    item.add_argument("--recommit", action="store_true")
     item = sub.add_parser("move", parents=[common])
     item.add_argument("epics", nargs="+")
     item.add_argument("--to", required=True)
@@ -303,14 +304,30 @@ def _update(root: Path, args: argparse.Namespace, beads: dict[str, dict[str, Any
 
 
 def _kickstart(root: Path, args: argparse.Namespace, beads: dict[str, dict[str, Any]], actor: str) -> tuple[str, str]:
-    milestone = _open(beads, args.id)
-    day = _date(args.date) if args.date else _today()
-    pace = _pace(root, _config(root), beads)
-    committed = sum(core.points_of(epic) or 0 for epic in core.epics_of(args.id, beads) if epic.get("status") != "closed")
+    milestone = _milestone(beads, args.id) if args.recommit else _open(beads, args.id)
     meta = milestone.get("metadata") if isinstance(milestone.get("metadata"), Mapping) else {}
-    if meta.get("committed_points") not in (None, "") and str(meta["committed_points"]) != str(committed):
-        print(f"warning: {args.id}: commitment changed from {meta['committed_points']} to {committed} points",
-              file=sys.stderr)
+    if args.recommit:
+        if args.date:
+            raise MilestoneError("--recommit uses the kickoff of the milestone; drop --date")
+        if not meta.get("kickoff"):
+            raise MilestoneError(f"{args.id} has no kickoff; run kickstart first")
+        day = _date(str(meta["kickoff"]))
+    else:
+        day = _date(args.date) if args.date else _today()
+    scope = core.scope_on(args.id, beads, day, _today())
+    committed = sum(core.points_of(epic) or 0 for epic in scope)
+    unscored = sorted(epic["id"] for epic in scope if core.points_of(epic) is None)
+    if unscored:
+        print(f"warning: {args.id}: no points on {', '.join(unscored)}; they commit 0 points", file=sys.stderr)
+    old = meta.get("committed_points")
+    if old not in (None, "") and str(old) != str(committed):
+        print(f"warning: {args.id}: commitment changed from {old} to {committed} points", file=sys.stderr)
+    if args.recommit:
+        _bd(root, ["update", args.id, "--set-metadata", f"committed_points={committed}"], actor)
+        _bd(root, ["comments", "add", args.id,
+                   f"[gin recommit] committed_points {old if old not in (None, '') else 'none'} -> {committed}"], actor)
+        return f"commitment of {args.id} reset to {committed} points", "commitment"
+    pace = _pace(root, _config(root), beads)
     _bd(root, ["update", args.id, "--set-metadata", f"kickoff={day.isoformat()}",
                "--set-metadata", f"committed_points={committed}",
                "--set-metadata", f"planned_days_per_point={pace.value}"], actor)

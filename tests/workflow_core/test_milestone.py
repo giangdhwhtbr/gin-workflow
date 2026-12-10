@@ -248,8 +248,10 @@ class PayloadTests(unittest.TestCase):
             "start": "2026-11-02", "end": "2026-12-18", "kickoff": None, "schedule_start": "2026-11-02",
             "preview": False, "today": "2026-10-29", "lanes": 1, "away": {}, "integration": None, "deadline": None, "finish": "2026-11-06", "overflow_days": 0,
             "days_per_point": {"value": 1.0, "measured_epics": 0, "assumed": True},
-            "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "say_do": None,
-                         "days_per_point": None, "planned_days_per_point": None, "accuracy": None},
+            "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "spilled_points": 0,
+                         "spilled_epics": [], "say_do": None, "days_per_point": None,
+                         "planned_days_per_point": None, "accuracy": None},
+            "moved_out": [],
             "epics": [{"id": "A", "title": "Alpha", "status": "open", "estimate_days": 5, "remaining_days": 5, "assumed_days": None,
                        "points": None, "points_reason": None, "estimate_source": "days", "actual_days": None,
                        "actual_days_per_point": None,
@@ -273,7 +275,7 @@ class PayloadTests(unittest.TestCase):
         payload = milestone.list_payload(world(*items), TODAY, False)
         self.assertEqual(1, payload["schema"])
         self.assertEqual(1, len(payload["milestones"]))
-        self.assertEqual({"total": 6, "closed": 0}, payload["milestones"][0]["epics"])
+        self.assertEqual({"total": 6, "closed": 0, "moved_out": 0}, payload["milestones"][0]["epics"])
         self.assertEqual(3, payload["unassigned_epics"])
         self.assertEqual("2026-10-29", payload["today"])
         self.assertEqual(1, payload["milestones"][0]["lanes"])
@@ -912,13 +914,14 @@ class VelocityTests(unittest.TestCase):
                       bead("D", parent="m1", meta={"points": 3, "milestone_moves": self.moved("2026-11-05T10:00:00Z")}),
                       bead("E", parent="m1", meta={"points": 5}))
         v = milestone.velocity(beads["m1"], beads, TODAY)
-        self.assertEqual({"committed_points": 20, "completed_points": 15, "added_points": 3, "say_do": 0.75,
-                          "days_per_point": 1.0, "planned_days_per_point": 1.5, "accuracy": 1.5}, v)
+        self.assertEqual({"committed_points": 20, "completed_points": 15, "added_points": 3, "spilled_points": 0,
+                          "spilled_epics": [], "say_do": 0.75, "days_per_point": 1.0, "planned_days_per_point": 1.5, "accuracy": 1.5}, v)
 
     def test_us4_nulls_before_kick_start(self):
         beads = world(milestone_bead(), bead("E", parent="m1", meta={"points": 5}))
-        self.assertEqual({"committed_points": None, "completed_points": 0, "added_points": 0, "say_do": None,
-                          "days_per_point": None, "planned_days_per_point": None, "accuracy": None},
+        self.assertEqual({"committed_points": None, "completed_points": 0, "added_points": 0, "spilled_points": 0,
+                          "spilled_epics": [], "say_do": None, "days_per_point": None,
+                          "planned_days_per_point": None, "accuracy": None},
                          milestone.velocity(beads["m1"], beads, TODAY))
 
     def test_zero_commitment_gives_no_say_do(self):
@@ -942,6 +945,56 @@ class VelocityTests(unittest.TestCase):
         superscript = milestone_bead(committed_points="²")
         self.assertEqual(["committed_points"], milestone.metadata_problems(superscript))
         self.assertIsNone(milestone.velocity(superscript, world(superscript), TODAY)["committed_points"])
+
+
+def trace(*moves):
+    return {"milestone_moves": json.dumps([{"from": a, "to": b, "at": f"{at}T10:00:00Z"} for a, b, at in moves])}
+
+
+class SpilloverTests(unittest.TestCase):
+    """gin-workflow-59tb: epics moved out after the kickoff stay in the figures of their milestone."""
+
+    def beads(self, status="closed"):
+        return world(
+            milestone_bead(status=status, kickoff="2026-11-02", committed_points="15"),
+            milestone_bead("m2", start="2026-12-01"),
+            bead("A", status="closed", parent="m1", meta={"points": 5}),
+            bead("B", parent="m2", meta={"points": 5, **trace((None, "m1", "2026-10-01"), ("m1", "m2", "2026-11-10"))}),
+            bead("C", parent="m2", meta={"points": 5, **trace(("m1", "m2", "2026-11-10"))}),
+            bead("D", parent="m2", meta={"points": 8, **trace((None, "m1", "2026-10-01"), ("m1", "m2", "2026-10-20"))}),
+            bead("E", parent=None, meta={"points": 3, **trace((None, "m1", "2026-11-05"), ("m1", None, "2026-11-06"))}))
+
+    def test_velocity_counts_epics_moved_out_after_kickoff(self):
+        beads = self.beads()
+        velocity = milestone.velocity(beads["m1"], beads, TODAY)
+        self.assertEqual((13, ["B", "C", "E"]), (velocity["spilled_points"], velocity["spilled_epics"]))
+
+    def test_a_closed_milestone_counts_moved_out_epics_in_its_total(self):
+        beads = self.beads()
+        listed = milestone.list_payload(beads, TODAY, True)
+        entry = {e["id"]: e for e in listed["milestones"]}["m1"]
+        self.assertEqual({"total": 4, "closed": 1, "moved_out": 3}, entry["epics"])
+
+    def test_an_open_milestone_keeps_its_total(self):
+        beads = self.beads(status="open")
+        entry = {e["id"]: e for e in milestone.list_payload(beads, TODAY, True)["milestones"]}["m1"]
+        self.assertEqual({"total": 1, "closed": 1, "moved_out": 3}, entry["epics"])
+
+    def test_show_lists_moved_out_epics_with_their_target(self):
+        beads = self.beads()
+        shown = milestone.show_payload(beads["m1"], beads, None, TODAY)
+        self.assertEqual([("B", "m2"), ("C", "m2"), ("E", None)],
+                         [(row["id"], row["moved_out_to"]) for row in shown["moved_out"]])
+
+    def test_scope_on_a_past_day_reads_the_moves(self):
+        beads = self.beads()
+        beads["A"]["closed_at"] = "2026-11-20T10:00:00Z"
+        later = date(2026, 12, 1)
+        ids = lambda day: sorted(e["id"] for e in milestone.scope_on("m1", beads, D(day), later))
+        self.assertEqual(["A", "B", "C"], ids("2026-11-02"))  # D left on 10-20, E is not in yet; A closes later
+        self.assertEqual(["A", "B", "C", "E"], ids("2026-11-05"))
+        self.assertEqual([], ids("2026-11-21"))  # A closed before this day, the rest moved out
+        self.assertEqual([], sorted(e["id"] for e in milestone.scope_on("m1", beads, later, later)))  # today: open children
 
 
 if __name__ == "__main__":
