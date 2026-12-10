@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -84,6 +85,39 @@ class PrimeTeamTests(unittest.TestCase):
         line = "Gates: " + ", ".join(f"{gate}={status}" for gate, status in gates.items())
         self.assertIn("requirement_confirmed=satisfied, plan_approved=satisfied", line)
         self.assertIn(line, card)
+
+    def test_the_pull_request_call_starts_after_the_round(self):
+        order = []
+        self.pending.side_effect = lambda *args, **kwargs: order.append("pending") or []
+        self.ready.side_effect = lambda *args, **kwargs: order.append("round") or []
+        self.prime("--workflow-id", "wf-1")
+        self.assertEqual(["round", "pending"], order)
+
+    def test_without_time_left_the_pull_request_call_is_not_started(self):
+        with mock.patch.object(prime, "ROUND_TIMEOUT", 0.0):
+            out = self.prime("--workflow-id", "wf-1")[1]
+        self.pending.assert_not_called()
+        self.assertIn("Pull requests waiting: not checked (not started: no card time left); run gin team pending", out)
+
+    def test_the_kind_reuses_the_workflow_bead_the_state_read(self):
+        shows = []
+
+        def bd(root, argv, **kwargs):
+            shows.append(("bd", argv[0]))
+            return subprocess.CompletedProcess(argv, 0, json.dumps([{"id": "wf-1", "labels": ["kind:parity"]}]), "")
+
+        def query(root, argv, timeout=30):
+            shows.append(("query", argv[0]))
+            return ([{"id": "t-1", "status": "open", "issue_type": "task"}] if argv[0] == "list" else []), None
+
+        with mock.patch("workflow_core.team_beads._bd", side_effect=bd), \
+                mock.patch("workflow_core.tasks.backend", return_value="beads"), \
+                mock.patch("workflow_core.tasks.query_result", side_effect=query), \
+                mock.patch("workflow_core.lifecycle_cli.tasks_backend", return_value="beads"):
+            out = self.prime("--workflow-id", "wf-1")[1]
+        self.assertIn("kind parity", out)
+        self.assertNotIn(("query", "show"), shows)
+        self.assertEqual(2, shows.count(("bd", "show")))  # gin state's own: the workflow bead, then its gates
 
 
 if __name__ == "__main__":

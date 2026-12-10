@@ -917,13 +917,16 @@ def write_gate(root: Path, epic: str, gate: str, proof: Mapping[str, Any], *, ac
         raise TeamError(f"bd update {epic} --set-metadata gates failed: {completed.stderr.strip()}")
 
 
-def epic_for(root: Path, workflow_id: str, recorded: str) -> str:
+def epic_for(root: Path, workflow_id: str, recorded: str, record: dict[str, Any] | None = None) -> str:
     """The bead that shares a workflow's gates: the bead's id when the workflow id names one, else the recorded
-    epic, else the epic labelled workflow:<id>; "" when none exists. Raises TeamError when bd is unavailable."""
+    epic, else the epic labelled workflow:<id>; "" when none exists. Raises TeamError when bd is unavailable.
+    A caller that passes `record` gets the bead's `show` row in it, so it need not call bd again."""
     shown = _bd(root, ["show", workflow_id, "--json"], timeout=30)
     if shown.returncode == 0:
         data = json.loads(shown.stdout or "[]")
         row = data[0] if isinstance(data, list) and data else data
+        if record is not None and isinstance(row, dict):
+            record.update(row)
         return str(row.get("id") or workflow_id) if isinstance(row, dict) else workflow_id
     if recorded:
         return recorded
@@ -932,10 +935,12 @@ def epic_for(root: Path, workflow_id: str, recorded: str) -> str:
     return str(rows[0]["id"]) if rows else ""
 
 
-def shared_gates(root: Path, workflow_id: str, recorded: str) -> tuple[str, dict[str, Any], str | None]:
-    """(epic, its `gates` metadata, None), or ("", {}, cause) when the tracker cannot answer."""
+def shared_gates(root: Path, workflow_id: str, recorded: str,
+                 record: dict[str, Any] | None = None) -> tuple[str, dict[str, Any], str | None]:
+    """(epic, its `gates` metadata, None), or ("", {}, cause) when the tracker cannot answer. `record` is as in
+    `epic_for`."""
     try:
-        epic = epic_for(root, workflow_id, recorded)
+        epic = epic_for(root, workflow_id, recorded, record)
         return epic, (gates_of(_show(root, epic, timeout=30)) if epic else {}), None
     except (TeamError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
         return "", {}, f"tracker unavailable: {error}"

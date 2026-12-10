@@ -281,7 +281,7 @@ class CardTests(PrimeCase):
         self.add("requirement.confirmed", "wf-1", {"evidence": "spec.md"})
         with mock.patch.object(prime.epic_kind, "lookup", return_value=("parity", None)) as lookup:
             out = self.prime("--workflow-id", "wf-1")[1]
-        lookup.assert_called_once_with(self.root, "wf-1", "spec.md")
+        lookup.assert_called_once_with(self.root, "wf-1", "spec.md", {})
         self.assertIn("Workflow: wf-1 (kind parity)", out)
 
     def test_a_failed_ready_call_marks_only_its_line(self):
@@ -332,7 +332,33 @@ class RoundTests(unittest.TestCase):
         self.assertEqual((1, None), got["state"])
         self.assertEqual((None, "bd exited 1"), got["ready"])
         self.assertEqual((None, "timed out after 0.2s"), got["shipped"])
-        self.assertEqual((None, "timed out after 0.2s"), got["kind"])
+        self.assertEqual((None, "not started: no round time left"), got["kind"])
+
+    def test_a_slow_job_does_not_make_a_quick_later_job_read_as_timed_out(self):
+        got = prime.bounded({"state": lambda: time.sleep(0.3) or "slow", "ready": lambda: "quick"}, 1)
+        self.assertEqual({"state": ("slow", None), "ready": ("quick", None)}, got)
+
+    def test_jobs_past_the_round_are_not_started(self):
+        started = []
+
+        def job(name, pause):
+            def run():
+                started.append(name)
+                time.sleep(pause)
+                return name
+            return run
+
+        got = prime.bounded({"a": job("a", 0.1), "b": job("b", 0.3), "c": job("c", 0), "d": job("d", 0)}, 0.2)
+        self.assertEqual(("a", None), got["a"])
+        self.assertEqual((None, "timed out after 0.2s"), got["b"])
+        self.assertEqual((None, "not started: no round time left"), got["c"])
+        time.sleep(0.3)
+        self.assertEqual(["a", "b"], started)
+
+    def test_a_cause_of_time_names_the_command_that_fills_the_line(self):
+        self.assertEqual("; run bd memories", prime._run_hint("timed out after 9s", "bd memories"))
+        self.assertEqual("; run gin state", prime._run_hint("not started: no round time left", "gin state"))
+        self.assertEqual("", prime._run_hint("bd exited 1", "gin state"))
 
 
 def beads(**answers):
@@ -346,6 +372,17 @@ def beads(**answers):
 
 
 class BeadsLinesTests(PrimeCase):
+    def test_lines_the_round_did_not_fill_name_their_command(self):
+        self.add("orchestration.ready", "wf-1", {"epic": "ep-1", "evidence": "plan.md"})
+        backend, query = beads()
+        with backend, query, mock.patch.object(prime, "bounded", side_effect=lambda jobs, limit: {
+                name: (None, "timed out after 9s" if name == "state" else "not started: no round time left")
+                for name in jobs}):
+            out = self.prime("--workflow-id", "wf-1")[1]
+        self.assertIn("Stage: unknown (timed out after 9s); run gin state --workflow-id wf-1", out)
+        self.assertIn("Ready tracks: unknown (not started: no round time left); run bd ready --parent ep-1", out)
+        self.assertIn("Beads memories: unknown (not started: no round time left); run bd memories", out)
+
     def run_with(self, *argv, **answers):
         backend, query = beads(**answers)
         with backend, query:

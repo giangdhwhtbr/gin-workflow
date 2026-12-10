@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 KINDS = ("capability", "technical", "parity")
 DEFAULT = "capability"
@@ -126,10 +126,11 @@ def _bead_labels(root: Path, workflow_id: str) -> tuple[list[str], str | None]:
     return [], cause
 
 
-def _bead_kind(root: Path, workflow_id: str) -> tuple[str | None, str | None]:
+def _bead_kind(root: Path, workflow_id: str,
+               record: Mapping[str, Any] | None = None) -> tuple[str | None, str | None]:
     """(the bead's kind or None, None), or (None, error) when its kind cannot be read or its `kind:` labels are invalid
-    or several."""
-    labels, cause = _bead_labels(root, workflow_id)
+    or several. A non-empty `record`, the bead's `show` row already read, replaces the bd call."""
+    labels, cause = (list(record.get("labels") or ()), None) if record else _bead_labels(root, workflow_id)
     if cause:
         return None, f"cannot read the kind of epic {workflow_id}: {cause}"
     kinds = label_kinds(labels)
@@ -140,7 +141,8 @@ def _bead_kind(root: Path, workflow_id: str) -> tuple[str | None, str | None]:
     return (None, f"epic {workflow_id}: {error}") if error else (kind, None)
 
 
-def lookup(root: Path, workflow_id: str | None, spec_path: Path | str | None) -> tuple[str, str | None]:
+def lookup(root: Path, workflow_id: str | None, spec_path: Path | str | None,
+           record: Mapping[str, Any] | None = None) -> tuple[str, str | None]:
     """(kind, error): the `kind:` label of the `workflow_id` bead, else the `Kind:` line of `spec_path`, else DEFAULT.
 
     A workflow id that names no bead gives no bead kind. A bead whose kind cannot be read (the tracker fails, or its
@@ -148,7 +150,7 @@ def lookup(root: Path, workflow_id: str | None, spec_path: Path | str | None) ->
     bead's kind and an error naming both kinds and the file the spec's `Kind:` was read from."""
     bead = None
     if workflow_id:
-        bead, error = _bead_kind(Path(root), workflow_id)
+        bead, error = _bead_kind(Path(root), workflow_id, record)
         if error:
             return DEFAULT, error
     spec = None

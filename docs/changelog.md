@@ -2,6 +2,12 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- `gin prime` in team mode with a slow Beads no longer shows nearly every line as `unknown (timed out after 9s)` ([#56](https://github.com/giangdhwhtbr/gin-workflow/issues/56)). The kind reuses the workflow bead that `gin state` read, the pull-request call starts after the round instead of beside it, and a line that timed out or was never started names the command that fills it, such as `run bd memories`.
+
 ## [3.6.0] - 2026-12-08
 
 ### Upgrade notes
