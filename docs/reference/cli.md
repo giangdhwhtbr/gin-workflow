@@ -575,7 +575,7 @@ gin schedule show [--format text|json] [--repository PATH]
 gin schedule goal [--repository PATH]
 ```
 
-Sorts the open work of a repository into what an agent can finish alone and what needs you, queues the first kind, and prints one Claude Code `/goal` that runs the queue. The schedule needs Beads, because the queue is two labels: with another task backend every subcommand exits 1 with `error: the schedule needs Beads`. It runs only on Claude Code.
+Sorts the open work of a repository into what an agent can finish alone and what needs you, queues the first kind, and prints one Claude Code `/goal` that resumes the run. The schedule needs Beads, because the queue is two labels: with another task backend every subcommand exits 1 with `error: the schedule needs Beads`. It runs only on Claude Code.
 
 An item is an epic, or a standalone bead: a bead with a description or acceptance criteria that is not an epic, a child, or labelled `roadmap` or `prep`. In team mode a bead assigned to another member is in no group. `list` puts each open item in the first group that fits:
 
@@ -593,7 +593,7 @@ Text output prints one heading per non-empty group (`Unattended`, `Needs you`, `
 
 `goal` prints the `/goal` text alone. With a non-empty order it reads: `/goal` `gin schedule show --format json` shows an empty `order`, to work through that order one item at a time, each with `/gin:execute --scheduled <workflow_id>`, and then it names each `<workflow_id> (<id>)`. It adds that an item blocked with `gin schedule block` counts as handled. With nothing to run it prints `No goal: the schedule is empty.`, or `No goal: nothing in the schedule can run:` and each waiting, stale, or blocked item with its reason. The run stops at the weekly limit, after three automatic continuations, or when the terminal closes. Labels and bead states persist, and `gin schedule goal` resumes.
 
-`/gin:execute --scheduled <workflow_id>` runs one queued item without asking: when the item needs you, it runs `gin schedule block` and moves on. The skill `/gin:schedule` describes the whole session.
+`/gin:execute --scheduled <workflow_id>` runs one queued item without asking: when the item needs you, it runs `gin schedule block` and moves on. The skill `/gin:schedule` queues the items, prints the `/goal` as a resume line, and then runs each item in the same session with this command until `order` is empty; paste the `/goal` only after the session stops.
 
 Exit codes: 0 ok; 1 a refused id, an unqueued id for `block`, an unknown id, an unavailable task backend, or a backend other than Beads; 2 usage.
 
