@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -15,6 +16,7 @@ from .version_pin import PinError, parse, version_of
 KNOWN_TOOLS = ("git", "bd", "gh", "glab", "gt", "aws", "npm", "npx", "gin", "codegraph")
 MIN_BD = "1.3.4"  # the oldest Beads gin supports: team claims need `--force` and a complete that closes
 LOCAL_FILE = ".agent-workflow/executables.local.yaml"
+_PRERELEASE = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)-[0-9A-Za-z.-]+")
 
 
 def _is_executable(path: str) -> bool:
@@ -90,6 +92,21 @@ def write_local(root: Path, found: Mapping[str, str]) -> Path:
     return path
 
 
+def bd_version_problem(base: Path | None) -> str | None:
+    """Why the bd in use is not `MIN_BD` or later (older, or its version cannot be read); None when it is fine."""
+    found = version_of(tool("bd", base), "bd", timeout=10, trailing=True)
+    if found is None:
+        return "bd: cannot read the version from `bd --version`; gin needs " + MIN_BD + " or later"
+    # simplified: a pre-release such as 1.4.0-rc1 or 1.3.4-rc1 counts as its X.Y.Z part
+    release = _PRERELEASE.fullmatch(found)
+    try:
+        if parse(release.group(1) if release else found) < parse(MIN_BD):
+            return f"bd: {found} is older than the {MIN_BD} gin needs; update Beads"
+    except PinError:
+        return f"bd: cannot read the version {found!r}; gin needs {MIN_BD} or later"
+    return None
+
+
 def doctor_report(root: Path, *, require_bd: bool) -> tuple[bool, dict[str, Any], list[str]]:
     base = _base(root)
     configured, problems = read_local(base)
@@ -106,12 +123,7 @@ def doctor_report(root: Path, *, require_bd: bool) -> tuple[bool, dict[str, Any]
     if require_bd and "bd" in missing:
         actions.append("bd: not found; install Beads or set providers.task_tracking=markdown")
     elif require_bd:
-        found = version_of(tool("bd", base), "bd", timeout=10, trailing=True)
-        try:
-            if found is None:
-                actions.append("bd: cannot read the version from `bd --version`; gin needs " + MIN_BD + " or later")
-            elif parse(found) < parse(MIN_BD):
-                actions.append(f"bd: {found} is older than the {MIN_BD} gin needs; update Beads")
-        except PinError:
-            actions.append(f"bd: cannot read the version {found!r}; gin needs {MIN_BD} or later")
+        problem = bd_version_problem(base)
+        if problem:
+            actions.append(problem)
     return not (stale or problems), details, actions

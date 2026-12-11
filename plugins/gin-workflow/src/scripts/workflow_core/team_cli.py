@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import Any, Sequence
 
-from . import team as team_core, workspace
+from . import executables, team as team_core, workspace
 from .hosts import adapter
 
 
@@ -248,6 +248,11 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     from . import team_beads
 
+    if args.command in ("claim", "reassign", "handoff", "complete"):
+        # these rely on bd refusing to take or close a bead another member holds; bd before MIN_BD takes it over
+        problem = executables.bd_version_problem(root)
+        if problem:
+            raise team_core.TeamError(f"{problem}; `gin team {args.command}` changed nothing")
     try:
         if args.command == "ready":
             rows = team_beads.ready(root, team, member, exclude=args.exclude_label or ())

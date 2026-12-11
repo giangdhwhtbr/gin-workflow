@@ -748,6 +748,46 @@ class TestTeamBeadsReadyFakeBd(unittest.TestCase):
             self.assertEqual(2, rows[1]["priority"])
 
 
+@unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+class TestTeamRefusesOldBd(unittest.TestCase):
+    """claim, reassign, handoff and complete rely on bd 1.3.4 refusing to take a bead another member holds."""
+
+    def stub_bd(self, directory: str, version_line: str) -> dict[str, str]:
+        bin_dir = Path(directory) / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "bd"
+        # any call but --version leaves a marker, so a test can tell that no bead was touched
+        stub.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{version_line}'; exit 0; }}\n"
+                        f"touch '{directory}/touched'\nexit 1\n", encoding="utf-8")
+        stub.chmod(0o755)
+        return path_with(bin_dir)
+
+    def test_refuses_with_an_old_or_unreadable_bd_and_touches_no_bead(self):
+        commands = [("claim", "t-1"), ("reassign", "t-1", "em@corp.com"), ("handoff", "t-1", "--release"),
+                    ("complete", "t-1")]
+        for line, text in (("bd version 1.3.1 (abc1234)", "1.3.1 is older than the 1.3.4"),
+                           ("bd version 1.3.4-rc1 (abc1234)", None),
+                           ("garbage", "cannot read the version")):
+            for command in commands:
+                with self.subTest(version=line, command=command[0]), tempfile.TemporaryDirectory() as directory:
+                    root = make_team_repo(Path(directory) / "repo")
+                    env = self.stub_bd(directory, line)
+                    result = run_cli(root, "team", *command, env=env)
+                    if text is None:  # a pre-release of 1.3.4 passes the guard and reaches bd
+                        self.assertNotIn("gin needs", result.stderr)
+                        continue
+                    self.assertEqual(2, result.returncode, result.stderr)
+                    self.assertIn(text, result.stderr)
+                    self.assertIn("1.3.4", result.stderr)
+                    self.assertFalse((Path(directory) / "touched").exists())
+
+    def test_other_team_commands_do_not_check_the_bd_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_team_repo(Path(directory) / "repo")
+            result = run_cli(root, "team", "whoami", env=self.stub_bd(directory, "bd version 1.3.1 (abc1234)"))
+            self.assertEqual(0, result.returncode, result.stderr)
+
+
 @unittest.skipUnless(HAS_BD, "bd is not installed")
 class TestTeamClaimWorktree(unittest.TestCase):
     """R3, R4, US-1, US-2: claim creates the track worktree in the bead's `Repo:`; takeover works in that child."""

@@ -567,6 +567,9 @@ class SetupCliTests(unittest.TestCase):
             "bd version 1.3.1 (abc1234)": "bd: 1.3.1 is older than the 1.3.4 gin needs; update Beads",
             "bd version 1.3.4 (abc1234)": None,
             "bd 1.4.0": None,
+            "bd version 1.4.0-rc1 (abc1234)": None,
+            "bd version 1.3.4-rc1 (abc1234)": None,
+            "bd version 1.3.3-rc1 (abc1234)": "bd: 1.3.3-rc1 is older than the 1.3.4 gin needs; update Beads",
             "bd version dev": "bd: cannot read the version 'dev'",
             "garbage": "bd: cannot read the version from `bd --version`",
         }
