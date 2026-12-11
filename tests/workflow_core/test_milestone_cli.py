@@ -1,5 +1,5 @@
 import contextlib
-from datetime import date
+from datetime import date, timedelta
 import io
 import json
 import os
@@ -596,6 +596,9 @@ class MilestoneCliTests(unittest.TestCase):
         self.bd("close", "t-e1")
         self.assertEqual(0, self.run_cli("kickstart", "t-m1", "--date", "2026-10-20")[0])
         self.assertEqual("10", str(self.metadata("t-m1")["committed_points"]))
+        self.today = date.today() + timedelta(days=1)  # after the real closed_at of t-e1
+        self.assertEqual(0, self.run_cli("kickstart", "t-m1")[0])
+        self.assertEqual("5", str(self.metadata("t-m1")["committed_points"]))
 
     def test_req_005_move(self):
         self.seed_writes()
