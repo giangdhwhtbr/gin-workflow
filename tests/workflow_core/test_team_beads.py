@@ -788,6 +788,7 @@ class TestTeamRefusesOldBd(unittest.TestCase):
                 root = make_team_repo(Path(directory) / "repo")
                 empty = Path(directory) / "empty"
                 empty.mkdir()
+                (empty / "git").symlink_to(shutil.which("git"))  # a PATH with git but no bd
                 result = run_cli(root, "team", *command, env={"PATH": str(empty)})
                 self.assertEqual(2, result.returncode, result.stderr)
                 self.assertIn("bd: not found; gin needs 1.3.4", result.stderr)
