@@ -31,6 +31,33 @@ jobs:
       - run: mkdocs build --strict
       - if: ${{ !cancelled() }}
         run: bash tests/install_smoke_test.sh
+  linux-bd:
+    # The same suite with bd 1.3.4 present, so the bd-backed tests (skipped in the jobs above) run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BD_VERSION: "1.3.4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install PyYAML jsonschema pytest pytest-xdist
+      - name: Install bd, pinned and checked against the release checksums
+        run: |
+          base="https://github.com/gastownhall/beads/releases/download/v${BD_VERSION}"
+          archive="beads_${BD_VERSION}_linux_amd64.tar.gz"
+          mkdir -p "$RUNNER_TEMP/bd-download" "$RUNNER_TEMP/bd-bin"
+          cd "$RUNNER_TEMP/bd-download"
+          curl -fsSL -O "$base/$archive" -O "$base/checksums.txt"
+          grep " $archive\$" checksums.txt | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bd-bin" bd
+          echo "$RUNNER_TEMP/bd-bin" >> "$GITHUB_PATH"
+      - run: bd --version
+      - run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.com"
+      - run: python3 -m pytest -n auto
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
