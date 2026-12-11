@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import calls, fake_cli, git, gitea_pr, make_team_repo, path_with, run_cli, write  # noqa: E402
+from workflow_core import team_host  # noqa: E402
 from workflow_core.hosts import adapter  # noqa: E402
 from workflow_core.team_host import HostCliMissing, HostUnavailable  # noqa: E402
 
@@ -185,19 +186,19 @@ class TestSearch(GiteaCase):
                  {"argv": listing, "stdout": [[{**gitea_pr(4, branch="spec/x"), "html_url": "u4"}]]}])
         with mock.patch.dict(os.environ, self.env):
             self.assertEqual(["u1"], [pr.url for pr in adapter("gitea").merged_with_text("Plan: p", self.root)])
-            self.assertEqual("u4", adapter("gitea").pr_for_branch("spec/x", self.root).url)
+            self.assertEqual("u4", team_host.pr_for_branch("gitea", "spec/x", self.root).url)
         self.assertTrue(all(call[2:4] == ["--host", BASE] for call in calls(self.bin)), calls(self.bin))
         self.gt([{"argv": ["api"], "exit": 4}])
         with mock.patch.dict(os.environ, self.env):
             for lookup in (lambda: adapter("gitea").merged_with_text("x", self.root),
-                           lambda: adapter("gitea").pr_for_branch("x", self.root)):
+                           lambda: team_host.pr_for_branch("gitea", "x", self.root)):
                 with self.assertRaisesRegex(HostUnavailable, f"run gt auth login --host {BASE}$"):
                     lookup()
 
     def test_another_origin_relies_on_the_clone_and_names_the_placeholder_login(self):
         self.gt([{"argv": ["api"], "exit": 4}])
         with mock.patch.dict(os.environ, self.env), self.assertRaises(HostUnavailable) as raised:
-            adapter("gitea").pr_for_branch("x", self.root)
+            team_host.pr_for_branch("gitea", "x", self.root)
         self.assertEqual("gt is not logged in: run gt auth login --host <instance URL, including any subpath>",
                          str(raised.exception))
         self.assertNotIn("--host", calls(self.bin)[0])
@@ -210,11 +211,21 @@ class TestSearch(GiteaCase):
                  {**gitea_pr(9, branch="other"), "html_url": "u9"}]
         self.gt([{"argv": listing, "stdout": [pulls[:2], pulls[2:]]}])
         with mock.patch.dict(os.environ, self.env):
-            newest = adapter("gitea").pr_for_branch("spec/x", self.root)
+            newest = team_host.pr_for_branch("gitea", "spec/x", self.root)
             self.assertEqual(("u7", "closed", False, ""), (newest.url, newest.state, newest.merged, newest.merge_commit))
-            merged = adapter("gitea").pr_for_branch("other", self.root)
+            merged = team_host.pr_for_branch("gitea", "other", self.root)
             self.assertEqual(("u9", "merged", "m" * 40), (merged.url, merged.state, merged.merge_commit))
-            self.assertIsNone(adapter("gitea").pr_for_branch("nothing", self.root))
+            self.assertIsNone(team_host.pr_for_branch("gitea", "nothing", self.root))
+
+    def test_prs_for_branch_lists_every_pull_request_newest_first_with_its_head(self):
+        listing = ["api", "repos/{owner}/{repo}/pulls", "-f", "state=all", "-X", "GET", "-f", "limit=50", "--paginate", "--slurp",
+                   "--max-pages", "10"]
+        pulls = [{**gitea_pr(3, branch="spec/x", head="a" * 40), "html_url": "u3"},
+                 {**gitea_pr(7, merged=False, state="closed", branch="spec/x", head="b" * 40), "html_url": "u7"}]
+        self.gt([{"argv": listing, "stdout": [pulls]}])
+        with mock.patch.dict(os.environ, self.env):
+            found = adapter("gitea").prs_for_branch("spec/x", self.root)
+        self.assertEqual([("u7", "b" * 40), ("u3", "a" * 40)], [(pull.url, pull.head_sha) for pull in found])
 
     def test_pr_for_branch_reads_the_branch_from_head_label_once_the_head_branch_is_deleted(self):
         listing = ["api", "repos/{owner}/{repo}/pulls", "-f", "state=all", "-X", "GET", "-f", "limit=50", "--paginate", "--slurp",
@@ -227,9 +238,9 @@ class TestSearch(GiteaCase):
 
         self.gt([{"argv": listing, "stdout": [[gone(3, "spec/x"), gone(8, "fork-owner:spec/y")]]}])
         with mock.patch.dict(os.environ, self.env):
-            self.assertEqual("u3", adapter("gitea").pr_for_branch("spec/x", self.root).url)
-            self.assertEqual("u8", adapter("gitea").pr_for_branch("spec/y", self.root).url)
-            self.assertIsNone(adapter("gitea").pr_for_branch("refs/pull/3/head", self.root))
+            self.assertEqual("u3", team_host.pr_for_branch("gitea", "spec/x", self.root).url)
+            self.assertEqual("u8", team_host.pr_for_branch("gitea", "spec/y", self.root).url)
+            self.assertIsNone(team_host.pr_for_branch("gitea", "refs/pull/3/head", self.root))
 
 
 class TestRepoId(unittest.TestCase):

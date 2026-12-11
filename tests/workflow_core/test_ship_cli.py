@@ -931,6 +931,14 @@ class TestPendingAndOptions(ShipCheckCase):
                 self.assertEqual(("skipped", ""), (step["status"], step["next"]))
                 self.assertIn("boom", step["detail"])
 
+    def test_pull_request_asks_by_the_feature_branch_from_the_base_checkout(self):
+        git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
+        git(self.root, "checkout", "-q", "main")
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=None) as asked:
+            _, payload = self.check_json()
+        asked.assert_called_once_with("github", "feat/login", self.root)
+        self.assertEqual("none for feat/login", self.step(payload, "pull request")["detail"])
+
     def test_pull_request_host_unavailable_is_skipped(self):
         git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
         with mock.patch("workflow_core.team_host.pr_for_branch",
@@ -2072,11 +2080,26 @@ class TestClose(ShipCloseCase):
         other = "https://github.com/org/app/pull/77"
         before = self.snapshot()
         with mock.patch("workflow_core.team_host.pr_for_branch", return_value=pull_request("merged", merged, tip)), \
+                mock.patch("workflow_core.team_host.prs_for_branch", return_value=[pull_request("merged", merged, tip)]), \
                 mock.patch("workflow_core.team_host.fetch_pr", return_value=pull_request("merged", merged, tip, other)):
             code, out, _ = self.ship("close", "--evidence", other)
         self.assertEqual(1, code, out)
         self.assertIn("is not the pull request of feat/login", out)
         self.assertEqual(before, self.snapshot())
+
+    def test_close_evidence_url_may_name_another_pull_request_of_the_branch(self):
+        merged = self.merged_on_the_host()
+        tip = git(self.root, "rev-parse", "feat/login")
+        older = "https://github.com/org/app/pull/3"
+        newest = pull_request("closed")
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=newest), \
+                mock.patch("workflow_core.team_host.prs_for_branch",
+                           return_value=[newest, pull_request("merged", merged, tip, older)]), \
+                mock.patch("workflow_core.team_host.fetch_pr",
+                           return_value=pull_request("merged", merged, tip, older)) as read:
+            code, out, _ = self.ship("close", "--evidence", older)
+        self.assertEqual(0, code, out)
+        read.assert_called_with(older, "github", self.root)
 
     def test_close_gone_branch_with_the_local_merge_resumes(self):
         self.write("src/late.py", "# written after the workflow started\n")

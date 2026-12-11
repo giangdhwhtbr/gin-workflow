@@ -874,9 +874,11 @@ def _head_branch(context: Context) -> str:
 
 
 def pull_request(context: Context) -> StepResult:
-    branch = _head_branch(context)
+    branch = _feature(context)
     if not branch:
         return StepResult("pull request", "skipped", "detached HEAD")
+    if branch == context.base:
+        return StepResult("pull request", "skipped", f"on the base branch {branch}, no feature branch to ask for")
     if _git(context.worktree, "remote", "get-url", "origin").returncode:
         return StepResult("pull request", "skipped", "no origin remote")
     try:
@@ -886,7 +888,7 @@ def pull_request(context: Context) -> StepResult:
     if found is None:
         return StepResult("pull request", "ok", f"none for {branch}")
     if found.state == "merged":
-        tip = _git(context.worktree, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip()
+        tip = _git(context.worktree, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip()
         if not tip:
             return StepResult("pull request", "skipped", f"{found.url} (merged): the head of {branch} is unknown")
         if not found.merge_commit or _git(context.worktree, "merge-base", "--is-ancestor", tip,
@@ -1812,8 +1814,9 @@ def _advance_base(context: Context, holder: Path | None) -> StepResult:
 
 
 def _hosted(context: Context, feature: str) -> tuple[team_host.PrInfo | None, StepResult | None]:
-    """The pull request of the feature branch, read in full: the newest one of the branch, which `--evidence <url>`
-    must be. (None, failure) when the host knows none or the URL names another."""
+    """The pull request of the feature branch, read in full: the chosen one of the branch (open, else the one whose
+    head is the branch tip, else the newest), or another pull request of the branch that `--evidence <url>` names.
+    (None, failure) when the host knows none or the URL names none of them."""
     host, url = _host(context), context.evidence or ""
     try:
         newest = team_host.pr_for_branch(host, feature, context.worktree)
@@ -1822,6 +1825,10 @@ def _hosted(context: Context, feature: str) -> tuple[team_host.PrInfo | None, St
                                    "merge the pull request on the host, then run gin ship close again; after a "
                                    "local merge pass --evidence <merge commit>")
         if url and newest.url.rstrip("/") != url.rstrip("/"):
+            named = next((pull for pull in team_host.prs_for_branch(host, feature, context.worktree)
+                          if pull.url.rstrip("/") == url.rstrip("/")), None)
+            if named is not None:
+                return team_host.fetch_pr(named.url, host, context.worktree), None
             return None, _unproven(f"{url} is not the pull request of {feature}",
                                    f"the pull request of {feature} is {newest.url}",
                                    f"pass --evidence {newest.url}, or the merge commit")

@@ -125,13 +125,14 @@ class CodeCommit:
                 found.append(info)
         return found
 
-    def pr_for_branch(self, branch: str, cwd: Path) -> team_host.PrInfo | None:
+    def prs_for_branch(self, branch: str, cwd: Path) -> list[team_host.PrInfo]:
         region, repo, ids = self._listing(cwd, None)
+        found = []
         for number in ids:
             pr, target = self._pull_request(region, number, cwd)
             if target.get("sourceReference") == f"refs/heads/{branch}":
-                return self._info(_console(region, repo, number), pr, target)
-        return None
+                found.append(self._info(_console(region, repo, number), pr, target))
+        return found
 
     def _parse_pr(self, url: str) -> tuple[str, str, str]:
         match = _CONSOLE.match(url.strip())
