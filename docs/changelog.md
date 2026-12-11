@@ -2,6 +2,12 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [3.6.1] - 2026-12-11
+
+### Fixed
+
+- The Windows job of the test workflow passes again: the `gin prime` test of a slow memories job no longer depends on a 0.3 s budget, and the parity test of a timed-out command no longer fails while Windows still holds the folder of the killed command.
+
 ## [3.6.0] - 2026-12-11
 
 ### Upgrade notes
