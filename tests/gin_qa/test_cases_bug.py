@@ -532,7 +532,7 @@ class TestSdd(BugCase):
 
 
 class TestBugClose(BugCase):
-    """`gin-qa cases bug-close`: a bug bead logged by hand, closed as not a bug or cancelled; no case is read."""
+    """`gin-qa cases bug-close`: a bug bead logged by hand, closed as fixed, not a bug, or cancelled; no case is read."""
 
     def setUp(self):
         super().setUp()
@@ -565,6 +565,13 @@ class TestBugClose(BugCase):
         self.assertEqual([["task", "update", "gw-bug9", "--add-label", "cancelled"],
                           ["task", "close", "gw-bug9", "--reason", "cancelled: duplicate of gw-bug3"]], self.writes())
 
+    def test_fixed_labels_the_bead_fixed(self):
+        self.answer({"task show gw-bug9": self.bead(), "task update gw-bug9": {}, "task close gw-bug9": {}})
+        result = self.close("gw-bug9", "--fixed", "--reason", "fixed in abc123")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([["task", "update", "gw-bug9", "--add-label", "fixed"],
+                          ["task", "close", "gw-bug9", "--reason", "fixed: fixed in abc123"]], self.writes())
+
     def test_refuses_a_bead_that_is_not_an_open_bug(self):
         for bead, cause in ((self.bead(issue_type="task"), "gw-bug9: not a bug (type task)"),
                             (self.bead(status="closed"), "gw-bug9: already closed"),
@@ -585,7 +592,7 @@ class TestBugClose(BugCase):
         self.assertEqual(["update", "close"], [argv[1] for argv in self.writes()])
 
     def test_needs_exactly_one_outcome_and_a_reason(self):
-        for args in (("--reason", "x"), ("--not-bug", "--cancel", "--reason", "x"), ("--not-bug",),
+        for args in (("--reason", "x"), ("--not-bug", "--cancel", "--reason", "x"), ("--fixed", "--not-bug", "--reason", "x"), ("--not-bug",),
                      ("--not-bug", "--reason", "two\nlines")):
             with self.subTest(args=args):
                 result = self.close("gw-bug9", *args)

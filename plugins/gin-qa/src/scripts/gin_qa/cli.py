@@ -46,6 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     item = sub.add_parser("bug-close", parents=[common])
     item.add_argument("bead")
     outcome = item.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--fixed", dest="outcome", action="store_const", const="fixed")
     outcome.add_argument("--not-bug", dest="outcome", action="store_const", const="not-bug")
     outcome.add_argument("--cancel", dest="outcome", action="store_const", const="cancel")
     item.add_argument("--reason", required=True)

@@ -1,5 +1,5 @@
 """`gin-qa cases bug`: file a bug bead for a failed case, linked to the epic the case was written for.
-`gin-qa cases bug-close`: close a bug bead as not a bug or cancelled."""
+`gin-qa cases bug-close`: close a bug bead as fixed, not a bug, or cancelled."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ _EPIC = re.compile(r"^Epic: (\S+)$", re.MULTILINE)
 _WORKFLOW = re.compile(r"^Workflow: (\S+)$", re.MULTILINE)
 PRIORITY = {"critical": "0", "high": "1", "medium": "2", "low": "3"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
-CLOSE_LABELS = {"not-bug": "not:bug", "cancel": "cancelled"}
+CLOSE_LABELS = {"fixed": "fixed", "not-bug": "not:bug", "cancel": "cancelled"}
 
 
 def _gin_workflow(root: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
@@ -260,8 +260,8 @@ def file_bug(root: Path, eff: Effective, case_id: str, actual: str, evidence: li
 
 
 def close_bug(root: Path, eff: Effective, bead: str, outcome: str, reason: str) -> dict[str, Any]:
-    """Close an open bug bead as not a bug or cancelled: add the label `not:bug` or `cancelled`, then close it with
-    the reason. The label goes first, so a failed close leaves an open labelled bead that a second run closes."""
+    """Close an open bug bead as fixed, not a bug, or cancelled: add the label `fixed`, `not:bug`, or `cancelled`,
+    then close it with the reason. The label goes first, so a failed close leaves an open labelled bead that a second run closes."""
     for value in (bead, reason):
         tc.one_line(value)
     project = eff.project_root

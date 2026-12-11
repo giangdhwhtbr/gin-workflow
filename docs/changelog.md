@@ -6,7 +6,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Added
 
-- `gin-qa cases bug-close <bead> --not-bug|--cancel --reason TEXT` closes a bug bead, such as one logged by hand, as not a bug or cancelled: it adds the label `not:bug` or `cancelled` and closes the bead with the reason. See [`gin-qa cases bug-close`](reference/cli.md#gin-qa-cases-bug-close).
+- `gin-qa cases bug-close <bead> --fixed|--not-bug|--cancel --reason TEXT` closes a bug bead, such as one logged by hand, as fixed, not a bug, or cancelled: it adds the label `fixed`, `not:bug`, or `cancelled` and closes the bead with the reason. See [`gin-qa cases bug-close`](reference/cli.md#gin-qa-cases-bug-close).
 
 ### Fixed
 
