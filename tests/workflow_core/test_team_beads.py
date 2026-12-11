@@ -781,6 +781,18 @@ class TestTeamRefusesOldBd(unittest.TestCase):
                     self.assertIn("1.3.4", result.stderr)
                     self.assertFalse((Path(directory) / "touched").exists())
 
+    def test_refuses_cleanly_when_bd_is_not_installed(self):
+        for command in (("claim", "t-1"), ("reassign", "t-1", "em@corp.com"), ("handoff", "t-1", "--release"),
+                        ("complete", "t-1")):
+            with self.subTest(command=command[0]), tempfile.TemporaryDirectory() as directory:
+                root = make_team_repo(Path(directory) / "repo")
+                empty = Path(directory) / "empty"
+                empty.mkdir()
+                result = run_cli(root, "team", *command, env={"PATH": str(empty)})
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn("bd: not found; gin needs 1.3.4", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_other_team_commands_do_not_check_the_bd_version(self):
         with tempfile.TemporaryDirectory() as directory:
             root = make_team_repo(Path(directory) / "repo")

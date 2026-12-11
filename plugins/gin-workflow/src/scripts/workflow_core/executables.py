@@ -94,7 +94,10 @@ def write_local(root: Path, found: Mapping[str, str]) -> Path:
 
 def bd_version_problem(base: Path | None) -> str | None:
     """Why the bd in use is not `MIN_BD` or later (older, or its version cannot be read); None when it is fine."""
-    found = version_of(tool("bd", base), "bd", timeout=10, trailing=True)
+    path = tool("bd", base)
+    if path is None:
+        return "bd: not found; gin needs " + MIN_BD + " or later"
+    found = version_of(path, "bd", timeout=10, trailing=True)
     if found is None:
         return "bd: cannot read the version from `bd --version`; gin needs " + MIN_BD + " or later"
     # simplified: a pre-release such as 1.4.0-rc1 or 1.3.4-rc1 counts as its X.Y.Z part
