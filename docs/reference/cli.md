@@ -1090,6 +1090,18 @@ Images are attached to the bug with [`gin attach add`](#gin-attach), in the bug 
 
 Output: text `TC-AUTH-001 failed gw-12`; JSON `{"tc", "bug", "epic", "created", "appended", "file"}`. `appended` is true when the result went into the notes of an open bug.
 
+### `gin-qa cases bug-close`
+
+`gin-qa cases bug-close <bead> (--not-bug | --cancel) --reason TEXT` closes a bug bead that turned out not to be a bug, or that is cancelled, such as one a tester logged by hand. It reads no case file.
+
+- `gin task show <bead>` must report `issue_type` `bug` and a `status` other than `closed`.
+- It adds the label `not:bug` (`--not-bug`) or `cancelled` (`--cancel`) with `gin task update <bead> --add-label <label>`, then runs `gin task close <bead> --reason "<label>: <reason>"`; double quotes in the reason become single quotes. List them later with `gin task list --label not:bug --all`.
+- The label goes on first: when the close fails, the bead stays open with its label, and running the command again closes it.
+
+Exit 2 when the outcome is missing or both are given, the reason is empty or not one printable line, the bead does not exist, is not a bug, or is already closed, or `task show`, `task update`, or `task close` fails (their stderr is passed on).
+
+Output: text `gw-12 closed not:bug`; JSON `{"bug", "label", "reason"}`.
+
 ### `gin-qa cases new`
 
 `gin-qa cases new <capability> --type TYPE --title TITLE (--req REQ-ID... | --source PATH#HEADING)` writes `<TC-ID>-<slug>.<type>.md` under `cases/<capability>/` of the [QA home](../guides/qa.md#the-qa-home) (default `qa/cases/<capability>/`) with the lowest free ID. The case holds the `REQ` field with the requirement's current `hash8` (SDD layout, `--req` repeated for several requirements, a repeated one pinned once) or the `Source` field (legacy layout, `--source`), `Priority: medium`, and the four sections empty. `gin-qa cases check` reports the case until its steps and expected results are written.

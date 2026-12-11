@@ -531,5 +531,67 @@ class TestSdd(BugCase):
         self.assertIn("no epic for TC-AUTH-001", result.stderr)
 
 
+class TestBugClose(BugCase):
+    """`gin-qa cases bug-close`: a bug bead logged by hand, closed as not a bug or cancelled; no case is read."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = make_repo(self.base / "repo", layout="legacy")
+
+    def close(self, *args: str):
+        return qa(self.root, self.bin, "bug-close", *args)
+
+    def writes(self) -> list[list[str]]:
+        return [call["argv"] for call in self.calls() if call["argv"][:2] in (["task", "update"], ["task", "close"])]
+
+    def bead(self, **fields) -> dict:
+        return {"stdout": json.dumps([{"id": "gw-bug9", "issue_type": "bug", "status": "open", **fields}])}
+
+    def test_not_bug_labels_the_bead_then_closes_it_with_the_reason(self):
+        self.answer({"task show gw-bug9": self.bead(), "task update gw-bug9": {}, "task close gw-bug9": {}})
+        result = self.close("gw-bug9", "--not-bug", "--reason", "works as \"designed\"", "--format", "json")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({"bug": "gw-bug9", "label": "not:bug", "reason": 'works as "designed"'},
+                         json.loads(result.stdout))
+        self.assertEqual([["task", "update", "gw-bug9", "--add-label", "not:bug"],
+                          ["task", "close", "gw-bug9", "--reason", "not:bug: works as 'designed'"]], self.writes())
+
+    def test_cancel_labels_the_bead_cancelled(self):
+        self.answer({"task show gw-bug9": self.bead(status="in_progress"), "task update gw-bug9": {},
+                     "task close gw-bug9": {}})
+        result = self.close("gw-bug9", "--cancel", "--reason", "duplicate of gw-bug3")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("gw-bug9 closed cancelled", result.stdout.strip())
+        self.assertEqual([["task", "update", "gw-bug9", "--add-label", "cancelled"],
+                          ["task", "close", "gw-bug9", "--reason", "cancelled: duplicate of gw-bug3"]], self.writes())
+
+    def test_refuses_a_bead_that_is_not_an_open_bug(self):
+        for bead, cause in ((self.bead(issue_type="task"), "gw-bug9: not a bug (type task)"),
+                            (self.bead(status="closed"), "gw-bug9: already closed"),
+                            (None, "gw-bug9: no such bead")):
+            with self.subTest(cause=cause):
+                self.answer({"task show gw-bug9": bead} if bead else {})
+                result = self.close("gw-bug9", "--not-bug", "--reason", "x")
+                self.assertEqual(2, result.returncode)
+                self.assertIn(cause, result.stderr)
+                self.assertEqual([], self.writes())
+
+    def test_a_failed_close_exits_2_after_the_label(self):
+        self.answer({"task show gw-bug9": self.bead(), "task update gw-bug9": {},
+                     "task close gw-bug9": {"stderr": "close refused\n", "code": 1}})
+        result = self.close("gw-bug9", "--cancel", "--reason", "x")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("close refused", result.stderr)
+        self.assertEqual(["update", "close"], [argv[1] for argv in self.writes()])
+
+    def test_needs_exactly_one_outcome_and_a_reason(self):
+        for args in (("--reason", "x"), ("--not-bug", "--cancel", "--reason", "x"), ("--not-bug",),
+                     ("--not-bug", "--reason", "two\nlines")):
+            with self.subTest(args=args):
+                result = self.close("gw-bug9", *args)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual([], self.calls())
+
+
 if __name__ == "__main__":
     unittest.main()

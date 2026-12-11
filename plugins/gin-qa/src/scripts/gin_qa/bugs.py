@@ -1,4 +1,5 @@
-"""`gin-qa cases bug`: file a bug bead for a failed case, linked to the epic the case was written for."""
+"""`gin-qa cases bug`: file a bug bead for a failed case, linked to the epic the case was written for.
+`gin-qa cases bug-close`: close a bug bead as not a bug or cancelled."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ _EPIC = re.compile(r"^Epic: (\S+)$", re.MULTILINE)
 _WORKFLOW = re.compile(r"^Workflow: (\S+)$", re.MULTILINE)
 PRIORITY = {"critical": "0", "high": "1", "medium": "2", "low": "3"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+CLOSE_LABELS = {"not-bug": "not:bug", "cancel": "cancelled"}
 
 
 def _gin_workflow(root: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
@@ -255,3 +257,27 @@ def file_bug(root: Path, eff: Effective, case_id: str, actual: str, evidence: li
             warnings.append(f"{bug}: description not updated: {error}")
     return {"tc": case_id, "bug": bug, "epic": epic, "created": True, "appended": False, "file": row["file"],
             "attachments": [sha for _, sha in attached.values()], "warnings": warnings}
+
+
+def close_bug(root: Path, eff: Effective, bead: str, outcome: str, reason: str) -> dict[str, Any]:
+    """Close an open bug bead as not a bug or cancelled: add the label `not:bug` or `cancelled`, then close it with
+    the reason. The label goes first, so a failed close leaves an open labelled bead that a second run closes."""
+    for value in (bead, reason):
+        tc.one_line(value)
+    project = eff.project_root
+    found, failure = _show(project, bead)
+    if failure:
+        raise QaError(failure)
+    if found is None:
+        raise QaError(f"{bead}: no such bead")
+    if found.get("issue_type") != "bug":
+        raise QaError(f"{bead}: not a bug (type {found.get('issue_type') or 'unknown'})")
+    if found.get("status") == "closed":
+        raise QaError(f"{bead}: already closed")
+    label = CLOSE_LABELS[outcome]
+    for argv in (("task", "update", bead, "--add-label", label),
+                 ("task", "close", bead, "--reason", f"{label}: {reason}".replace('"', "'"))):
+        done = _gin_workflow(project, *argv)
+        if done.returncode != 0:
+            raise QaError(done.stderr.strip() or f"gin {' '.join(argv[:2])} exited {done.returncode}")
+    return {"bug": bead, "label": label, "reason": reason}

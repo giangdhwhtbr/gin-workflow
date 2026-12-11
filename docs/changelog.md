@@ -4,6 +4,10 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ## [3.6.1] - 2026-12-11
 
+### Added
+
+- `gin-qa cases bug-close <bead> --not-bug|--cancel --reason TEXT` closes a bug bead, such as one logged by hand, as not a bug or cancelled: it adds the label `not:bug` or `cancelled` and closes the bead with the reason. See [`gin-qa cases bug-close`](reference/cli.md#gin-qa-cases-bug-close).
+
 ### Fixed
 
 - The Windows job of the test workflow passes again: the `gin prime` test of a slow memories job no longer depends on a 0.3 s budget, and the parity test of a timed-out command no longer fails while Windows still holds the folder of the killed command.

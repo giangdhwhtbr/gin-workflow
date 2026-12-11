@@ -43,6 +43,12 @@ def _parser() -> argparse.ArgumentParser:
     item.add_argument("--discovered-from")
     item.add_argument("--run")
     item.add_argument("--actor")
+    item = sub.add_parser("bug-close", parents=[common])
+    item.add_argument("bead")
+    outcome = item.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--not-bug", dest="outcome", action="store_const", const="not-bug")
+    outcome.add_argument("--cancel", dest="outcome", action="store_const", const="cancel")
+    item.add_argument("--reason", required=True)
     item = sub.add_parser("to-manual", parents=[common])
     item.add_argument("id")
     item.add_argument("--reason", required=True)
@@ -260,6 +266,10 @@ def _run(args: argparse.Namespace) -> int:
         for warning in row["warnings"]:
             print(f"warning: {warning}", file=sys.stderr)
         return 0
+    if args.command == "bug-close":
+        row = bugs.close_bug(root, eff, args.bead, args.outcome, args.reason)
+        _emit(row, args.format, f"{row['bug']} closed {row['label']}")
+        return 0
     if args.command == "to-manual":
         row = e2e.to_manual(root, eff, args.id, args.reason)
         _emit(row, args.format, "\n".join([row["file"], row["spec"] or "no spec"]))
@@ -475,7 +485,7 @@ def main(argv: Sequence[str] | None = None) -> int:
               "parity": (_parity_parser, _run_parity),
               "runs": (_runs_parser, _run_runs), "report": (_report_parser, _run_report)}
     if not argv or argv[0] not in groups:
-        print("usage: gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export} ...\n"
+        print("usage: gin-qa cases {plan,next-id,pin,result,bug,bug-close,to-manual,new,split,renumber,check,export} ...\n"
               "       gin-qa e2e {init,plan,pin,run,check,export} ...\n"
               "       gin-qa tests {plan,pin,check,run} ...\n"
               "       gin-qa parity {plan,run,accept,verdict} <capability> ...\n"
