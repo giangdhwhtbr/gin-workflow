@@ -84,14 +84,11 @@ class GitLab:
                                  row.get("merge_commit_sha") or row.get("squash_commit_sha") or "", "", "", (), (),
                                  row.get("description") or "") for row in rows or []]
 
-    def pr_for_branch(self, branch: str, cwd: Path) -> team_host.PrInfo | None:
+    def prs_for_branch(self, branch: str, cwd: Path) -> list[team_host.PrInfo]:
         rows = team_host._run(self.name, ["mr", "list", "--source-branch", branch, "--all", "-F", "json"], cwd)
-        if not rows:
-            return None
-        state = _state(rows[0].get("state"))
-        return team_host.PrInfo(rows[0].get("web_url", ""), state, state == "merged",
-                                rows[0].get("merge_commit_sha") or rows[0].get("squash_commit_sha") or "",
-                                "", "", (), ())
+        return [team_host.PrInfo(row.get("web_url", ""), _state(row.get("state")), _state(row.get("state")) == "merged",
+                                 row.get("merge_commit_sha") or row.get("squash_commit_sha") or "",
+                                 row.get("sha") or "", "", (), ()) for row in rows or []]
 
     def repo_id(self, location: str, *, pr: bool = False) -> str:
         return repo_slug(location, pr=pr)

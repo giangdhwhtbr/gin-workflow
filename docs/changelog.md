@@ -14,6 +14,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 ### Fixed
 
+- With several pull requests on one branch name, `gin ship` works on one: the open one, else the one whose head is the branch tip, else the newest. An open pull request is no longer hidden by a newer merged one, and `gin ship close --evidence <pr-url>` accepts any pull request of the feature branch. The `pull request` step of `gin ship check` asks by the feature branch, not the checked-out one, and is skipped on the base branch (gin-workflow-1pgk).
 - A closed milestone that moved epics out keeps them in its figures: `gin milestone list --json` reads 7/12 instead of 7/7 (`epics.moved_out`), `velocity` gains `spilled_points` and `spilled_epics`, and `show` lists `moved_out` with `moved_out_to`. `gin milestone kickstart` warns about open epics without points, and with a past `--date` builds the scope from `milestone_moves` on that date ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
 - `gin orchestrate` accepts a `Dependencies:` line such as `Tracks 1, 2` and no longer warns about a bead titled `Track N: <title>`. An item `external <path>#lane-<lane>` is a finding: declare it in the lead plan's `Depends on lanes:`.
 - `gin setup doctor` in a Beads project adds a `bd:` action when `bd --version` is older than 1.3.4 or cannot be read, instead of staying silent ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).

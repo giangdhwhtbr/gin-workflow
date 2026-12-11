@@ -164,17 +164,16 @@ class Gitea:
                                               pull.get("body") or ""))
         return found
 
-    def pr_for_branch(self, branch: str, cwd: Path) -> team_host.PrInfo | None:
+    def prs_for_branch(self, branch: str, cwd: Path) -> list[team_host.PrInfo]:
         host, instance = self._origin(cwd)
         pulls = self._pages("pull request list", ["api", *host, "repos/{owner}/{repo}/pulls", "-f", "state=all",
                                                   *_PAGES, "--max-pages", _BRANCH_PAGES], cwd, instance)
-        same = [pull for pull in pulls if _head_branch(pull) == branch]
-        if not same:
-            return None
-        newest = max(same, key=lambda pull: pull.get("number") or 0)
-        merged = bool(newest.get("merged"))
-        return team_host.PrInfo(newest.get("html_url", ""), "merged" if merged else str(newest.get("state", "")),
-                                merged, newest.get("merge_commit_sha") or "", "", "", (), ())
+        same = sorted((pull for pull in pulls if _head_branch(pull) == branch),
+                      key=lambda pull: pull.get("number") or 0, reverse=True)
+        return [team_host.PrInfo(pull.get("html_url", ""),
+                                 "merged" if pull.get("merged") else str(pull.get("state", "")),
+                                 bool(pull.get("merged")), pull.get("merge_commit_sha") or "",
+                                 (pull.get("head") or {}).get("sha", ""), "", (), ()) for pull in same]
 
     def repo_id(self, location: str, *, pr: bool = False) -> str:
         """`host/owner/repo`, lower-cased; the port and any subpath are ignored (SSH and HTTP ports differ)."""
