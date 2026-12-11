@@ -465,15 +465,20 @@ class BeadsLinesTests(PrimeCase):
         self.assertIn("Workflow: wf-1", out)
 
     def test_a_slow_memories_job_leaves_the_earlier_lines_intact(self):
+        # The memories job waits until the card is out, so it outlasts the round however slow the runner is; the
+        # earlier jobs get a budget a slow Windows runner meets. Released before the temporary folder goes.
+        released = threading.Event()
+        self.addCleanup(released.set)
+
         def answer(root, argv, timeout=30):
             if argv[0] == "memories":
-                time.sleep(1)
+                released.wait(30)
             return [], None
 
-        with mock.patch.object(prime, "ROUND_TIMEOUT", 0.3), mock.patch("workflow_core.tasks.backend", return_value="beads"), \
+        with mock.patch.object(prime, "ROUND_TIMEOUT", 3), mock.patch("workflow_core.tasks.backend", return_value="beads"), \
                 mock.patch("workflow_core.tasks.query_result", side_effect=answer):
             out = self.prime("--workflow-id", "wf-1")[1]
-        self.assertIn("Beads memories: unknown (timed out after 0.3s)", out)
+        self.assertIn("Beads memories: unknown (timed out after 3s)", out)
         self.assertIn("Stage:", out)
         self.assertIn("Next: /gin:discuss wf-1", out)
         self.assertTrue(out.rstrip("\n").endswith(prime.REFERENCE))

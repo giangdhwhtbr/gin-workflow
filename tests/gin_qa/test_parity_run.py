@@ -25,7 +25,8 @@ class RunCase(unittest.TestCase):
     legacy = True
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # On Windows a killed command can hold the folder open for a moment after the run returns.
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == "nt")
         self.root, self.bin = make_parity_repo(Path(self.tmp.name), legacy=self.legacy)
 
     def tearDown(self):
