@@ -2,28 +2,7 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
-## [Unreleased]
-
-### Upgrade notes
-
-- Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings. In team mode they also reach `gin record plan-approved` and the `lane plan` step of `gin ship check`, which run the same check.
-
-### Added
-
-- `gin milestone kickstart <id> --recommit` rebuilds the commitment of a milestone, closed ones included, from `milestone_moves` with the current points, and comments the old and new value ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
-
-### Fixed
-
-- `gin team claim`, `reassign`, `handoff`, and `complete` refuse to run, with exit 2 and no bead touched, when bd is older than 1.3.4 or its version cannot be read, because older bd takes over a bead another member holds. `gin setup doctor` and these commands accept a pre-release bd such as `1.4.0-rc1`, read as its `X.Y.Z` part. CI gains a `linux-bd` job that runs the suite with bd 1.3.4 (gin-workflow-0hbm).
-- `/gin:schedule` starts the run itself after `gin schedule add`, running each queued item with `/gin:execute --scheduled <workflow_id>` until `gin schedule show --format json` shows an empty `order`. The `/goal` from `gin schedule goal` is now a resume line to paste only after the session stops (gin-workflow-8v8x).
-- With several pull requests on one branch name, `gin ship` works on one: the open one, else the one whose head is the branch tip, else the newest. An open pull request is no longer hidden by a newer merged one, and `gin ship close --evidence <pr-url>` accepts any pull request of the feature branch. The `pull request` step of `gin ship check` asks by the feature branch, not the checked-out one, and is skipped on the base branch (gin-workflow-1pgk).
-- A closed milestone that moved epics out keeps them in its figures: `gin milestone list --json` reads 7/12 instead of 7/7 (`epics.moved_out`), `velocity` gains `spilled_points` and `spilled_epics`, and `show` lists `moved_out` with `moved_out_to`. `gin milestone kickstart` warns about open epics without points, and with a past `--date` builds the scope from `milestone_moves` on that date ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
-- `gin orchestrate` accepts a `Dependencies:` line such as `Tracks 1, 2` and no longer warns about a bead titled `Track N: <title>`. An item `external <path>#lane-<lane>` is a finding: declare it in the lead plan's `Depends on lanes:`.
-- `gin setup doctor` in a Beads project adds a `bd:` action when `bd --version` is older than 1.3.4 or cannot be read, instead of staying silent ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).
-- `gin prime` in team mode with a slow Beads no longer shows nearly every line as `unknown (timed out after 9s)` ([#56](https://github.com/giangdhwhtbr/gin-workflow/issues/56)). In team mode the kind reuses the workflow bead that `gin state` read, the memories run before the slow lane read, the pull-request call starts after the round instead of beside it, and a line that timed out or was never started names the command that fills it, such as `run bd memories`.
-- `gin ship check` no longer suggests `gin ship close --evidence <pr-url>` for a merged pull request of the same branch name whose head is not the branch head, such as an older spec-only pull request; it reports the stale pull request instead.
-
-## [3.6.0] - 2026-12-08
+## [3.6.0] - 2026-12-11
 
 ### Upgrade notes
 
@@ -31,6 +10,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - Remove `agent` from `team.members` before installing an earlier version, because that version refuses the key.
 - Run `./install.sh` (or `install.ps1` on Windows) again on each machine: the Claude Code hooks file gains the `SessionStart` and `PreCompact` entries that run `gin prime`.
 - A `bd prime` hook installed by `bd setup claude` can go: the card already carries the Beads memories.
+- Check approved plans with `gin orchestrate --check` before you run orchestrate on them again. `Dependencies:` now reads `Tracks 1, 2`, `Track 1, 2`, `;` between items, and a note after any item, and `gin team check-plan` reports the same findings. In team mode they also reach `gin record plan-approved` and the `lane plan` step of `gin ship check`, which run the same check.
 
 ### Added
 
@@ -50,6 +30,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `gin ship` runs the steps of the `ship` stage with `check`, `merge`, `pr`, `keep`, `discard`, and `close`. See [`gin ship`](reference/cli.md#gin-ship).
 - `gin reviewer record` records a review as a `review.completed` event. `gin reviewer` prints a `mode` and, with `--task-id`, the next `cycle`. See [`gin reviewer`](reference/cli.md#gin-reviewer).
 - `gin ship check` gains the `branch review` step: a branch with a self-checked track needs one recorded review of the branch tip before it ships.
+- `gin milestone kickstart <id> --recommit` rebuilds the commitment of a milestone, closed ones included, from `milestone_moves` with the current points, and comments the old and new value ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
 
 ### Changed
 
@@ -82,6 +63,14 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 - `gin-qa cases bug` files a case with `Priority: critical` as a P0 bug, and `gin-qa cases due` includes critical cases in the `high` and `high+medium` regression levels ([#44](https://github.com/giangdhwhtbr/gin-workflow/issues/44)).
 - `gin specs reqs --change <epic>` finds the change after `gin specs archive`: it looks in `docs/changes/archive/` for `<YYYY-MM-DD>-<epic>[-*]` and returns the current living block of each requirement of the archived delta, with `change` set to the archived folder. `gin-qa cases due`, `plan`, and `check --change` keep the per-epic scope after ship ([#43](https://github.com/giangdhwhtbr/gin-workflow/issues/43)).
 - `gin orchestrate --plan <change>/04-plan.lane-<lane>.md` in team mode with the SDD layout accepts the lane plan beside the change's `04-plan.md` instead of reporting `Plan: the SDD layout reads <change>/04-plan.md`, and gives the lane's track beads `--spec-id <change>` ([#53](https://github.com/giangdhwhtbr/gin-workflow/issues/53)).
+- `gin team claim`, `reassign`, `handoff`, and `complete` refuse to run, with exit 2 and no bead touched, when bd is older than 1.3.4 or its version cannot be read, because older bd takes over a bead another member holds. `gin setup doctor` and these commands accept a pre-release bd such as `1.4.0-rc1`, read as its `X.Y.Z` part. CI gains a `linux-bd` job that runs the suite with bd 1.3.4 (gin-workflow-0hbm).
+- `/gin:schedule` starts the run itself after `gin schedule add`, running each queued item with `/gin:execute --scheduled <workflow_id>` until `gin schedule show --format json` shows an empty `order`. The `/goal` from `gin schedule goal` is now a resume line to paste only after the session stops (gin-workflow-8v8x).
+- With several pull requests on one branch name, `gin ship` works on one: the open one, else the one whose head is the branch tip, else the newest. An open pull request is no longer hidden by a newer merged one, and `gin ship close --evidence <pr-url>` accepts any pull request of the feature branch. The `pull request` step of `gin ship check` asks by the feature branch, not the checked-out one, and is skipped on the base branch (gin-workflow-1pgk).
+- A closed milestone that moved epics out keeps them in its figures: `gin milestone list --json` reads 7/12 instead of 7/7 (`epics.moved_out`), `velocity` gains `spilled_points` and `spilled_epics`, and `show` lists `moved_out` with `moved_out_to`. `gin milestone kickstart` warns about open epics without points, and with a past `--date` builds the scope from `milestone_moves` on that date ([#55](https://github.com/giangdhwhtbr/gin-workflow/issues/55)).
+- `gin orchestrate` accepts a `Dependencies:` line such as `Tracks 1, 2` and no longer warns about a bead titled `Track N: <title>`. An item `external <path>#lane-<lane>` is a finding: declare it in the lead plan's `Depends on lanes:`.
+- `gin setup doctor` in a Beads project adds a `bd:` action when `bd --version` is older than 1.3.4 or cannot be read, instead of staying silent ([#58](https://github.com/giangdhwhtbr/gin-workflow/issues/58)).
+- `gin prime` in team mode with a slow Beads no longer shows nearly every line as `unknown (timed out after 9s)` ([#56](https://github.com/giangdhwhtbr/gin-workflow/issues/56)). In team mode the kind reuses the workflow bead that `gin state` read, the memories run before the slow lane read, the pull-request call starts after the round instead of beside it, and a line that timed out or was never started names the command that fills it, such as `run bd memories`.
+- `gin ship check` no longer suggests `gin ship close --evidence <pr-url>` for a merged pull request of the same branch name whose head is not the branch head, such as an older spec-only pull request; it reports the stale pull request instead.
 
 ## [3.5.4] - 2026-11-27
 
