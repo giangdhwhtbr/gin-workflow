@@ -2160,6 +2160,26 @@ class TestClose(ShipCloseCase):
         self.assertEqual(0, code, out)
         self.assertEqual(f"shipped: {merged}", self.bead(EPIC)["close_reason"])
 
+    def test_gone_branch_names_the_stale_worktree_of_an_abandoned_track(self):
+        self.write("src/late.py", "# written after the workflow started\n")
+        self.commit("feat: late")
+        git(self.root, "worktree", "remove", "--force", str(self.track_worktree(2)))
+        with mock.patch.dict(ship.SUBCOMMANDS, {"merge": ship.MERGE_STEPS[:-1]}), \
+                mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
+            code, out, _ = self.merge()
+        self.assertEqual(0, code, out)
+        merged = git(self.root, "rev-parse", "main")
+        worktrees.checkout(self.root, f"{EPIC}.2", "feat/login-t2", self.root)  # the stale worktree comes back
+        for run, argv in ((self.merge, ()), (self.close, ("--evidence", merged))):
+            code, out, _ = run(*argv)
+            self.assertEqual(1, code, out)
+            self.assertIn(f"cause: feat/login-t2 holds commits {merged[:12]} does not contain", out)
+            self.assertIn(f"gin worktree cleanup {EPIC}.2, then git branch -D feat/login-t2,", self.line(out, "next:"))
+        worktrees.cleanup(self.root, f"{EPIC}.2")
+        git(self.root, "branch", "-D", "feat/login-t2")
+        code, out, _ = self.close("--evidence", merged)
+        self.assertEqual(0, code, out)
+
     def test_close_gone_branch_with_its_merged_pull_request(self):
         merged = self.merged_on_the_host()
         self.delete_the_feature_branch()

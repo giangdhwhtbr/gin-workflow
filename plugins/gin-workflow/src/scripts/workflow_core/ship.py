@@ -1055,15 +1055,20 @@ def _merged_by_reflog(context: Context, feature: str) -> str:
 
 def _lacks_track(context: Context, name: str, detail: str, feature: str, evidence: str = "") -> StepResult | None:
     """The failure of step `name` when the reflog records the merge of the deleted feature branch, as the commit
-    `evidence` when given, and that commit lacks track branches that still exist, each named; None otherwise."""
+    `evidence` when given, and that commit lacks track branches that still exist, each named; None otherwise. An
+    owned worktree of such a branch is named for `gin worktree cleanup` first, as git deletes no checked-out branch."""
     commit, lacks = _reflog_merge(context, feature)
     if not lacks or evidence not in ("", commit):
         return None
     one, names = len(lacks) == 1, ", ".join(lacks)
+    child = f"--repository {context.main_root} " if context.parent else ""
+    cleanups = [f"gin worktree cleanup {child}{tree.path.name}" for _, tree in _track_worktrees(context, feature)
+                if _owned(context, tree) and tree.branch in lacks]
+    remove = f"remove each stale track worktree with {', then '.join(cleanups)}, then " if cleanups else ""
     return StepResult(name, "failed", detail,
                       cause=f"{names} {'holds' if one else 'hold'} commits {commit[:12]} does not contain",
-                      next=f"git branch -D {' '.join(lacks)} when {'it is' if one else 'they are'} abandoned, then "
-                           f"run gin ship {context.subcommand} again; when {'its' if one else 'their'} work is "
+                      next=f"when {names} {'is' if one else 'are'} abandoned, {remove}git branch -D {' '.join(lacks)}, "
+                           f"then run gin ship {context.subcommand} again; when {'its' if one else 'their'} work is "
                            f"needed, merge {names} into {context.base}, then {_by_hand(context)}")
 
 
