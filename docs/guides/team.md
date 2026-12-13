@@ -16,7 +16,7 @@ flowchart TD
 Run `/team-setup` and answer as the lead. It asks for:
 
 - the host (`github`, `gitlab`, `gitea`, or `codecommit`) and the commit convention (`conventional` or `none`);
-- members: git email, roles, and host login for each person (on `codecommit`, the `aws_identity` instead);
+- members: git email, roles, and host login for each person (on `codecommit`, also the `aws_identity`);
 - areas: a name, path globs (including the area's tests), the `lead` role, and optionally the `roles` allowed to own tracks;
 - approvals: which roles approve `requirement_confirmed`, `ship`, and the `/roadmap` pull request (`roadmap`), as `host` (the host enforces approvals, see [Approval policies](#approval-policies); `/team-setup` proposes it), a role list, or an [`{all, any}` policy](#approval-policies), and `area_lead` or roles for `plan_approved` (`[]` for none);
 - optionally shared Beads: a separate repository used as `team.beads_sync.remote`.
@@ -42,7 +42,7 @@ team:
 
 ## Approval policies
 
-A gate policy has four forms; `requirement_confirmed` also takes a [map per kind](#policy-per-epic-kind). A role list needs approval from one member holding a listed role. `{all: [roles], any: [roles]}` needs every `all` role and one `any` role, and needs gin-workflow 3.1 or later. `plan_approved: area_lead` needs the lead of each area the plan touches. `host` makes a merged pull request in this repository or a `workspace.repos` repository the proof: gin checks no approver, so the host's branch protection (required reviews, code owners, required status checks) must enforce approvals. Keys and checks are in [config](../reference/config.md#team).
+A gate policy has four forms; `requirement_confirmed` also takes a [map per kind](#policy-per-epic-kind). A role list needs approval from one member holding a listed role. `{all: [roles], any: [roles]}` needs every `all` role and one `any` role, and needs gin-workflow 3.1 or later. `plan_approved: area_lead` needs the lead of each area the plan touches. `host` makes a merged pull request in this repository or a `workspace.repos` repository the proof: gin checks no approver, so the host's branch protection (required reviews, code owners, required status checks) must enforce approvals. Keys and checks are in [config](../reference/config.md#team). To add an agent account that cannot approve the gates people keep, see [Agents as team members](agent-members.md).
 
 ```yaml
   approvals:
@@ -102,7 +102,7 @@ Milestone writes and `gin points` follow `team.permissions.milestone`, and with 
 
 To hand a track over (a member runs out of quota or is away), the current assignee or the area lead runs `gin team handoff <bead> <email>` from the main checkout. It acts on the whole lane and refuses when the lane worktree has uncommitted or untracked files. Otherwise it pushes the lane branch and the review ref, records the branch on the bead, and reassigns it with a fresh lease. `gin team handoff <bead> --release` instead returns the bead to the pool: it loses its assignee and lease, reopens, and gets the label `released`. Any member then sees it in `gin team ready` and may claim it whatever their areas. The new owner runs `gin team takeover <bead>` in the main checkout of their clone (for a child track, from the parent checkout). It fetches the branch, checks it out at the lane worktree, fetches the review ref, and claims the lane. The plan's `Owner:` field is not changed.
 
-A member runs their lane with `gin goal --workflow-id <epic>`, which covers the tracks assigned to them; `--lane <name>` picks one lane and also covers its unassigned tracks. Agents review each track; the lead or another approving role reviews the lane's pull request. Contracts are approved with the plan ([command](../reference/cli.md#gin-goal)).
+A member runs their lane with `gin goal --workflow-id <epic>`, which covers the tracks assigned to them; `--lane <name>` picks one lane and also covers its unassigned tracks. Agents review each track; the lead or another approving role reviews the lane's pull request. On Claude Code, `/gin:execute` runs the claimed lane through [`gin execute`](../reference/cli.md#gin-execute): an agent reviews every track, the lane branch is pushed after each run that closes a track, and no pull request is opened before `ship`. Contracts are approved with the plan ([command](../reference/cli.md#gin-goal)).
 
 The owner of a lane bead claims it with `gin team claim <bead>` and, in the lane worktree, runs `/plan` for the lane. It writes the lane plan `<plan stem>.lane-<lane>.md` beside the lead's plan, with the lane's tracks and a `Decision:` under each question marked for the lane. `gin team check-plan <lane plan>` checks the lane plan against the lane's declaration and its questions. No gate is recorded, and the lead reviews the lane plan with the lane's pull request. `/orchestrate` for the lane plan then creates the lane's track beads and routes and closes the lane bead. At ship, the lane skill tells the agent to run the same check again. Until the lane has tracks, `gin goal` prints `No goal: lane <name> has no tracks yet; run /plan for it.` ([command](../reference/cli.md#gin-team)).
 
@@ -150,7 +150,7 @@ For an instance behind an access proxy, `gt auth login` also takes `--header` an
 
 - `gt` on `PATH` is Gitea's CLI. Graphite also names its CLI `gt`, and the check tells them apart by the output of `gt --version`.
 - `gt` is logged in to the instance of `origin`. An https remote names the instance. For an SSH remote, gin looks for the logged-in instance with the same host name; with several matches, log in to one only or use an https remote.
-- The instance runs Gitea 28 or later.
+- The instance runs Gitea 28 or later, the oldest release `gt` documents. Gitea 1.x, the release line before 28, passes with a note instead of failing.
 
 Two limits apply. gin identifies a Gitea repository by host, owner, and repository name, so do not run two Gitea instances on one host with the same repository paths. `gin team deps` and `gin specs trace` scan the newest 500 pull requests and at most 100 search hits.
 
@@ -158,13 +158,13 @@ Two limits apply. gin identifies a Gitea repository by host, owner, and reposito
 
 Set `team.host: codecommit`. CodeCommit has no CODEOWNERS file, pull request template, or CI workflow, so `team init` writes only the commit-msg hook, and `team init --ci` is refused with exit 2: use CodeBuild or CodePipeline for CI.
 
-Each member who holds an approving role needs `aws_identity`, which gin matches against the approver. It is the IAM user name, or `<role>/<session>` for an assumed role (`arn:aws:sts::<account>:assumed-role/Dev/alice` matches `Dev/alice`). gin matches the role too, so a session named `alice` under another role is not alice. Anyone who may assume the same role can still pick any session name: use AWS SSO, which sets the session name, or an `sts:RoleSessionName` condition in the role trust policy. A bare session name such as `alice` matches no assumed role, so prefix it with the role. `gin team check` reports an approver without it as an error.
+Every member needs `login`, as on any host. Each member who holds an approving role also needs `aws_identity`, which gin matches against the approver. It is the IAM user name, or `<role>/<session>` for an assumed role (`arn:aws:sts::<account>:assumed-role/Dev/alice` matches `Dev/alice`). gin matches the role too, so a session named `alice` under another role is not alice. Anyone who may assume the same role can still pick any session name: use AWS SSO, which sets the session name, or an `sts:RoleSessionName` condition in the role trust policy. A bare session name such as `alice` matches no assumed role, so prefix it with the role. `gin team check` reports an approver without it as an error.
 
 ```yaml
 team:
   host: codecommit
   members:
-    alice@example.com: {roles: [be_lead], aws_identity: Dev/alice}
+    alice@example.com: {roles: [be_lead], login: alice, aws_identity: Dev/alice}
 ```
 
 gin calls `aws` with your environment, so it needs credentials (`aws configure` or `aws sso login`) and a region. The region comes from the `origin` remote (`codecommit::<region>://<repo>` or the https form `git-codecommit.<region>.amazonaws.com`), else from `AWS_REGION`, else from `AWS_DEFAULT_REGION`. When the remote is `codecommit://<profile>@<repo>`, set `AWS_PROFILE` to that profile, because gin does not read the profile from the remote.

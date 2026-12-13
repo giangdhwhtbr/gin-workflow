@@ -20,7 +20,7 @@ from team_fixtures import run_cli as run_cli_subprocess, run_cli_in_process as r
 from workflow_core.configuration import ConfigValidationError, resolve_effective_config, validate_portable_config  # noqa: E402
 from workflow_core.epic_kind import KINDS  # noqa: E402
 from workflow_core.team import (  # noqa: E402
-    can_waive, check_lane_plan, check_plan, check_plan_repos, gate_roles, has_policy, load_team, plan_lanes, plan_tracks, policy_for, repo_slug,
+    can_waive, check_approval, check_lane_plan, check_plan, check_plan_repos, gate_roles, has_policy, load_team, plan_lanes, plan_tracks, policy_for, repo_slug,
     verify_gate)
 from workflow_core.workspace import Workspace, repos_from  # noqa: E402
 from workflow_core.team_host import fetch_pr  # noqa: E402
@@ -425,6 +425,30 @@ class TestSharedGates(GateCase):
         self.assertEqual(["REQ-AUTH-003"], [row["id"] for row in mirrored])
         self.assertEqual(self.events()[-1]["payload"]["requirements"], mirrored)
 
+    def test_requirement_confirmed_reads_the_delta_at_the_merge_commit(self):
+        config = self.root / ".agent-workflow/config.yaml"
+        config.write_text(config.read_text() + "artifacts:\n  layout: sdd\n")
+        resolve_effective_config(self.root)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "base")
+        git(self.root, "switch", "-qc", "spec")
+        delta_path = "docs/changes/e-1-lockout/02-spec-delta.md"
+        write(self.root, "docs/changes/e-1-lockout/01-proposal.md", "# Lockout\n\nEpic: e-1\n")
+        write(self.root, delta_path, delta(added=ADDED_BLOCK))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "spec")
+        merged = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "switch", "-q", "main")
+        pr = gh_pr(author="binh-dev", files=[delta_path], reviews=[("an-ba", "APPROVED", "c1")])
+        self.gh({**pr, "mergeCommit": {"oid": merged}})
+        self.bd({"e-1": {"id": "e-1", "issue_type": "epic", "status": "open", "metadata": {}}})
+        result = run_cli(self.root, "record", "requirement-confirmed", "--evidence", PR, "--workflow-id", "e-1",
+                         env=self.env)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("no requirement hashes", result.stdout)
+        gates = json.loads(self.bd_updates()[-1][4].removeprefix("gates="))
+        self.assertEqual(["REQ-AUTH-003"], [row["id"] for row in gates["requirement_confirmed"]["requirements"]])
+
     def test_state_reads_a_gate_from_the_epic_bead(self):
         proof = {"pr_url": PR, "merge_commit": "m" * 40, "approvers": ["binh@corp.com"], "actor": "binh@corp.com",
                  "at": "2026-11-01T00:00:00Z"}
@@ -437,7 +461,7 @@ class TestSharedGates(GateCase):
 
     @unittest.skipIf(os.name == "nt", "runs a #! stub script, which needs POSIX")
     def test_standalone_shipped_stays_unknown_when_the_tracker_read_fails(self):
-        # The shared-gates reads succeed (first two `bd show`); the later closed-check read fails.
+        # The shared-gates read succeeds (the first `bd show`, reused for the gates); the closed-check read fails.
         proof = {"pr_url": PR, "merge_commit": "m" * 40, "approvers": ["an@corp.com"], "actor": "binh@corp.com",
                  "at": "2026-11-01T00:00:00Z"}
         bead = [{"id": "e-1", "issue_type": "task", "status": "closed", "metadata": {"gates": json.dumps({"shipped": proof})}}]
@@ -445,7 +469,7 @@ class TestSharedGates(GateCase):
         script = self.bin / "bd"
         script.write_text(f"#!/bin/sh\n[ \"$1\" = list ] && echo '[]' && exit 0\n"
                           f"n=$(cat \"$0.n\" 2>/dev/null || echo 0); echo $((n+1)) > \"$0.n\"\n"
-                          f"[ $n -lt 2 ] && echo '{json.dumps(bead)}' && exit 0\necho boom >&2; exit 1\n")
+                          f"[ $n -lt 1 ] && echo '{json.dumps(bead)}' && exit 0\necho boom >&2; exit 1\n")
         script.chmod(0o755)
         state = json.loads(run_cli(self.root, "state", "--workflow-id", "e-1", "--format", "json", env=self.env).stdout)
         self.assertEqual("unknown", state["gates"]["shipped"])
@@ -835,6 +859,14 @@ class TestPlanChecks(unittest.TestCase):
             with self.subTest(finding):
                 self.assertEqual([finding], check_plan(self.team, write(self.root, PLAN_PATH, text)))
 
+    def test_dependencies_are_read_as_orchestrate_reads_them(self):
+        def tracks(deps: str) -> str:
+            return PLAN + f"\n### Track 9: Extra\n- **Dependencies**: {deps}\n"
+        self.assertEqual([], [f for f in check_plan(self.team, write(self.root, PLAN_PATH, tracks("Tracks 1, 2")))
+                              if "Dependencies" in f])
+        found = check_plan(self.team, write(self.root, PLAN_PATH, tracks("see the spec")))
+        self.assertIn("Track 9: cannot read Dependencies 'see the spec'", found)
+
     def test_tracks_are_checked_against_their_declared_lane(self):
         self.assertEqual([], check_plan(self.team, write(self.root, PLAN_PATH, MIXED)))
         cases = [
@@ -906,6 +938,15 @@ class TestPlanChecks(unittest.TestCase):
         path = write(self.root, PLAN_PATH, PLAN.replace("### Track 2: Form", sample + "\n### Track 2: Form"))
         self.assertEqual([1, 2], [track.number for track in plan_tracks(path)])
         self.assertEqual("frontend", plan_tracks(path)[1].area)
+
+    def test_files_after_a_nested_or_prose_closed_fence_are_read(self):
+        steps = ("**Steps:**\n1. Write:\n   ```\n   ### Track 9: Sample\n   ```bash\n   gin team handoff\n   ```\n   ```\n"
+                 "2. Test:\n   ```python\n   def test(): pass\n   ``` Run `pytest`: fails.\n\n")
+        path = write(self.root, PLAN_PATH, PLAN.replace("**Files:**\n- Modify: `web", steps + "**Files:**\n- Modify: `web"))
+        self.assertEqual([1, 2], [track.number for track in plan_tracks(path)])
+        self.assertEqual(("web/login.tsx",), plan_tracks(path)[1].files)
+        lanes = write(self.root, PLAN_PATH, "# Plan\n\n" + steps + LANES.split("\n", 1)[1])
+        self.assertEqual(["api", "web"], [lane.name for lane in plan_lanes(lanes)])
 
     def test_behavior_bullets_outside_files_are_not_files(self):
         plan = PLAN.replace("- Modify: `web/login.tsx:10-20`\n",
@@ -1265,6 +1306,35 @@ class TestObjectPolicies(GateCase):
         result = self.record("plan-approved")
         self.assertEqual(1, result.returncode)
         self.assertIn("missing approval from be_lead for area backend", result.stderr)
+
+    def approval(self, author: str, *approvers: str, roles: list[dict] | None = None) -> list[str]:
+        """Reasons of the ship gate for a PR by `author`, approved by `approvers`; `roles` collects `missing_roles`."""
+        self.ship_pr(author, *approvers)
+        team = load_team(yaml.safe_load((self.root / ".agent-workflow/config.yaml").read_text()))
+        with mock.patch("workflow_core.team_host.tool", return_value=str(self.bin / "gh")):
+            pr = fetch_pr(PR, "github", self.root)
+        return check_approval("ship", pr, team, root=self.root, before_merge=True, missing_roles=roles)
+
+    def test_skipped_sole_holder_role_adds_no_missing_role(self):
+        self.use_policy("{all: [qe], any: [be_lead]}")
+        roles: list[dict] = []
+        self.assertEqual(["missing approval from one of be_lead"], self.approval("dung-qe", "chi-fe", roles=roles))
+        self.assertEqual([{"roles": ["be_lead"], "area": None}], roles)
+
+    def test_role_without_another_holder_adds_no_missing_role(self):
+        self.use_policy("{all: [qe]}")
+        roles: list[dict] = []
+        self.assertEqual(["qe has no holder other than the author; add a holder or an `any` role"],
+                         self.approval("dung-qe", "binh-dev", roles=roles))
+        self.assertEqual([], roles)
+
+    def test_check_approval_without_the_list_is_unchanged(self):
+        self.use_policy("{all: [qe], any: [be_lead]}")
+        reasons = ["missing approval from qe", "missing approval from one of be_lead"]
+        self.assertEqual(reasons, self.approval("an-ba"))
+        roles: list[dict] = []
+        self.assertEqual(reasons, self.approval("an-ba", roles=roles))
+        self.assertEqual([{"roles": ["qe"], "area": None}, {"roles": ["be_lead"], "area": None}], roles)
 
     def test_object_policy_unknown_key_is_refused(self):
         raw = yaml.safe_load(TEAM.format(host="github"))["team"]

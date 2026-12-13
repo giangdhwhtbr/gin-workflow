@@ -54,14 +54,13 @@ class GitHub:
         return [team_host.PrInfo(row.get("url", ""), "merged", True, (row.get("mergeCommit") or {}).get("oid", ""),
                                  "", "", (), (), row.get("body") or "") for row in rows or []]
 
-    def pr_for_branch(self, branch: str, cwd: Path) -> team_host.PrInfo | None:
+    def prs_for_branch(self, branch: str, cwd: Path) -> list[team_host.PrInfo]:
         rows = team_host._run(self.name, ["pr", "list", "--head", branch, "--state", "all",
-                                          "--json", "url,state,mergeCommit"], cwd)
-        if not rows:
-            return None
-        state = str(rows[0].get("state", "")).lower()
-        return team_host.PrInfo(rows[0].get("url", ""), state, state == "merged",
-                                (rows[0].get("mergeCommit") or {}).get("oid", ""), "", "", (), ())
+                                          "--json", "url,state,mergeCommit,headRefOid"], cwd)
+        return [team_host.PrInfo(row.get("url", ""), str(row.get("state", "")).lower(),
+                                 str(row.get("state", "")).lower() == "merged",
+                                 (row.get("mergeCommit") or {}).get("oid", ""), row.get("headRefOid") or "",
+                                 "", (), ()) for row in rows or []]
 
     def repo_id(self, location: str, *, pr: bool = False) -> str:
         return repo_slug(location, pr=pr)

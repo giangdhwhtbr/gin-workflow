@@ -54,6 +54,12 @@ Bắt đầu mỗi stage của vòng đời với một context nhỏ và liên 
 
 `/model`, `/clear`, `/compact`, và `/goal` là các lệnh của Claude Code. Hành vi của chúng đến từ Claude Code, không phải từ gin-workflow.
 
+## Chạy execute như một workflow { #running-execute-as-a-workflow }
+
+Trên Claude Code, `/gin:execute` không kèm tham số chạy các track sẵn sàng mà không cần người trong một lần chạy workflow. Claude Code hỏi bạn cho phép lần chạy đó, và lời nhắc này là bình thường. Một lần chạy bị dừng hoặc bị từ chối không được tiếp tục: lần `/gin:execute` kế tiếp bắt đầu lại từ `gin execute prepare` và chọn lại các track đã claim. Các lệnh nằm ở [`gin execute`](../reference/cli.md#gin-execute).
+
+Đặt `"disableWorkflows": true` trong một file settings của Claude Code, hoặc `CLAUDE_CODE_DISABLE_WORKFLOWS=1` trong môi trường, để tắt đường này. Khi đó `/gin:execute` chạy vòng lặp trong session và nói lý do. `gin goal` với `/goal` vẫn dùng được.
+
 ## Chạy nhiều session song song { #running-several-sessions-in-parallel }
 
 Cho mỗi session một worktree riêng ngay từ phút đầu. Một checkout chỉ có một `HEAD`, nên hai session trong cùng một checkout sẽ commit vào branch nào được chuyển tới sau cùng.

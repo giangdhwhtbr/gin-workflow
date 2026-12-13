@@ -68,6 +68,15 @@ class TestSpecsTraceStatus(HostRepoCase):
                           "merge_commit": "abc"}, result)
         self.assertEqual([["glab", *BRANCH_LIST]], calls(self.bin))
 
+    def test_gitlab_lists_every_merge_request_of_the_branch_with_its_head(self):
+        root = self.repo("gitlab")
+        fake_cli(self.bin, "glab", [{"argv": BRANCH_LIST, "stdout": [
+            {"web_url": "u2", "state": "closed", "sha": "a" * 40}, {"web_url": "u1", "state": "merged", "sha": "b" * 40}]}])
+        with mock.patch.dict(os.environ, path_with(self.bin)):
+            found = adapter("gitlab").prs_for_branch("spec/ep-1-lockout", root)
+        self.assertEqual([("u2", "closed", "a" * 40), ("u1", "merged", "b" * 40)],
+                         [(pull.url, pull.state, pull.head_sha) for pull in found])
+
     def test_gitlab_status_open_and_none(self):
         root = self.repo("gitlab")
         change = make_change(root)

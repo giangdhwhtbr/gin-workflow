@@ -561,6 +561,50 @@ class SetupCliTests(unittest.TestCase):
             self.assertIn("glab", report["checks_details"]["executables"]["missing"])
             self.assertTrue(report["checks"]["executables"])
 
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_doctor_checks_the_bd_version_of_a_beads_project(self):
+        cases = {
+            "bd version 1.3.1 (abc1234)": "bd: 1.3.1 is older than the 1.3.4 gin needs; update Beads",
+            "bd version 1.3.4 (abc1234)": None,
+            "bd 1.4.0": None,
+            "bd version 1.4.0-rc1 (abc1234)": None,
+            "bd version 1.3.4-rc1 (abc1234)": None,
+            "bd version 1.3.3-rc1 (abc1234)": "bd: 1.3.3-rc1 is older than the 1.3.4 gin needs; update Beads",
+            "bd version dev": "bd: cannot read the version 'dev'",
+            "garbage": "bd: cannot read the version from `bd --version`",
+        }
+        for output, expected in cases.items():
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as directory, \
+                    tempfile.TemporaryDirectory() as bin_directory:
+                repository = Path(directory)
+                stub = Path(bin_directory) / "bd"
+                stub.write_text(f"#!/bin/sh\necho '{output}'\n", encoding="utf-8")
+                stub.chmod(0o755)
+                env = {**os.environ, "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"}
+                initialized = self.run_cli(repository, "init", "--approve", "--non-interactive",
+                                           "--set", "providers.task_tracking=beads", env=env)
+                self.assertEqual(0, initialized.returncode, initialized.stderr)
+                actions = json.loads(self.run_cli(repository, "doctor", "--format", "json", env=env).stdout)["actions"]
+                found = [action for action in actions if action.startswith("bd:")]
+                if expected is None:
+                    self.assertEqual([], found)
+                else:
+                    self.assertEqual(1, len(found), actions)
+                    self.assertTrue(found[0].startswith(expected), found)
+
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_doctor_does_not_check_the_bd_version_of_a_markdown_project(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as bin_directory:
+            repository = Path(directory)
+            stub = Path(bin_directory) / "bd"
+            stub.write_text("#!/bin/sh\necho 'bd version 1.0.0 (x)'\n", encoding="utf-8")
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"}
+            self.assertEqual(0, self.run_cli(repository, "init", "--approve", "--non-interactive",
+                                             "--set", "providers.task_tracking=markdown", env=env).returncode)
+            actions = json.loads(self.run_cli(repository, "doctor", "--format", "json", env=env).stdout)["actions"]
+            self.assertEqual([], [action for action in actions if action.startswith("bd:")])
+
     def test_doctor_explains_a_missing_main_harness_executable(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory)
@@ -669,6 +713,38 @@ class SetupCliTests(unittest.TestCase):
             self.assertEqual(payload["checks_details"]["review_ledgers"]["stale_count"], 1)
             self.assertIn("closed-bead", payload["checks_details"]["review_ledgers"]["stale_beads"])
             self.assertTrue(any("review-ledger.py cleanup --all-closed" in action for action in payload["actions"]))
+
+    @unittest.skipIf(os.name == "nt", "needs an extensionless stub with the POSIX execute bit on PATH")
+    def test_doctor_review_ledger_check_makes_a_bounded_number_of_bd_calls(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as bin_directory:
+            repository = Path(directory)
+            subprocess.run(["git", "init"], cwd=repository, check=True, capture_output=True)
+            ids = [f"bead-{n}" for n in range(5)]
+            for bead_id in ids:
+                review_dir = repository / ".planning" / "reviews" / bead_id
+                review_dir.mkdir(parents=True)
+                (review_dir / "review.json").write_text(json.dumps({"review_state": "draft", "repositories": []}))
+            log = Path(bin_directory) / "calls.log"
+            listing = json.dumps([{"id": i, "status": "closed"} for i in ids])
+            stub = Path(bin_directory) / "bd"
+            stub.write_text(
+                "#!/bin/sh\n"
+                f'echo "$1" >> "{log}"\n'
+                f"if [ \"$1\" = list ]; then echo '{listing}'; fi\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"}
+            # init records the bd it finds, so it runs with the stub on PATH too
+            self.run_cli(repository, "init", "--approve", "--non-interactive", env=env)
+            log.write_text("")
+            result = self.run_cli(repository, "doctor", env=env)
+            self.assertEqual(0, result.returncode, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(5, payload["checks_details"]["review_ledgers"]["stale_count"])
+            verbs = log.read_text().split()
+            self.assertEqual(1, verbs.count("list"))
+            self.assertNotIn("show", verbs)
 
 
     def test_init_writes_agents_block_and_claude_import(self):
@@ -988,7 +1064,7 @@ class SetupCliTests(unittest.TestCase):
             self.assertEqual({"installed": CLI_VERSION, "required": None, "status": "none"},
                              missing["checks_details"]["version"])
             self.assertIn("version: no .ginrc; run gin setup update --approve", missing["actions"])
-            self.assertIn(f"version: gin-qa 9.9.9 differs from gin {CLI_VERSION}; run ./install.sh --plugin gin-qa",
+            self.assertIn(f"version: gin-qa 9.9.9 differs from gin {CLI_VERSION}; update the gin-qa plugin",
                           missing["actions"])
             self.assertNotIn("version", missing["checks"])
             self.assertEqual(payload["status"], missing["status"])

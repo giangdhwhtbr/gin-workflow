@@ -50,6 +50,24 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.worktrees / "t9", worktrees.create(lane, "t9", "bead/t9", root=lane))
         self.assertFalse((lane / ".planning").exists())
 
+    def test_a_linked_worktree_of_a_submodule_places_worktrees_under_the_submodule_checkout(self):
+        # gin-workflow-nghc: a submodule's git dir is <super>/.git/modules/<x>, not <checkout>/.git.
+        parent = self.root / "super"
+        parent.mkdir()
+        git(parent, "init", "-q")
+        git(parent, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.root), "child")
+        child = parent / "child"
+        self.assertTrue((child / ".git").is_file())
+        lane = worktrees.create(child, "lane", "feat/lane")
+        self.assertEqual(child / ".planning/worktrees/lane", lane)
+        for root in (lane, None):
+            with self.subTest(root=root):
+                self.assertEqual(lane, worktrees._target(lane, "lane", root))
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    worktrees.create(lane, "lane", "feat/other", root=root)
+        self.assertEqual(child / ".planning/worktrees/t9", worktrees.create(lane, "t9", "bead/t9", root=lane))
+        self.assertFalse((lane / ".planning").exists())
+
     def test_a_plain_directory_inside_another_repository_keeps_its_own_path(self):
         # A workspace root that is no repository, inside one (a dotfiles home): worktrees stay under it.
         plain = self.root / "workspace"

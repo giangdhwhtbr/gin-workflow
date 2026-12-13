@@ -109,13 +109,13 @@ def _run(args: argparse.Namespace) -> int:
         _emit(result, args.format, "\n".join([f"status: {result['status']}", *lines]))
         return 1 if result["status"] == "refused" else 0
     if args.command == "reqs":
-        from .specs_reqs import requirements
+        from .specs_reqs import find_changes, requirements
 
-        change = None
+        changes = None
         if args.change:
             specs.require_layout(cfg, "sdd")
-            change = specs.find_change(root, cfg, args.change)
-        result = requirements(root, config, cfg, change)
+            changes = find_changes(root, cfg, args.change)
+        result = requirements(root, config, cfg, changes)
         qa_root = _qa_root(root)
         e2e = result["qa"].get("e2e")
         moved = workspace.e2e_checkout(root, Path.cwd(), e2e) if qa_root is None and isinstance(e2e, str) else None

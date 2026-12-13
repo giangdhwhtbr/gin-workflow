@@ -130,6 +130,14 @@ class TestLegacy(BugCase):
         self.assertRegex(text, r"- \*\*Checked:\*\* [0-9a-f]{8}\n")
         self.assertTrue(all(Path(call["cwd"]).resolve() == self.root.resolve() for call in self.calls()))
 
+    def test_a_critical_case_files_a_p0_bug(self):
+        write(self.root, FILE, CASE.replace("- **Priority:** low\n", "- **Priority:** critical\n"))
+        self.answer({"task show gw-epic": shown("gw-epic", "in_progress"), "task create": CREATED})
+        result = self.bug("TC-AUTH-001", "--actual", "An error page is shown")
+        self.assertEqual(0, result.returncode, result.stderr)
+        [call] = self.creates()
+        self.assertEqual("0", self.option(call["argv"], "-p"))
+
     def test_a_filed_bug_appends_a_failed_record_with_its_evidence(self):
         self.answer({"task show gw-epic": shown("gw-epic", "in_progress"), "task create": CREATED})
         result = self.bug("TC-AUTH-001", "--actual", "An error page is shown", "--evidence", "shots/1.png",
@@ -346,7 +354,8 @@ class TestAttachments(BugCase):
         self.assertEqual(([self.SHA], []), (row["attachments"], row["warnings"]))
         [add] = self.of("attach", "add")  # step 3 points outside its folder; step 1 has no file
         self.assertEqual("gw-bug1", add["argv"][2])
-        self.assertEqual(f"{self.RUN}/tc-auth-001/02.png", str(Path(add["argv"][3]).relative_to(self.root.resolve())))
+        self.assertEqual(f"{self.RUN}/tc-auth-001/02.png",
+                         Path(add["argv"][3]).relative_to(self.root.resolve()).as_posix())
         self.assertEqual("TC-AUTH-001", self.option(add["argv"], "--case"))
         self.assertEqual("2", self.option(add["argv"], "--step"))
         self.assertEqual("json", self.option(add["argv"], "--format"))
@@ -520,6 +529,75 @@ class TestSdd(BugCase):
         result = self.bug("TC-AUTH-001", "--actual", "Error")
         self.assertEqual(2, result.returncode)
         self.assertIn("no epic for TC-AUTH-001", result.stderr)
+
+
+class TestBugClose(BugCase):
+    """`gin-qa cases bug-close`: a bug bead logged by hand, closed as fixed, not a bug, or cancelled; no case is read."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = make_repo(self.base / "repo", layout="legacy")
+
+    def close(self, *args: str):
+        return qa(self.root, self.bin, "bug-close", *args)
+
+    def writes(self) -> list[list[str]]:
+        return [call["argv"] for call in self.calls() if call["argv"][:2] in (["task", "update"], ["task", "close"])]
+
+    def bead(self, **fields) -> dict:
+        return {"stdout": json.dumps([{"id": "gw-bug9", "issue_type": "bug", "status": "open", **fields}])}
+
+    def test_not_bug_labels_the_bead_then_closes_it_with_the_reason(self):
+        self.answer({"task show gw-bug9": self.bead(), "task update gw-bug9": {}, "task close gw-bug9": {}})
+        result = self.close("gw-bug9", "--not-bug", "--reason", "works as \"designed\"", "--format", "json")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({"bug": "gw-bug9", "label": "not:bug", "reason": 'works as "designed"'},
+                         json.loads(result.stdout))
+        self.assertEqual([["task", "update", "gw-bug9", "--add-label", "not:bug"],
+                          ["task", "close", "gw-bug9", "--reason", "not:bug: works as 'designed'"]], self.writes())
+
+    def test_cancel_labels_the_bead_cancelled(self):
+        self.answer({"task show gw-bug9": self.bead(status="in_progress"), "task update gw-bug9": {},
+                     "task close gw-bug9": {}})
+        result = self.close("gw-bug9", "--cancel", "--reason", "duplicate of gw-bug3")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("gw-bug9 closed cancelled", result.stdout.strip())
+        self.assertEqual([["task", "update", "gw-bug9", "--add-label", "cancelled"],
+                          ["task", "close", "gw-bug9", "--reason", "cancelled: duplicate of gw-bug3"]], self.writes())
+
+    def test_fixed_labels_the_bead_fixed(self):
+        self.answer({"task show gw-bug9": self.bead(), "task update gw-bug9": {}, "task close gw-bug9": {}})
+        result = self.close("gw-bug9", "--fixed", "--reason", "fixed in abc123")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([["task", "update", "gw-bug9", "--add-label", "fixed"],
+                          ["task", "close", "gw-bug9", "--reason", "fixed: fixed in abc123"]], self.writes())
+
+    def test_refuses_a_bead_that_is_not_an_open_bug(self):
+        for bead, cause in ((self.bead(issue_type="task"), "gw-bug9: not a bug (type task)"),
+                            (self.bead(status="closed"), "gw-bug9: already closed"),
+                            (None, "gw-bug9: no such bead")):
+            with self.subTest(cause=cause):
+                self.answer({"task show gw-bug9": bead} if bead else {})
+                result = self.close("gw-bug9", "--not-bug", "--reason", "x")
+                self.assertEqual(2, result.returncode)
+                self.assertIn(cause, result.stderr)
+                self.assertEqual([], self.writes())
+
+    def test_a_failed_close_exits_2_after_the_label(self):
+        self.answer({"task show gw-bug9": self.bead(), "task update gw-bug9": {},
+                     "task close gw-bug9": {"stderr": "close refused\n", "code": 1}})
+        result = self.close("gw-bug9", "--cancel", "--reason", "x")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("close refused", result.stderr)
+        self.assertEqual(["update", "close"], [argv[1] for argv in self.writes()])
+
+    def test_needs_exactly_one_outcome_and_a_reason(self):
+        for args in (("--reason", "x"), ("--not-bug", "--cancel", "--reason", "x"), ("--fixed", "--not-bug", "--reason", "x"), ("--not-bug",),
+                     ("--not-bug", "--reason", "two\nlines")):
+            with self.subTest(args=args):
+                result = self.close("gw-bug9", *args)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual([], self.calls())
 
 
 if __name__ == "__main__":

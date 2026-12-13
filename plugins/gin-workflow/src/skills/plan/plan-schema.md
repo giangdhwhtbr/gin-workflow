@@ -57,7 +57,7 @@ execution_strategy:
 
 ## Tasks
 ### Track 1: {name}
-- **Dependencies**: none | Track N
+- **Dependencies**: none | Track N | Tracks N, M (`,` or `;`; a note in parentheses may follow an item)
 - **Repo**: workspace only: the `workspace.repos` path this track changes, `.` for the parent
 - **Reads**: workspace only, optional: the `workspace.repos` paths this track reads and never edits, comma-separated
 - **Files**: one entry per file, indented under this label. `team check-plan` reads files only from this block: the leading backticked paths of each entry (comma-separated), after an optional `Create`, `Modify`, `Test`, or `Delete`; notes after them are ignored.
@@ -71,6 +71,10 @@ execution_strategy:
 - **Human gate**: omit, or what a person must do (credentials, production access, a manual or third-party approval); `/goal` runs stop before this track and its dependents
 - **Acceptance criteria**: strictly technical (in-scope code, tests, review approval)
 - **Estimated complexity**: low | medium | high
+- **Decisions**: each choice the developer must not remake
+- **Interfaces**: exact names and types the track adds or changes
+- **Tests**: each test by name, with what it proves
+- **Steps**: exact steps; only on the catalog's first model
 
 ### Track 2: {name}
 ...
@@ -85,7 +89,5 @@ execution_strategy:
 - [ ] Manual verification steps
 
 ## Notes
-- Omit `Effort:` when the catalog lists no efforts.
 - The user may override `Model:` and `Effort:` before plan approval.
-- Provider roles describe responsibility rather than filename patterns.
 - Deliverable merge-holds (e.g. "remain open until human-confirmed merge") apply exclusively to the Parent Bead. Individual track beads must close upon passing tests and code review to unblock downstream dependent tracks.

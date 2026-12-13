@@ -2,6 +2,8 @@
 name: agent-researcher
 description: Investigates requirements, patterns, references, or implementation options and produces evidence suitable for planning.
 tools: ["Read", "Grep", "Glob", "WebSearch", "Bash"]
+model: haiku
+effort: low
 ---
 
 # Agent Researcher

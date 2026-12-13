@@ -31,6 +31,7 @@ This repository separates responsibilities intentionally:
 - Use `bd remember` for durable project memory when needed.
 - Commit and push freely on feature/worktree branches; never commit directly to `main`/`master`. Creating a PR, merging into the base branch, or force-pushing requires explicit user approval (canonical: the Git section of `plugins/gin-workflow/src/references/stage-contract.md`).
 - Before ending work, follow the verification and handoff rules in `docs/concepts/lifecycle.md`.
+- After a ship (merge, release, or a bead closed by ship), sync Beads: `bd dolt pull`, then `bd dolt push`. Pull first so another machine's writes are not overwritten; report a conflict instead of forcing.
 - Cross-repo epics with gin-console live in `../gin-harness` (see its `AGENTS.md`).
 
 ## Non-Interactive Shell Commands

@@ -11,8 +11,8 @@ Run these in order for a feature. `workflow` picks the next one for you.
 | `discuss` | Clarify a requirement into a confirmed design spec before any planning, tasks, or code | `requirement_confirmed` |
 | `plan` | Turn the confirmed spec into an implementation plan with routed tracks | `plan_approved`, then `orchestration_ready` outside team mode |
 | `orchestrate` | Team mode only: run `gin orchestrate` to mirror the plan into Beads tracks, resolve provider routes, and prepare an isolated workspace. Outside team mode `plan` runs it | `orchestration_ready` |
-| `execute` | Implement and validate one ready track, in a native subagent or in the session | track closed |
-| `review` | Request or perform a bead review (independent or self check), with an optional review ledger | approved review |
+| `execute` | Implement and validate ready tracks: all unattended ones in a workflow run on Claude Code, or one track in a native subagent or in the session | track closed |
+| `review` | Request or perform a bead review, independent or a self check chosen by risk, with a `spec` and a `code` verdict and an optional review ledger | approved review |
 | `ship` | Run `gin ship check`, offer merge, PR, keep, or discard, and run the chosen `gin ship` command; after a pull request merges, `gin ship close` closes out ([steps](cli.md#gin-ship)) | `shipped` |
 
 ## gin: entry points and status
@@ -22,6 +22,7 @@ Run these in order for a feature. `workflow` picks the next one for you.
 | `workflow` | Route the current state to exactly one lifecycle stage, or diagnose a held workflow |
 | `quick` | Small, low-risk change without plan or beads: confirm, implement, verify per rigor, report. In team mode, started on the base branch, it pushes `quick/<slug>`, opens a pull request with the covering cases and the ship approval line, and records a `[gin quick]` comment on an epic or the active milestone |
 | `progress` | Report task status, blockers, open waivers, and next ready work without changing anything; for a milestone it lists the epics with `task list --parent <milestone-id>` |
+| `schedule` | Queue open work an agent can finish alone and run it unattended in the same session on Claude Code, with a `/goal` printed to resume ([commands](cli.md#gin-schedule)) |
 | `setup` | First-time repository configuration and requested setup maintenance |
 
 ## gin: supporting skills
@@ -67,6 +68,7 @@ See [QA](../guides/qa.md).
 |---|---|
 | `cases` | Write or update test cases from specs, one file per case under `cases/<capability>/` of the [QA home](../guides/qa.md#the-qa-home), traced to REQ-IDs |
 | `e2e` | Write, run, and check Playwright specs for `Type: e2e` cases by exploring the running application |
+| `parity` | Prove a rebuilt capability behaves like the legacy one by running both on the same inputs, comparing the outputs, and reading the verdict |
 | `report` | Write an offline HTML report of the test cases, with charts, filters, and per-step e2e screenshots |
 | `run` | Walk the manual cases of a capability with a tester, record each result, and file a bug bead linked to the case's epic for each failure |
 | `setup` | Set up QA in a repository from one interview: the guidelines, `README.md` in the QA home, and a project QA skill (`gin-qa-setup` in OpenCode) |
@@ -198,6 +200,7 @@ Create one track bead per track, including the QA tracks. Members claim a lane w
 `execute`:
 
 ```text
+/gin:execute
 /gin:execute <track-bead-id>
 Work test-first inside the track's Files. Stop and tell me if a change would leave the track's area.
 ```
@@ -222,6 +225,12 @@ Cover every requirement of the catalog spec and the legacy behaviors the new API
 
 ```text
 /gin-qa:tests catalog --type api
+```
+
+`/gin-qa:parity`:
+
+```text
+/gin-qa:parity catalog
 ```
 
 `/gin-qa:run` (files a bug bead with `gin-qa cases bug` for each failed manual case):

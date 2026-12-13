@@ -17,7 +17,7 @@ Epic `gin-workflow-qa-parity` (2026-11-12, spec `.planning/specs/2026-11-12-qa-p
 **References**
 - `plugins/gin-qa/src/scripts/gin_qa/cases.py` (`legacy_refs`, `_parse_block`, `as_dict`), `plugins/gin-workflow/src/scripts/workflow_core/specs_assets.py` (`listing`, `_screens`), `specs_cli.py`, `plugins/gin-qa/src/skills/cases/SKILL.md`, `docs/starters/brownfield.md`, `docs/roles.md`
 - Beads: `gin-workflow-qa-parity.1` to `.3`
-- Related: [spec-asset-iterations](spec-asset-iterations.md), [gin-qa-case-files](gin-qa-case-files.md), [qa-evidence](qa-evidence.md)
+- Related: [qa-parity-proof](qa-parity-proof.md) (the `parity` case type and verdict that followed), [spec-asset-iterations](spec-asset-iterations.md), [gin-qa-case-files](gin-qa-case-files.md), [qa-evidence](qa-evidence.md)
 
 **Scope**
 gin-qa case format and cases skill, gin-workflow asset listing, brownfield starter.

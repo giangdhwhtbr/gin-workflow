@@ -51,7 +51,7 @@ From the summary, the retros, and the spillover, propose actions, each with a ki
 - `remember`: a short fact every session needs; propose it, and keep it only when the PM chooses it.
 
 ## Confirm
-Present one table: delivered epics; each spillover epic with its target milestone, reason (retro|asked), and decision; the `Outcome:` and `Demo:` results; the metrics and their change; the actions. Revise it until the person running the close confirms.
+Present one table: delivered epics; each spillover epic with its target milestone, reason (retro|asked), and decision; the `Outcome:` and `Demo:` results; the metrics and their change (flag a `committed_points` of 0 or null: fix it with `gin milestone kickstart <id> --recommit`); the actions. Revise it until the person running the close confirms.
 
 ## Write
 In this order, after confirmation. A failing step stops the run; report what was written. A re-run continues: moved epics are no longer in the milestone, and a closed milestone is refused, so after a stop past step 5 finish the rest by hand from the report. A resumed run lists only the epics it moved itself in `Spillover:`; its report says that moves of the earlier run are not in the comment.

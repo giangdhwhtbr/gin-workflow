@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -183,6 +184,123 @@ class ShipCheckCase(unittest.TestCase):
         self.commit("docs: lockout change")
 
 
+class TestBranchReview(ShipCheckCase):
+    def self_checked(self, track: str = f"{EPIC}.1", mode: str = "self_check") -> None:
+        self.event("review.completed", {"task_id": track, "scope": "track", "mode": mode, "spec": "approved",
+                                        "code": "approved", "cycle": 1, "actor": "w1", "head": "0" * 40},
+                   task_id=track)
+
+    def branch_event(self, head: str | None = None, code: str = "approved") -> None:
+        self.event("review.completed", {"task_id": None, "scope": "branch", "mode": "independent", "spec": "approved",
+                                        "code": code, "cycle": 1, "actor": "rev", "head": head or git(
+                                            self.root, "rev-parse", "feat/login")})
+
+    def test_branch_review_not_needed_without_a_self_check(self):
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: not needed", out)
+        self.self_checked(mode="independent")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: not needed", out)
+
+    def test_branch_review_fails_without_a_branch_event(self):
+        self.self_checked()
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch review: needed: ep.1 self-checked", out)
+        self.assertIn("no branch review at", out)
+        self.assertIn("gin reviewer record --branch", out)
+        self.assertIn(f"--workflow-id {WORKFLOW}", out)
+
+    def test_branch_review_passes_at_the_current_head(self):
+        self.self_checked()
+        self.branch_event()
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: approved at", out)
+
+    def test_branch_review_fails_after_a_new_commit(self):
+        self.self_checked()
+        self.branch_event()
+        self.write("src/app.py", "print('v2')\n")
+        self.commit("feat: later")
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("the branch has moved", out)
+
+    def test_branch_review_fails_on_changes_requested(self):
+        self.self_checked()
+        self.branch_event(code="changes_requested")
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("requested changes", out)
+
+    def test_branch_review_ignores_a_self_check_of_another_epic(self):
+        self.self_checked("other.1")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: not needed", out)
+
+    def test_branch_review_wants_pending_track_branches_merged(self):
+        self.self_checked()
+        self.track_worktree(1)
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("track branches are not merged into feat/login: feat/login-t1", out)
+
+    def test_branch_review_writes_nothing(self):
+        self.self_checked()
+        log = self.root / ".agent-workflow/runtime/events.jsonl"
+
+        def snapshot():
+            return (git(self.root, "rev-parse", "HEAD"), git(self.root, "status", "--porcelain"),
+                    git(self.root, "for-each-ref"), log.read_bytes())
+
+        before = snapshot()
+        code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertEqual(before, snapshot())
+
+    def test_branch_review_matches_by_commit_not_workflow(self):
+        self.self_checked()
+        self.event("review.completed", {"task_id": None, "scope": "branch", "mode": "independent", "spec": "approved",
+                                        "code": "approved", "cycle": 1, "actor": "rev",
+                                        "head": git(self.root, "rev-parse", "feat/login")}, workflow="other-wf")
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn("ok branch review: approved at", out)
+
+    def test_branch_review_fails_when_the_feature_branch_is_missing(self):
+        self.self_checked()
+        with mock.patch.object(ship, "_feature", return_value="feat/gone"):
+            code, out, _ = self.check()
+        self.assertEqual(1, code, out)
+        self.assertIn("feature branch feat/gone does not exist", out)
+
+    def test_branch_review_route_follows_the_harness(self):
+        self.self_checked()
+        for config, expected, absent in (
+                ("# unset\n", "--implementer <provider> --model <model> --json", "--effort"),
+                ("harness: claude\n", "--implementer claude --model haiku --effort low --json", None),
+                ("harness: antigravity\n", "--implementer antigravity --model provider_default --json", "--effort")):
+            with self.subTest(config=config):
+                self.write_config(config)
+                self.commit("chore: config")
+                self.branch_event(head="1" * 40)
+                code, payload = self.check_json()
+                self.assertEqual(1, code, payload)
+                step = self.step(payload, "branch review")
+                self.assertIn(expected, step["next"])
+                if absent:
+                    self.assertNotIn(absent, step["next"])
+
+    def test_branch_review_in_the_json_output(self):
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual({"name", "status", "detail", "cause", "next"}, set(self.step(payload, "branch review")))
+
+
 class TestCheckSteps(ShipCheckCase):
     config = HOOKED
 
@@ -193,7 +311,7 @@ class TestCheckSteps(ShipCheckCase):
         names = [line.split(":")[0].split(" ", 1)[1] for line in out.splitlines() if line.split(" ")[0] in
                  ("ok", "warn", "skipped", "failed")]
         self.assertEqual(["gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa",
-                          "lane plan", "pending", "pull request", "options"], names)
+                          "parity", "lane plan", "branch review", "pending", "pull request", "options"], names)
         self.assertNotIn("warn ", out)
         self.assertNotIn("failed ", out)
         self.assertIn("ok gate: implementation_complete satisfied", out)
@@ -296,6 +414,14 @@ class TestCheckSteps(ShipCheckCase):
         git(self.root, "branch", "release")
         self.write(PLAN, PLAN_TEXT + "- **Base**: release\n\n```markdown\n- **Base**: nope\n## Other\n```\n")
         self.commit("docs: plan quotes an example")
+        code, payload = self.check_json()
+        self.assertEqual((0, "release"), (code, payload["context"]["base"]), payload)
+
+    def test_base_from_the_plan_after_a_nested_fence(self):
+        git(self.root, "branch", "release")
+        nested = "# Plan: Login\n\n```\n```bash\ngin ship\n```\n```\n\n"
+        self.write(PLAN, PLAN_TEXT.replace("# Plan: Login\n\n", nested) + "- **Base**: release\n")
+        self.commit("docs: plan quotes a nested example")
         code, payload = self.check_json()
         self.assertEqual((0, "release"), (code, payload["context"]["base"]), payload)
 
@@ -519,6 +645,19 @@ class TestSddAndQa(ShipCheckCase):
         step = self.step(payload, "sdd")
         self.assertEqual("gin specs renumber, then run the check again", step["next"])
 
+    def test_sdd_standalone_bead_without_a_change_folder_is_skipped(self):
+        self.write("docs/specs/auth/spec.md", AUTH_SPEC)
+        write_activity(self.root)
+        self.commit("docs: auth spec")
+        self.sdd("standard")
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/login"}, "solo")
+        code, payload = self.check_json(workflow="solo")
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "sdd")
+        self.assertEqual(("skipped", "standalone bead without a change folder"), (step["status"], step["detail"]))
+
     def test_qa_exit_2_is_skipped(self):
         self.sdd_change(covered=True)
         self.sdd("standard")
@@ -544,6 +683,155 @@ class TestSddAndQa(ShipCheckCase):
         step = self.step(payload, "qa")
         self.assertEqual("skipped", step["status"])
         self.assertIn("QA check", step["detail"])
+
+
+CAPS = ("docs/specs/catalog/assets/2026-10-01", "docs/specs/catalog/assets/2026-11-01",
+        "docs/specs/billing/assets/2026-10-05")
+NO_SECTION = "gin-qa error: guidelines.md: no '## Parity' section; write it with /gin-qa:parity catalog\n"
+VERDICT = ["parity", "verdict"]
+
+
+def verdict(name: str, state: str, checks: tuple[tuple[str, str, str], ...] = ()) -> str:
+    return json.dumps({"capability": name, "verdict": state, "does_not_prove": [],
+                       "checks": [{"check": c, "state": s, "reason": r} for c, s, r in checks]})
+
+
+class TestParityStep(ShipCheckCase):
+    def parity_change(self, kind: str = "parity", sources: tuple[str, ...] = CAPS, mode: str = "block",
+                      archived: bool = False) -> None:
+        self.write_config(f"artifacts:\n  layout: sdd\nproject:\n  rigor: easy\n  review_ledger: false\n"
+                          f"{'  parity_proof: ' + mode + chr(10) if mode else ''}")
+        for source in sources:
+            self.write(f"{source}/description.md", "# Legacy\n\nKind: legacy\nConfirmed: 2026-10-01\n")
+        links = ", ".join(f"`{source}`" for source in sources)
+        folder = f"docs/changes/{'archive/2026-12-01-' if archived else ''}ep-catalog"
+        self.write(f"{folder}/01-proposal.md",
+                   f"# Catalog\n\nEpic: {EPIC}\nKind: {kind}\nParity with: {links}\n")
+        if not archived:
+            self.write("docs/specs/auth/spec.md", AUTH_SPEC)
+            write_activity(self.root)
+            self.write(f"{folder}/02-spec-delta.md", delta(added=ADDED_BLOCK))
+            self.write(f"{folder}/05-tests.md", "| TC | REQ | type | evidence |\n|---|---|---|---|\n")
+            self.write("tests/test_lockout.py", "def test_lock():  # REQ-AUTH-003\n    pass\n")
+            write_activity(self.root, name="catalog")
+        self.commit("docs: parity change")
+
+    def fake(self, *rules: dict) -> None:
+        fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "check"], "stdout": '{"findings": []}'}, *rules])
+
+    def proven(self, name: str) -> dict:
+        return {"argv": VERDICT + [name], "stdout": verdict(name, "proven")}
+
+    def run_step(self) -> tuple[int, dict]:
+        code, payload = self.check_json()
+        return code, self.step(payload, "parity")
+
+    def test_skipped_and_names_the_key_when_it_is_off(self):
+        self.parity_change(mode="off")
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (project.parity_proof is off)", step["detail"])
+
+    def test_skipped_when_the_key_is_unset(self):
+        self.parity_change(mode="")
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertIn("project.parity_proof is off", step["detail"])
+        self.assertEqual([], [c for c in calls(self.bin) if c[:2] == ["gin-qa", "parity"]])
+
+    def test_skipped_for_an_epic_of_another_kind(self):
+        self.parity_change(kind="capability")
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (the epic's kind is not parity)", step["detail"])
+
+    def test_skipped_without_the_sdd_layout(self):
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (not the SDD layout)", step["detail"])
+
+    def test_skipped_without_gin_qa(self):
+        self.parity_change()
+        with mock.patch.object(ship, "tool", lambda name, cwd=None: None):
+            code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (gin-qa is not on PATH)", step["detail"])
+
+    def test_skipped_when_gin_qa_has_no_parity_command(self):
+        self.parity_change()
+        self.fake({"argv": ["parity"], "stderr": "usage: gin-qa [-h] {cases,tests} ...\n", "exit": 2})
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (this gin-qa has no parity command)", step["detail"])
+
+    def test_skipped_without_a_parity_section(self):
+        self.parity_change()
+        self.fake({"argv": ["parity"], "stderr": NO_SECTION, "exit": 2})
+        code, step = self.run_step()
+        self.assertEqual((0, "skipped"), (code, step["status"]))
+        self.assertEqual("parity proof (the guidelines have no ## Parity section)", step["detail"])
+
+    def test_ok_under_block_when_every_capability_is_proven(self):
+        self.parity_change()
+        self.fake(self.proven("catalog"), self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((0, "ok"), (code, step["status"]))
+        self.assertEqual("parity proven: catalog, billing", step["detail"])
+
+    def test_partly_proven_warns_under_block_and_does_not_fail(self):
+        self.parity_change()
+        gap = (("Fresh inputs", "gap", "7 of 10 counted"),)
+        self.fake({"argv": VERDICT + ["catalog"], "stdout": verdict("catalog", "partly proven", gap)},
+                  self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((0, "warn"), (code, step["status"]))
+        self.assertIn("Fresh inputs: 7 of 10 counted", step["detail"] + step["cause"])
+
+    def not_proven(self) -> None:
+        fail = (("Same behaviour", "fail", "C01 differs"), ("Ran", "pass", "ok"))
+        self.fake({"argv": VERDICT + ["catalog"], "stdout": verdict("catalog", "not proven", fail), "exit": 1},
+                  self.proven("billing"))
+
+    def test_not_proven_warns_under_warn_and_does_not_fail(self):
+        self.parity_change(mode="warn")
+        self.not_proven()
+        code, step = self.run_step()
+        self.assertEqual((0, "warn"), (code, step["status"]))
+        self.assertIn("catalog: not proven", step["detail"] + step["cause"])
+
+    def test_not_proven_fails_under_block_with_the_reasons(self):
+        self.parity_change()
+        self.not_proven()
+        code, step = self.run_step()
+        self.assertEqual((1, "failed"), (code, step["status"]))
+        self.assertIn("catalog: not proven\n  Same behaviour: C01 differs", step["cause"])
+        self.assertNotIn("Ran:", step["cause"])
+        self.assertEqual("run /gin-qa:parity catalog, then gin ship check again", step["next"])
+
+    def test_each_folder_is_passed_as_source_grouped_by_capability(self):
+        self.parity_change()
+        self.fake(self.proven("catalog"), self.proven("billing"))
+        self.check_json()
+        found = [c[1:] for c in calls(self.bin) if c[:3] == ["gin-qa", *VERDICT]]
+        self.assertEqual([
+            VERDICT + ["catalog", "--source", f"{CAPS[0]}/description.md", "--source", f"{CAPS[1]}/description.md",
+                       "--format", "json"],
+            VERDICT + ["billing", "--source", f"{CAPS[2]}/description.md", "--format", "json"]], found)
+
+    def test_another_exit_2_counts_as_not_proven(self):
+        self.parity_change()
+        self.fake({"argv": VERDICT + ["catalog"], "stderr": "gin-qa error: bad Legacy command\n", "exit": 2},
+                  self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((1, "failed"), (code, step["status"]))
+        self.assertIn("catalog: not proven", step["cause"])
+        self.assertIn("bad Legacy command", step["cause"])
+
+    def test_reads_the_proposal_of_an_archived_change(self):
+        self.parity_change(archived=True)
+        self.fake(self.proven("catalog"), self.proven("billing"))
+        code, step = self.run_step()
+        self.assertEqual((0, "ok"), (code, step["status"]))
 
 
 class TestPendingAndOptions(ShipCheckCase):
@@ -595,16 +883,61 @@ class TestPendingAndOptions(ShipCheckCase):
                          [item["line"] for item in payload["options"]])
         self.assertEqual("skipped", self.step(payload, "pull request")["status"])
 
-    def test_pull_request_merged_names_close(self):
-        git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
-        url = "https://github.com/org/app/pull/7"
-        found = team_host.PrInfo(url, "merged", True, "m" * 40, "", "", (), ())
-        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found) as asked:
-            code, payload = self.check_json()
-        self.assertEqual(0, code)
+    URL = "https://github.com/org/app/pull/7"
+
+    def _merged_pr(self, head=None, *, merge=None, fetch_error=None):
+        """The step of `ship check` for a merged pull request of `feat/login`: its merge commit, and the head the
+        host reports (`head`, or an error). The branch is one commit past the head of an older, merged pull request."""
+        if not git(self.root, "remote").strip():
+            git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
+        older = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "commit", "--allow-empty", "-q", "-m", "later work")
+        tip = git(self.root, "rev-parse", "HEAD").strip()
+        found = team_host.PrInfo(self.URL, "merged", True, (merge or "m" * 40).replace("TIP", tip), "", "", (), ())
+        head = {"OLDER": older, "TIP": tip}.get(head, head)
+        fetch = {"side_effect": fetch_error} if fetch_error else {"return_value": replace(found, head_sha=head)}
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=found) as asked, \
+                mock.patch("workflow_core.team_host.fetch_pr", **fetch):
+            _, payload = self.check_json()
         asked.assert_called_once_with("github", "feat/login", self.root)
-        step = self.step(payload, "pull request")
-        self.assertEqual((f"{url} (merged)", f"gin ship close --evidence {url}"), (step["detail"], step["next"]))
+        return older, self.step(payload, "pull request")
+
+    def test_pull_request_merged_with_older_head_is_stale(self):
+        older, step = self._merged_pr("OLDER")
+        self.assertEqual("", step["next"])
+        self.assertEqual(f"none for feat/login with its current head; {self.URL} (merged) has an older head "
+                         f"{older[:12]}", step["detail"])
+
+    def test_pull_request_merged_without_head_is_stale(self):
+        _, step = self._merged_pr("")
+        self.assertEqual("", step["next"])
+        self.assertEqual(f"none for feat/login with its current head; {self.URL} (merged) has no head commit",
+                         step["detail"])
+
+    def test_pull_request_merged_with_the_branch_head_names_close(self):
+        _, step = self._merged_pr("TIP")
+        self.assertEqual((f"{self.URL} (merged)", f"gin ship close --evidence {self.URL}"),
+                         (step["detail"], step["next"]))
+
+    def test_pull_request_merge_commit_with_the_tip_names_close(self):
+        _, step = self._merged_pr("OLDER", merge="TIP")
+        self.assertEqual((f"{self.URL} (merged)", f"gin ship close --evidence {self.URL}"),
+                         (step["detail"], step["next"]))
+
+    def test_pull_request_head_unreadable_is_skipped(self):
+        for error in (team_host.HostUnavailable("boom"), ValueError("boom")):
+            with self.subTest(error=type(error).__name__):
+                _, step = self._merged_pr(fetch_error=error)
+                self.assertEqual(("skipped", ""), (step["status"], step["next"]))
+                self.assertIn("boom", step["detail"])
+
+    def test_pull_request_asks_by_the_feature_branch_from_the_base_checkout(self):
+        git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
+        git(self.root, "checkout", "-q", "main")
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=None) as asked:
+            _, payload = self.check_json()
+        asked.assert_called_once_with("github", "feat/login", self.root)
+        self.assertEqual("none for feat/login", self.step(payload, "pull request")["detail"])
 
     def test_pull_request_host_unavailable_is_skipped(self):
         git(self.root, "remote", "add", "origin", "git@github.com:org/app.git")
@@ -819,7 +1152,7 @@ class TestMerge(ShipMergeCase):
         self.assertEqual(0, code, payload)
         step = self.step(payload, "cleanup")
         self.assertEqual("warn", step["status"])
-        self.assertIn(f"left feat/login: checked out at {linked}", step["detail"])
+        self.assertIn(f"left feat/login: checked out at {linked.as_posix()}", step["detail"])  # git names it with /
         self.assertNotEqual("", git(self.root, "branch", "--list", "feat/login"))
         self.assertEqual("closed", self.bead(EPIC)["status"])
 
@@ -1767,11 +2100,26 @@ class TestClose(ShipCloseCase):
         other = "https://github.com/org/app/pull/77"
         before = self.snapshot()
         with mock.patch("workflow_core.team_host.pr_for_branch", return_value=pull_request("merged", merged, tip)), \
+                mock.patch("workflow_core.team_host.prs_for_branch", return_value=[pull_request("merged", merged, tip)]), \
                 mock.patch("workflow_core.team_host.fetch_pr", return_value=pull_request("merged", merged, tip, other)):
             code, out, _ = self.ship("close", "--evidence", other)
         self.assertEqual(1, code, out)
         self.assertIn("is not the pull request of feat/login", out)
         self.assertEqual(before, self.snapshot())
+
+    def test_close_evidence_url_may_name_another_pull_request_of_the_branch(self):
+        merged = self.merged_on_the_host()
+        tip = git(self.root, "rev-parse", "feat/login")
+        older = "https://github.com/org/app/pull/3"
+        newest = pull_request("closed")
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=newest), \
+                mock.patch("workflow_core.team_host.prs_for_branch",
+                           return_value=[newest, pull_request("merged", merged, tip, older)]), \
+                mock.patch("workflow_core.team_host.fetch_pr",
+                           return_value=pull_request("merged", merged, tip, older)) as read:
+            code, out, _ = self.ship("close", "--evidence", older)
+        self.assertEqual(0, code, out)
+        read.assert_called_with(older, "github", self.root)
 
     def test_close_gone_branch_with_the_local_merge_resumes(self):
         self.track_worktree(1)  # merged by the run, and its branch stays
@@ -1936,10 +2284,11 @@ class TestClose(ShipCloseCase):
         self.assertTrue(track.is_dir())
 
     def test_close_ignores_a_recorded_branch_that_is_not_a_plain_name(self):
+        # recorded before the merge: the workflow starts no later than the second of the merge commit
+        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; @{-1}"})
         merged = self.merged_on_the_host()
         git(self.root, "checkout", "-q", "main")
         git(self.root, "checkout", "-q", "feat/login")  # `@{-1}` now names main
-        self.event("orchestration.ready", {"epic": EPIC, "evidence": "ep.1 ep.2; none; @{-1}"})
         code, out, _ = self.close("--evidence", merged)
         self.assertEqual(0, code, out)
         self.assertEqual("closed", self.bead(EPIC)["status"])

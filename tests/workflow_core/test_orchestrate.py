@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -24,6 +25,7 @@ from team_fixtures import init_beads  # noqa: E402
 from workflow_core import lifecycle_cli, locking, orchestrate, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEventStore  # noqa: E402
+from workflow_core.plan_reader import read_plan  # noqa: E402
 
 CLI = SCRIPTS / "gin"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -371,6 +373,37 @@ class MarkdownTests(Shared, Base):
         self.assertEqual(1, code, payload)
         self.assertTrue(payload["diagnostics"][0].startswith("Plan: plan_approved is unmet"))
 
+    def test_check_warns_for_a_weakest_model_track_without_steps(self):
+        self.write_plan()
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual("checked", payload["status"])
+        self.assertEqual(["Track 2: Model haiku is the weakest of the catalog and the track has no Steps block; "
+                          "add exact steps or raise the model"], payload["warnings"])
+
+    def test_check_does_not_warn_with_steps(self):
+        self.write_plan(plan_text(TRACK_1, TRACK_2 + "- **Steps**:\n  - [ ] **Step 1: write it**\n"))
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["warnings"])
+
+    def test_check_does_not_warn_for_another_model(self):
+        self.write_plan(plan_text(TRACK_1))
+        code, payload = self.orchestrate("--check", actor=None)
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["warnings"])
+
+    def test_a_one_model_catalog_needs_no_steps(self):
+        tracks = read_plan(Path("plan.md"), plan_text(TRACK_1.replace("sonnet", "gpt-6-astra"))).tracks
+        config = types.SimpleNamespace(to_dict=lambda: {})
+        self.assertEqual([], orchestrate._steps_warnings(tracks, config, "codex"))
+
+    def test_a_full_run_does_not_warn_about_steps(self):
+        self.ready_repo()
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["warnings"])
+
     def test_waived_plan_approval_proceeds(self):
         self.write_plan()
         self.configure("never")
@@ -517,6 +550,15 @@ class MarkdownTests(Shared, Base):
         titles = {bead["id"]: bead["title"] for bead in self.beads()}
         self.assertEqual("Reader", titles[first])
         self.assertEqual("open", next(bead for bead in self.beads() if bead["id"] == second)["status"])
+
+    def test_a_bead_titled_with_the_track_prefix_is_not_drift(self):
+        doc = read_plan(Path(PLAN_PATH), plan_text(TRACK_1))
+        child = {"id": "b1", "title": "Track 1: Reader", "description": f"Plan: {PLAN_PATH}, Track 1"}
+        matched, warnings = orchestrate._match([child], PLAN_PATH, doc.tracks)
+        self.assertEqual(([1], []), (list(matched), warnings))
+        child["title"] = "Track 1: Other"
+        self.assertEqual(["Track 1: b1 is titled 'Track 1: Other'; the plan says 'Reader'"],
+                         orchestrate._match([child], PLAN_PATH, doc.tracks)[1])
 
     def test_state_json_unchanged(self):
         self.ready_repo()

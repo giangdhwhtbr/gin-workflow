@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import Any, Sequence
 
-from . import team as team_core, workspace
+from . import executables, team as team_core, workspace
 from .hosts import adapter
 
 
@@ -241,13 +241,18 @@ def _run(args: argparse.Namespace) -> int:
     member = team_core.require_member(root, team)
     if args.command == "whoami":
         payload = {"email": member.email, "login": member.login, "roles": list(member.roles),
-                   "areas": team.areas_for(member), "technical": team.technical(member)}
+                   "areas": team.areas_for(member), "technical": team.technical(member), "agent": member.agent}
         _emit(payload, args.format, f"{member.email} ({member.login}) roles: {', '.join(member.roles)}; "
                                     f"areas: {', '.join(payload['areas']) or '-'}; "
                                     f"technical: {'yes' if payload['technical'] else 'no'}")
         return 0
     from . import team_beads
 
+    if args.command in ("claim", "reassign", "handoff", "complete"):
+        # these rely on bd refusing to take or close a bead another member holds; bd before MIN_BD takes it over
+        problem = executables.bd_version_problem(root)
+        if problem:
+            raise team_core.TeamError(f"{problem}; `gin team {args.command}` changed nothing")
     try:
         if args.command == "ready":
             rows = team_beads.ready(root, team, member, exclude=args.exclude_label or ())

@@ -10,8 +10,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import team_fixtures  # noqa: E402,F401  (puts the workflow_core scripts on sys.path)
-from workflow_core.plan_reader import read_plan  # noqa: E402
-from workflow_core.team import plan_lanes, plan_tracks  # noqa: E402
+from workflow_core.plan_reader import read_plan, track_text  # noqa: E402
+from workflow_core.team import _fence_line, plan_lanes, plan_tracks  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 PATH = Path("plan.md")
@@ -38,13 +38,11 @@ def dependencies_of(line: str):
 def acceptance_lines(text: str) -> set[int]:
     """The numbers of the tracks that have an Acceptance criteria line outside fenced code."""
     found: set[int] = set()
-    number, fence = 0, ""
+    number, fences = 0, []
     for line in text.splitlines():
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener := re.match(r"^\s*(`{3,}|~{3,})", line):
-            fence = opener.group(1)
-        elif heading := re.match(r"^### Track (\d+):", line):
+        if _fence_line(fences, line):
+            continue
+        if heading := re.match(r"^### Track (\d+):", line):
             number = int(heading.group(1))
         elif line.startswith("## "):
             number = 0
@@ -66,6 +64,12 @@ class DependenciesTests(unittest.TestCase):
             "- **Dependencies:** Track 1": (1,),
             "- **Dependencies**: `Track 1`": (1,),
             "- **Dependencies**: Track 1, Track 3": (1, 3),
+            "- **Dependencies**: Tracks 1, 3": (1, 3),
+            "- **Dependencies**: tracks 1, 3": (1, 3),
+            "- **Dependencies**: `Track 1, Track 3`": (1, 3),
+            "- **Dependencies**: Track 1, 3": (1, 3),
+            "- **Dependencies**: Track 3; Track 1 (lane `contracts`: the merged contract, a, b)": (3, 1),
+            "- **Dependencies**: Track 1 (first), Track 3 (second)": (1, 3),
             "- Dependencies: [`track-1`]": (1,),
             "- Dependencies: [`track-1`, `track-3`]": (1, 3),
             "- **Dependencies**: Track 1 (edits `team.py` and `team_fixtures.py`)": (1,),
@@ -74,6 +78,14 @@ class DependenciesTests(unittest.TestCase):
         for line, expected in cases.items():
             with self.subTest(line=line):
                 self.assertEqual((expected, ()), dependencies_of(line))
+
+    def test_an_external_lane_dependency_is_a_diagnostic(self):
+        for item in ("external `plans/lead.md#lane-contracts`", "external plans/lead.md#lane-contracts"):
+            with self.subTest(item=item):
+                found, diagnostics = dependencies_of(f"- **Dependencies**: Track 1; {item} (merged)")
+                self.assertEqual((), found)
+                self.assertEqual(1, len(diagnostics))
+                self.assertIn("Depends on lanes:", diagnostics[0])
 
     def test_a_line_that_joins_several_fields_is_a_diagnostic(self):
         line = "- **Dependencies**: none. **Provider role**: `backend`. **Reasoning**: `low`. **Complexity**: low."
@@ -205,6 +217,35 @@ class FieldTests(unittest.TestCase):
         self.assertEqual((1, ""), (len(doc.tracks), doc.tracks[0].why))
         self.assertEqual((), doc.diagnostics)
 
+    def test_a_nested_fence_does_not_hide_the_fields_after_it(self):
+        for outer, inner in (("```", "```bash"), ("```markdown", "```mermaid"), ("````", "```")):
+            with self.subTest(outer=outer, inner=inner):
+                text = plan(track(1, "- **Steps**:", "  1. Write:", f"     {outer}", "     ### Track 9: sample",
+                                  f"     {inner}", "     gin team handoff", "     ```", f"     {outer.rstrip('abcdefghijklmnopqrstuvwxyz')}",
+                                  "- **Acceptance criteria**: the docs match."))
+                doc = read(text)
+                self.assertEqual([1], [spec.number for spec in doc.tracks])
+                self.assertEqual("the docs match.", doc.tracks[0].acceptance)
+
+    def test_a_closing_fence_followed_by_prose_closes_the_block(self):
+        text = plan(track(1, "- **Steps**:", "  1. Add a test:", "     ```python", "     def test(): pass",
+                          "     ``` Run `python3 -m pytest`: fails.", "- **Acceptance criteria**: the tests pass."))
+        self.assertEqual("the tests pass.", read(text).tracks[0].acceptance)
+
+    def test_a_nested_yaml_block_is_not_the_execution_strategy(self):
+        nested = ("```markdown\n```yaml\nexecution_strategy:\n  workers:\n    mode: parallel\n```\n```\n\n"
+                  + WorkersModeTests().strategy("sequential"))
+        self.assertEqual("sequential", read(plan(track(1, "- Dependencies: none"), strategy=nested)).workers_mode)
+
+    def test_only_a_markdown_or_bare_backtick_fence_nests(self):
+        cases = {"python": ["```python", 'PLAN = """', "```yaml", "x", '"""', "```"],
+                 "tilde": ["~~~", "~~~ foo", "~~~"]}
+        for name, block in cases.items():
+            with self.subTest(fence=name):
+                doc = read(plan(track(1, "- **Steps**:", *block, "- **Acceptance criteria**: one."),
+                                track(2, "- **Acceptance criteria**: two.")))
+                self.assertEqual([(1, "one."), (2, "two.")], [(spec.number, spec.acceptance) for spec in doc.tracks])
+
     def test_lanes_are_the_ones_plan_lanes_returns(self):
         text = plan("## Lanes\n\n### Lane api\n\n- Owner: backend\n- Area: api\n\n", track(1, "- Dependencies: none"))
         self.assertEqual(plan_lanes(PATH, text), list(read(text).lanes))
@@ -262,6 +303,61 @@ UNREADABLE = {
 }
 
 
+class StepsTests(unittest.TestCase):
+    BASE = ["- **Dependencies**: none", "- **Provider role**: `backend`", "- **Model:** `sonnet`",
+            "- **Effort:** `medium`", "- **Why:** because.", "- **Acceptance criteria**: it works."]
+    LISTS = ["- **Decisions**:", "  - Human gate: x", "  - Model: opus", "- **Interfaces**:", "  - Why: nope",
+             "- **Tests**:", "  - Dependencies: Track 9"]
+
+    def one(self, *lines: str):
+        return read(plan(track(1, *lines))).tracks[0]
+
+    def test_a_track_with_the_three_lists_and_no_code_reads_the_same_metadata(self):
+        plain, listed = self.one(*self.BASE), self.one(*self.BASE, *self.LISTS)
+        self.assertEqual(plain, listed)
+
+    def test_a_label_inside_a_block_list_is_not_read(self):
+        spec = self.one("- **Dependencies**: none", "- **Decisions**:", "  - Human gate: x")
+        self.assertEqual("", spec.human_gate)
+
+    def test_every_steps_spelling_is_found(self):
+        for line in ("- **Steps**:", "- **Steps:**", "- Steps:", "**Steps**", "**Steps:**", "Steps:",
+                     "#### Steps", "###### Steps", "- [ ] **Step 1: x**", "- [x] **Step 2: y**"):
+            self.assertTrue(self.one(*self.BASE, line).steps, line)
+
+    def test_a_sentence_that_starts_with_steps_is_not_a_block(self):
+        self.assertFalse(self.one(*self.BASE, "Steps are test first.").steps)
+
+    def test_steps_inside_a_fence_are_not_a_block(self):
+        self.assertFalse(self.one(*self.BASE, "```", "- **Steps**:", "```").steps)
+
+    def test_steps_of_another_track_are_not_read(self):
+        doc = read(plan(track(1, *self.BASE, "- **Steps**:"), track(2, *self.BASE)))
+        self.assertEqual([True, False], [spec.steps for spec in doc.tracks])
+
+    def test_a_track_without_steps_reads_false(self):
+        self.assertFalse(self.one(*self.BASE).steps)
+
+
+class TrackTextTests(unittest.TestCase):
+    def test_track_text_returns_one_section(self):
+        body = plan(track(1, "- Dependencies: none"), track(2, "- Dependencies: Track 1", title="Second"),
+                    "## Integration\n\n- Branch: x\n")
+        self.assertEqual("### Track 1: Title\n\n- Dependencies: none", track_text(body, 1))
+        self.assertEqual("### Track 2: Second\n\n- Dependencies: Track 1", track_text(body, 2))
+        self.assertEqual("", track_text(body, 3))
+
+    def test_track_text_skips_fenced_headings(self):
+        body = plan(track(1, "- Dependencies: none", "", "```markdown", "## 0. Path", "### Track 9: quoted", "```",
+                          "- Why: after the fence"), track(2, "- Dependencies: none"))
+        text = track_text(body, 1)
+        self.assertIn("## 0. Path", text)
+        self.assertIn("### Track 9: quoted", text)
+        self.assertTrue(text.endswith("- Why: after the fence"), text)
+        self.assertNotIn("### Track 2", text)
+        self.assertEqual("", track_text(body, 9))
+
+
 class RepositoryPlansTests(unittest.TestCase):
     def test_every_plan_in_the_repository_reads(self):
         unreadable: dict[str, list[str]] = {}
@@ -279,7 +375,9 @@ class RepositoryPlansTests(unittest.TestCase):
         for path in sorted((REPOSITORY / ".planning" / "plans").iterdir()):
             text = path.read_text(encoding="utf-8")
             labelled = acceptance_lines(text)
-            for spec in read_plan(path, text).tracks:
+            tracks = read_plan(path, text).tracks
+            self.assertLessEqual(labelled, {spec.number for spec in tracks}, path.name)
+            for spec in tracks:
                 if spec.number in labelled:
                     self.assertTrue(spec.acceptance, f"{path.name}: Track {spec.number}")
 

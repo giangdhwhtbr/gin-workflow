@@ -57,12 +57,13 @@ class AssignmentTests(unittest.TestCase):
 
         # Handoff contracts and PR merge claim prohibition live in the execute skill
         self.assertIn("waiting for PR merge", execute)
-        self.assertIn("In team mode a track pushes its lane branch and returns", execute)
-        self.assertIn("ship opens the lane's PR", execute)
+        team = (plugin / "templates/stage/execute.team.md").read_text(encoding="utf-8")
+        self.assertIn("In team mode a track pushes its lane branch and returns", team)
+        self.assertIn("ship opens the lane's PR", team)
         self.assertNotIn("Ask for the command to create a PR from the pushed feature branch", execute)
 
         # A harness without a native subagent runs the track in the session; orchestrate hands off a /goal
-        self.assertIn("note `in_session` on the bead", execute)
+        self.assertIn("note `in_session` on the bead", (plugin / "templates/stage/execute.in-session.md").read_text(encoding="utf-8"))
         self.assertIn("gin goal", orchestrate)
 
     def test_plan_validation_diagnostics(self):

@@ -54,6 +54,12 @@ Start each lifecycle stage with a small, relevant context. A long session carrie
 
 `/model`, `/clear`, `/compact`, and `/goal` are Claude Code commands. Their behavior comes from Claude Code, not from gin-workflow.
 
+## Running execute as a workflow
+
+On Claude Code, `/gin:execute` with no argument runs the ready tracks that need no person in one workflow run. Claude Code asks you to allow the run, and that prompt is expected. A stopped or declined run is not resumed: the next `/gin:execute` starts from `gin execute prepare` and selects the claimed tracks again. The commands are in [`gin execute`](../reference/cli.md#gin-execute).
+
+Set `"disableWorkflows": true` in a Claude Code settings file, or `CLAUDE_CODE_DISABLE_WORKFLOWS=1` in the environment, to turn the path off. `/gin:execute` then runs the in-session loop and says why. `gin goal` with `/goal` stays available.
+
 ## Running several sessions in parallel
 
 Give every session its own worktree from its first minute. A checkout has one `HEAD`, so two sessions in one checkout commit onto whichever branch was switched to last.

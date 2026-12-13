@@ -16,7 +16,7 @@ flowchart TD
 Chạy `/team-setup` và trả lời với tư cách lead. Nó hỏi:
 
 - host (`github`, `gitlab`, `gitea` hoặc `codecommit`) và commit convention (`conventional` hoặc `none`);
-- thành viên: git email, các role, và host login của từng người (với `codecommit` thì hỏi `aws_identity` thay cho login);
+- thành viên: git email, các role, và host login của từng người (với `codecommit` thì hỏi thêm `aws_identity`);
 - area: một tên, các path glob (gồm cả test của area), role `lead`, và tùy chọn các `roles` được phép sở hữu track;
 - phê duyệt: `host` (host thực thi việc duyệt, xem [Chính sách phê duyệt](#approval-policies); `/team-setup` đề xuất giá trị này), hoặc role nào duyệt `requirement_confirmed`, `ship`, và pull request của `/roadmap` (`roadmap`), cùng `area_lead` hoặc các role cho `plan_approved` (`[]` nếu không có);
 - tùy chọn Beads dùng chung: một repository riêng được dùng làm `team.beads_sync.remote`.
@@ -42,7 +42,7 @@ team:
 
 ## Chính sách phê duyệt { #approval-policies }
 
-Chính sách của một cổng có bốn dạng. Danh sách role cần một thành viên giữ một role trong danh sách duyệt. `{all: [roles], any: [roles]}` cần mọi role `all` và một role `any`, và cần gin-workflow 3.1 trở lên. `plan_approved: area_lead` cần lead của từng area mà plan chạm tới. `host` coi một pull request đã merge trong repository này hoặc một repository của `workspace.repos` là bằng chứng: gin không kiểm tra người duyệt, nên branch protection của host (bắt buộc review, code owner, status check) phải thực thi việc duyệt. Khóa và các check nằm trong [config](../reference/config.md#team). Riêng `requirement_confirmed` còn nhận [một map theo loại epic](#policy-per-epic-kind).
+Chính sách của một cổng có bốn dạng. Danh sách role cần một thành viên giữ một role trong danh sách duyệt. `{all: [roles], any: [roles]}` cần mọi role `all` và một role `any`, và cần gin-workflow 3.1 trở lên. `plan_approved: area_lead` cần lead của từng area mà plan chạm tới. `host` coi một pull request đã merge trong repository này hoặc một repository của `workspace.repos` là bằng chứng: gin không kiểm tra người duyệt, nên branch protection của host (bắt buộc review, code owner, status check) phải thực thi việc duyệt. Khóa và các check nằm trong [config](../reference/config.md#team). Muốn thêm tài khoản agent không duyệt được các cổng của con người, xem [Agent là thành viên nhóm](agent-members.md). Riêng `requirement_confirmed` còn nhận [một map theo loại epic](#policy-per-epic-kind).
 
 ```yaml
   approvals:
@@ -102,7 +102,7 @@ Việc ghi milestone theo `team.permissions.milestone`, và với Beads dùng ch
 
 Để bàn giao một track (một thành viên hết quota hoặc vắng mặt), assignee hiện tại hoặc area lead chạy `gin team handoff <bead> <email>` từ main checkout. Lệnh áp dụng cho cả lane và từ chối khi worktree của lane còn file chưa commit hoặc chưa track. Nếu không, lệnh push branch của lane và review ref, ghi branch lên bead, và reassign với lease mới. `gin team handoff <bead> --release` trả bead về pool: bead mất assignee và lease, mở lại, và nhận label `released`. Mọi thành viên khi đó thấy nó trong `gin team ready` và có thể claim dù thuộc area nào. Owner mới chạy `gin team takeover <bead>` trong main checkout của clone của mình (với track của repository con thì chạy từ checkout của repository cha). Lệnh fetch branch, checkout tại worktree của lane, fetch review ref, và claim lane. Trường `Owner:` của plan không bị đổi.
 
-Thành viên chạy lane của mình bằng `gin goal --workflow-id <epic>`, lệnh bao gồm các track được gán cho họ; `--lane <name>` chọn một lane và bao gồm cả các track chưa gán của lane đó. Agent review từng track; lead hoặc role duyệt khác review pull request của lane. Contract được duyệt cùng plan ([lệnh](../reference/cli.md#gin-goal)).
+Thành viên chạy lane của mình bằng `gin goal --workflow-id <epic>`, lệnh bao gồm các track được gán cho họ; `--lane <name>` chọn một lane và bao gồm cả các track chưa gán của lane đó. Agent review từng track; lead hoặc role duyệt khác review pull request của lane. Trên Claude Code, `/gin:execute` chạy lane đã claim qua [`gin execute`](../reference/cli.md#gin-execute): agent review mọi track, branch của lane được push sau mỗi lần chạy có đóng track, và không mở pull request nào trước `ship`. Contract được duyệt cùng plan ([lệnh](../reference/cli.md#gin-goal)).
 
 Owner của một lane bead claim nó bằng `gin team claim <bead>` và, trong worktree của lane, chạy `/plan` cho lane. Lệnh viết lane plan `<plan stem>.lane-<lane>.md` cạnh plan của lead, gồm các track của lane và một dòng `Decision:` dưới mỗi câu hỏi được đánh dấu cho lane. `gin team check-plan <lane plan>` kiểm tra lane plan theo khai báo của lane và các câu hỏi của nó. Không gate nào được ghi, và lead review lane plan cùng pull request của lane. Sau đó `/orchestrate` cho lane plan tạo các track bead và route của lane rồi đóng lane bead. Khi ship, skill của lane yêu cầu agent chạy lại cùng phép kiểm tra đó. Khi lane chưa có track, `gin goal` in `No goal: lane <name> has no tracks yet; run /plan for it.` ([lệnh](../reference/cli.md#gin-team)).
 
@@ -146,7 +146,7 @@ Với instance nằm sau access proxy, `gt auth login` còn nhận `--header` v�
 
 - `gt` trên `PATH` là CLI của Gitea. Graphite cũng đặt tên CLI là `gt`, và kiểm tra phân biệt hai CLI qua output của `gt --version`.
 - `gt` đã đăng nhập vào instance của `origin`. Remote https cho biết instance. Với remote SSH, gin tìm instance đã đăng nhập có cùng tên host; nếu có nhiều kết quả, chỉ đăng nhập một instance hoặc dùng remote https.
-- Instance chạy Gitea 28 trở lên.
+- Instance chạy Gitea 28 trở lên, bản cũ nhất mà `gt` ghi trong tài liệu. Gitea 1.x, dòng phát hành trước 28, vẫn qua kiểm tra nhưng kèm một note.
 
 Có hai giới hạn. gin nhận diện repository Gitea theo host, owner và tên repository, nên không chạy hai instance Gitea trên cùng một host với cùng path repository. `gin team deps` và `gin specs trace` quét 500 pull request mới nhất và tối đa 100 kết quả tìm kiếm.
 
@@ -154,13 +154,13 @@ Có hai giới hạn. gin nhận diện repository Gitea theo host, owner và t�
 
 Đặt `team.host: codecommit`. CodeCommit không có file CODEOWNERS, template pull request hay CI workflow, nên `team init` chỉ ghi hook commit-msg, và `team init --ci` bị từ chối với exit 2: dùng CodeBuild hoặc CodePipeline cho CI.
 
-Mỗi thành viên có approving role cần `aws_identity`, giá trị gin so khớp với người approve. Đó là tên IAM user, hoặc `<role>/<session>` với assumed role (`arn:aws:sts::<account>:assumed-role/Dev/alice` khớp với `Dev/alice`). gin so khớp cả role, nên một session tên `alice` dưới role khác không phải là alice. Ai được assume cùng role vẫn tự chọn được session name: dùng AWS SSO (session name do SSO đặt) hoặc điều kiện `sts:RoleSessionName` trong trust policy của role. Session name trần như `alice` không khớp assumed role nào, nên phải thêm role phía trước. `gin team check` báo lỗi khi người approve thiếu giá trị này.
+Mọi thành viên đều cần `login`, như trên các host khác. Mỗi thành viên có approving role còn cần thêm `aws_identity`, giá trị gin so khớp với người approve. Đó là tên IAM user, hoặc `<role>/<session>` với assumed role (`arn:aws:sts::<account>:assumed-role/Dev/alice` khớp với `Dev/alice`). gin so khớp cả role, nên một session tên `alice` dưới role khác không phải là alice. Ai được assume cùng role vẫn tự chọn được session name: dùng AWS SSO (session name do SSO đặt) hoặc điều kiện `sts:RoleSessionName` trong trust policy của role. Session name trần như `alice` không khớp assumed role nào, nên phải thêm role phía trước. `gin team check` báo lỗi khi người approve thiếu giá trị này.
 
 ```yaml
 team:
   host: codecommit
   members:
-    alice@example.com: {roles: [be_lead], aws_identity: Dev/alice}
+    alice@example.com: {roles: [be_lead], login: alice, aws_identity: Dev/alice}
 ```
 
 gin gọi `aws` với môi trường hiện tại, nên cần credentials (`aws configure` hoặc `aws sso login`) và region. Region lấy từ remote `origin` (`codecommit::<region>://<repo>` hoặc dạng https `git-codecommit.<region>.amazonaws.com`), nếu không thì từ `AWS_REGION`, nếu không nữa thì từ `AWS_DEFAULT_REGION`. Khi remote là `codecommit://<profile>@<repo>`, đặt `AWS_PROFILE` thành profile đó, vì gin không đọc profile từ remote.

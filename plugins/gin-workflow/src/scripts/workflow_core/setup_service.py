@@ -39,7 +39,7 @@ from . import agents_block
 from . import snapshot
 from . import version_pin
 from . import workspace as workspace_mod
-from .schemas import SUPPORTED_CONFIG_VERSIONS, require_jsonschema
+from .schemas import SUPPORTED_CONFIG_VERSIONS
 
 
 INIT_ACTIONS = [
@@ -95,7 +95,6 @@ def _agents_actions(root: Path, writes: Mapping[Path, bytes]) -> list[str]:
 
 def _dependencies() -> None:
     require_yaml()
-    require_jsonschema()
 
 
 def _minimal_config() -> dict[str, str]:
@@ -559,7 +558,7 @@ def doctor(repository: Path, *, current: Path | None = None, **_: Any) -> dict[s
     if planning_dir.is_dir():
         try:
             from review_ledger.cleanup import cleanup_review_ledgers
-            preview = cleanup_review_ledgers(root, all_closed=True, dry_run=True)
+            preview = cleanup_review_ledgers(root, all_closed=True, dry_run=True, remote=False)
             stale_cleaned = preview.get("cleaned", [])
             stale_count = len(stale_cleaned)
             if stale_count > 0:
@@ -634,9 +633,17 @@ def doctor(repository: Path, *, current: Path | None = None, **_: Any) -> dict[s
         actions.append("version: no .ginrc; run gin setup update --approve")
     elif found.status == "newer_major":
         actions.append(f"version: .ginrc {found.required} is an older major version; run gin setup update --approve")
+    from . import stable_shim
+
+    plugin = stable_shim.plugin_root() is not None
     for name, version in ((version_pin.QA, version_pin.qa_version()),):
         if version and version != installed:
-            actions.append(f"version: {name} {version} differs from gin {installed}; run ./install.sh --plugin {name}")
+            fix = f"update the {name} plugin" if plugin else f"run ./install.sh --plugin {name}"
+            actions.append(f"version: {name} {version} differs from gin {installed}; {fix}")
+    launcher = stable_shim.stale_launcher(installed)
+    if launcher is not None:
+        actions.append(f"install: {launcher[0]} is gin {launcher[1]}, the plugin is gin {installed}; "
+                       "remove it, or re-run the installer of the other harness that uses it")
 
     stale = snapshot.check(Path(__file__).absolute().parents[1])
     checks_details["snapshot"] = {"warning": stale}

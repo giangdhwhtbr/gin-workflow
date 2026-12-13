@@ -11,8 +11,8 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `discuss` | Làm rõ một yêu cầu thành design spec đã xác nhận trước mọi việc lập plan, task hay code | `requirement_confirmed` |
 | `plan` | Biến spec đã xác nhận thành plan triển khai với các track đã định tuyến | `plan_approved`, rồi `orchestration_ready` ngoài team mode |
 | `orchestrate` | Chỉ ở team mode: chạy `gin orchestrate` để phản chiếu plan thành các track Beads, xác định các provider route, và chuẩn bị workspace cô lập. Ngoài team mode, `plan` chạy lệnh này | `orchestration_ready` |
-| `execute` | Triển khai và kiểm chứng một track sẵn sàng, trong một subagent native hoặc ngay trong session | track được đóng |
-| `review` | Yêu cầu hoặc thực hiện review cho một bead (độc lập hoặc tự kiểm tra), kèm review ledger tùy chọn | review được duyệt |
+| `execute` | Triển khai và kiểm chứng các track sẵn sàng: mọi track không cần người trong một lần chạy workflow trên Claude Code, hoặc một track trong subagent native hoặc ngay trong session | track được đóng |
+| `review` | Yêu cầu hoặc thực hiện review cho một bead (độc lập, hoặc tự kiểm tra theo mức rủi ro), trả về hai verdict `spec` và `code`, kèm review ledger tùy chọn | review được duyệt |
 | `ship` | Chạy `gin ship check`, đưa ra các lựa chọn merge, PR, giữ hoặc bỏ, và chạy lệnh `gin ship` được chọn; sau khi pull request được merge, `gin ship close` đóng việc ([các bước](cli.md#gin-ship)) | `shipped` |
 
 ## gin: điểm vào và trạng thái { #gin-entry-points-and-status }
@@ -22,6 +22,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `workflow` | Điều hướng trạng thái hiện tại tới đúng một stage của lifecycle, hoặc chẩn đoán một workflow đang bị giữ |
 | `quick` | Thay đổi nhỏ, rủi ro thấp không cần plan hay bead: xác nhận, triển khai, kiểm chứng theo rigor, báo cáo. Trong team mode, khi bắt đầu từ nhánh base, skill push `quick/<slug>`, mở pull request kèm các case bao phủ và dòng nhắc ship approval, rồi ghi comment `[gin quick]` lên một epic hoặc milestone đang active |
 | `progress` | Báo cáo trạng thái task, blocker, waiver đang mở và công việc sẵn sàng kế tiếp mà không thay đổi gì; với milestone, nó liệt kê các epic bằng `task list --parent <milestone-id>` |
+| `schedule` | Xếp hàng công việc đang mở mà agent tự hoàn thành được và chạy chúng không cần người ngay trong session trên Claude Code, kèm một `/goal` in ra để tiếp tục ([lệnh](cli.md#gin-schedule)) |
 | `setup` | Cấu hình repository lần đầu và bảo trì setup khi được yêu cầu |
 
 ## gin: các skill hỗ trợ { #gin-supporting-skills }
@@ -67,6 +68,7 @@ Xem [QA](../guides/qa.md).
 |---|---|
 | `cases` | Viết hoặc cập nhật test case từ spec, mỗi case một file dưới `cases/<capability>/` của [QA home](../guides/qa.md#the-qa-home), truy vết tới REQ-ID |
 | `e2e` | Viết, chạy và kiểm tra các Playwright spec cho các case `Type: e2e` bằng cách khám phá ứng dụng đang chạy |
+| `parity` | Chứng minh một capability được viết lại hoạt động như bản legacy bằng cách chạy cả hai trên cùng đầu vào, so sánh đầu ra, và đọc kết luận |
 | `report` | Viết báo cáo HTML offline của các test case, kèm biểu đồ, bộ lọc và ảnh chụp e2e theo từng bước |
 | `run` | Cùng tester đi qua các manual case của một capability, ghi từng kết quả, và tạo một bug bead liên kết với epic của case cho mỗi lỗi |
 | `setup` | Thiết lập QA trong repository từ một buổi phỏng vấn: các guideline, `README.md` trong QA home, và một skill QA của dự án (`gin-qa-setup` trong OpenCode) |
@@ -198,6 +200,7 @@ Create one track bead per track, including the QA tracks. Members claim a lane w
 `execute`:
 
 ```text
+/gin:execute
 /gin:execute <track-bead-id>
 Work test-first inside the track's Files. Stop and tell me if a change would leave the track's area.
 ```
@@ -222,6 +225,12 @@ Cover every requirement of the catalog spec and the legacy behaviors the new API
 
 ```text
 /gin-qa:tests catalog --type api
+```
+
+`/gin-qa:parity`:
+
+```text
+/gin-qa:parity catalog
 ```
 
 `/gin-qa:run` (tạo một bug bead bằng `gin-qa cases bug` cho mỗi manual case thất bại):

@@ -1,6 +1,6 @@
 ---
 name: e2e
-description: Write or update Playwright specs for e2e cases by exploring the running application step by step, run them, and check the per-step evidence, one spec per case under <e2e>/<capability>/.
+description: Write or update Playwright specs for e2e cases by exploring the running application, run them, and check the per-step evidence.
 ---
 
 # E2E Specs

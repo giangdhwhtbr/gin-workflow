@@ -5,7 +5,7 @@ Rules for writing test cases in this repository. `/gin-qa:cases` reads this file
 - Language: not set yet (the language test cases are written in).
 - One user action per step.
 - Type: the file suffix of a case (`.e2e.md`, `.manual.md`), one of the types under `## Types`.
-- `Priority: high | medium | low`.
+- `Priority: critical | high | medium | low`.
 - Extra fields this team uses (kept and exported as-is): none yet.
 
 ## Types
@@ -29,6 +29,17 @@ Case types other than e2e whose tests `gin-qa tests` plans and runs (`/gin-qa:te
     ### api
     - Tests: `backend/tests/**/test_*.py`
     - Run: `pytest {files} --junitxml={junit}`
+
+None yet.
+
+## Parity
+
+How `gin-qa parity` runs the rebuilt system and the legacy one on the same inputs (`/gin-qa:parity`). Both commands run from the repository root without a shell; `{inputs}` is a folder of input files and `{out}` the folder in which the command writes one output file per input, under the input's file name. Leave `Legacy:` out when the legacy system cannot run here; the legacy side then comes from recorded outputs. Parity cases also need `parity` under `## Types`. For example:
+
+    - New: `python3 qa/parity/new.py {inputs} {out}`
+    - Legacy: `python3 qa/parity/legacy.py {inputs} {out}`
+    - Legacy environment: staging; writes: no
+    - Malformed inputs: no
 
 None yet.
 

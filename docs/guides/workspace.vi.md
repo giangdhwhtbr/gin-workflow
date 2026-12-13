@@ -52,7 +52,7 @@ Tech lead thực hiện phần này.
 3. Đăng ký từng repository bằng `gin workspace add <path> --url <url>` (setup sẽ hỏi các giá trị này, còn các flag nằm trong [tham chiếu CLI](../reference/cli.md#gin-workspace)).
 4. Chạy `gin workspace clone --all`. Lệnh này cài các verify hook của mục có check và, ở chế độ team, commit-msg hook.
 5. Ở chế độ team, chạy `/gin:team-setup` và định nghĩa một area cho mỗi repository, ví dụ `services/order-api/**` với lead `be_lead`. Sau đó chạy `gin team init --all-repos`, rồi commit và mở pull request trong từng repository con.
-6. Chạy `gin setup doctor`. Các action `workspace:` của nó nêu rõ bản clone bị thiếu, repository `frontend`, `backend` hoặc `qa` không có check, repository đã clone có `verify.checks` mà hook bị thiếu, cũ (stale) hoặc bị chiếm, path thiếu trong `.gitignore`, hoặc path vẫn còn là git submodule. Hook do công cụ khác sở hữu (husky, lefthook) được giữ nguyên: thêm `exec gin hooks run <hook> "$@"` vào file mà action nêu tên, và `gin` chạy sau nó.
+6. Chạy `gin setup doctor`. Các action `workspace:` của nó nêu rõ bản clone bị thiếu, repository `frontend`, `backend` hoặc `qa` không có check, repository đã clone có `verify.checks` mà hook bị thiếu, cũ (stale) hoặc bị chiếm, path thiếu trong `.gitignore`, hoặc path vẫn còn là git submodule. Hook do công cụ khác sở hữu (husky, lefthook) được giữ nguyên: thêm `gin="$HOME/.local/share/gin/bin/gin"; [ -x "$gin" ] || gin=gin; exec "$gin" hooks run <hook> "$@"` vào file mà action nêu tên, và `gin` chạy sau nó.
 
 Chỉ chạy `/gin:setup` trong repository cha, không bao giờ trong repository con.
 

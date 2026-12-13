@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import functools
+import importlib.util
 import io
 import json
 import os
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src/scripts"
@@ -68,7 +70,7 @@ PLAN = """# Plan: Login
 FAKE = """#!{python}
 import json, sys
 from pathlib import Path
-here = Path(__file__).resolve().parent
+here = Path(sys.argv[0]).resolve().parent
 with open(here / "calls.log", "a", encoding="utf-8") as log:
     log.write(json.dumps([Path(sys.argv[0]).stem, *sys.argv[1:]]) + "\\n")
 rules = json.loads((here / (Path(sys.argv[0]).stem + ".json")).read_text(encoding="utf-8"))
@@ -137,9 +139,16 @@ def fake_cli(bin_dir: Path, name: str, rules: list[dict]) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
     (bin_dir / f"{name}.json").write_text(json.dumps(rules), encoding="utf-8")
     if os.name == "nt":
-        (bin_dir / f"{name}.py").write_text(FAKE.format(python=sys.executable), encoding="utf-8")
-        path = bin_dir / f"{name}.cmd"
-        path.write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', encoding="utf-8", newline="")
+        # an .exe, as pip.exe is built: pip's launcher runs the zip appended to it with the #! Python. A .cmd would
+        # not do: cmd.exe ends an argument at its first newline, so a multi-line --body never reached the fake.
+        path = bin_dir / f"{name}.exe"
+        if not path.is_file():  # the same bytes for every name; the rules are in the .json
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("__main__.py", FAKE.format(python=sys.executable))
+            python = f'"{sys.executable}"' if " " in sys.executable else sys.executable
+            launcher = Path(importlib.util.find_spec("pip").origin).parent / "_vendor/distlib/t64.exe"
+            path.write_bytes(launcher.read_bytes() + f"#!{python}\n".encode() + archive.getvalue())
         return path
     path = bin_dir / name
     path.write_text(FAKE.format(python=sys.executable), encoding="utf-8")

@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import TEAM, init_beads  # noqa: E402
+from tests.review_ledger.test_sequential_tracks import remove_repository  # noqa: E402
 from workflow_core import orchestrate, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
@@ -289,7 +290,7 @@ class SoloWorkspaceTests(WorkspaceBase):
 
     def test_missing_clone_is_a_diagnostic(self):
         self.ready()
-        shutil.rmtree(self.child())
+        remove_repository(self.child())
         before = tree(self.root)
         code, payload = self.orchestrate()
         self.assertEqual(1, code, payload)
@@ -300,7 +301,7 @@ class SoloWorkspaceTests(WorkspaceBase):
 
     def test_reads_must_be_present_outside_team_mode(self):
         self.ready()
-        shutil.rmtree(self.child("libs/shared"))
+        remove_repository(self.child("libs/shared"))
         code, payload = self.orchestrate("--check")
         self.assertEqual(1, code, payload)
         self.assertEqual(["Track 2: libs/shared is not cloned; run gin workspace clone libs/shared"],
@@ -457,6 +458,8 @@ class TeamWorkspaceShared:
         git(self.root, "push", "-q", str(bare), f"main:refs/heads/{branch}")
         git(self.root, "remote", "set-url", "origin", str(bare))
         git(self.root, "update-ref", "-d", "refs/remotes/origin/main")
+        # git 2.48+ creates a missing origin/HEAD on fetch by default; keep it absent as on older git
+        git(self.root, "config", "remote.origin.followRemoteHEAD", "never")
         return git(bare, "rev-parse", branch)
 
     def test_team_workspace_parent_branch_from_origin_master(self):
@@ -496,20 +499,20 @@ class TeamWorkspaceShared:
 
     def test_reads_need_not_be_present_in_team_mode(self):
         self.ready()
-        shutil.rmtree(self.child("libs/shared"))
+        remove_repository(self.child("libs/shared"))
         code, payload = self.orchestrate("--check")
         self.assertEqual(0, code, payload)
 
     def test_team_plan_repos_findings(self):
         self.ready(TEAM_DOCS, TEAM_API.replace("Repo: services/api", "Repo: services/other"))
-        shutil.rmtree(self.child())
+        remove_repository(self.child())
         code, payload = self.orchestrate("--check")
         self.assertEqual(1, code, payload)
         self.assertEqual(["Track 2: Repo: services/other is not in workspace.repos"], payload["diagnostics"])
 
     def test_team_missing_clone_is_a_diagnostic(self):
         self.ready()
-        shutil.rmtree(self.child())
+        remove_repository(self.child())
         code, payload = self.orchestrate("--check")
         self.assertEqual(1, code, payload)
         self.assertEqual(["Track 2: services/api is not cloned; run gin workspace clone services/api"],
@@ -602,6 +605,43 @@ class SddMarkdownTests(SddShared, SddBase):
         code, payload = self.orchestrate("--check", plan=PLAN_PATH)
         self.assertEqual(1, code, payload)
         self.assertEqual([f"Plan: the SDD layout reads {self.plan}, not {PLAN_PATH}"], payload["diagnostics"])
+
+    def team_lane_plan(self, lane_plan: str) -> None:
+        """Team mode; the change's `04-plan.md` declares lane api of em, who writes `lane_plan` with one track."""
+        with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as file:
+            file.write(TEAM.format(host="github"))
+        git(self.root, "config", "user.email", "em@corp.com")
+        lane = "- **Owner**: em@corp.com\n- **Area**: backend\n- **Scope**: the API\n"
+        self.write(self.plan, plan_text(TEAM_DOCS).replace("## Tasks", f"## Lanes\n\n### Lane api\n{lane}\n## Tasks"))
+        api = track(1, "API", "services/app.py", meta="- Area: backend\n- Owner: em@corp.com\n- Lane: api\n"
+                                                       "- Requirements: REQ-DEMO-001\n")
+        self.write(lane_plan, plan_text(api).replace("\n\n", f"\n\nSpec: `{self.change}/03-design.md`\n\n", 1))
+
+    def test_sdd_lane_plan_beside_the_change_plan(self):
+        lane_plan = f"{self.change}/04-plan.lane-api.md"
+        self.team_lane_plan(lane_plan)
+        code, payload = Base.orchestrate(self, "--check", plan=lane_plan, workflow=self.epic)
+        self.assertEqual(0, code, payload)
+        self.assertEqual([], payload["diagnostics"])
+        with _get_event_store(self.root).transaction() as tx:
+            tx.append(WorkflowEvent.create(
+                event_type="approval.recorded", workflow_id=self.epic, actor="binh@corp.com",
+                payload={"action": "plan_approved", "decision": {"status": "approved"}, "evidence": PR_URL,
+                         "pr_url": PR_URL, "merge_commit": "m" * 40, "approvers": []},
+                idempotency_key=f"{self.epic}:plan-approved:{PR_URL}"))
+        code, payload = Base.orchestrate(self, plan=lane_plan, workflow=self.epic)
+        self.assertEqual(0, code, payload)
+        (item,) = payload["tracks"]
+        bead = self.bead(item["id"])
+        self.assertEqual(f"{self.epic}-demo", bead.get("spec_id"))
+        self.assertEqual({"track:1", "area:backend", "lane:api", "req:REQ-DEMO-001"}, set(bead["labels"]))
+
+    def test_sdd_lane_plan_outside_the_change_folder(self):
+        lane_plan = ".planning/plans/2026-11-29-demo.lane-api.md"
+        self.team_lane_plan(lane_plan)
+        code, payload = Base.orchestrate(self, "--check", plan=lane_plan, workflow=self.epic)
+        self.assertEqual(1, code, payload)
+        self.assertIn(f"Plan: the SDD layout reads {self.plan}, not {lane_plan}", payload["diagnostics"])
 
     def test_sdd_design_without_epic_line_is_a_diagnostic(self):
         design = self.root / self.change / "03-design.md"

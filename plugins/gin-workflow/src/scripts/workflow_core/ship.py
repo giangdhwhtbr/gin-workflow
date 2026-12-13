@@ -19,7 +19,8 @@ import subprocess
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
-from . import specs, tasks, team_beads, team_host, team_pending, verification, workspace
+from . import epic_kind, specs, tasks, team_beads, team_host, team_pending, verification, workspace
+from .catalog import catalog_for
 from .checkout import Worktree, main_checkout, worktrees
 from .configuration import ConfigValidationError
 from .events import EventPersistenceError, WorkflowEventStore
@@ -28,8 +29,9 @@ from .hooks import status_report
 from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
-from .team import (FENCE, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane, plan_tracks,
-                   team_for_repo, valid_lane)
+from .reviewer import REVIEW_COMPLETED, is_approved, reviews
+from .team import (_fence_line, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane,
+                   plan_tracks, team_for_repo, valid_lane)
 from .workspace import Workspace
 from .worktrees import cleanup as remove_track_worktree
 
@@ -129,14 +131,11 @@ def _integration(plan: Path | None) -> dict[str, str]:
     """`Branch` and `Base` of the plan's `## Integration` section; fenced code is skipped."""
     found: dict[str, str] = {}
     inside = False
-    fence = ""
+    fences: list[tuple[str, str]] = []
     for line in (plan.read_text(encoding="utf-8").splitlines() if plan is not None else ()):
-        opener = FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener:
-            fence = opener.group(1)
-        elif line.startswith("## "):
+        if _fence_line(fences, line):
+            continue
+        if line.startswith("## "):
             inside = line.strip() == "## Integration"
         elif inside and (match := _INTEGRATION.match(line)):
             found[match.group(1).lower()] = match.group(2)
@@ -561,6 +560,8 @@ def sdd(context: Context) -> StepResult:
         return StepResult("sdd", "skipped", "not the SDD layout")
     if _change(context) is None and (archived := _archived(context)):
         return StepResult("sdd", "ok", f"{context.epic} is archived as {archived}")
+    if context.standalone and _change(context) is None:
+        return StepResult("sdd", "skipped", "standalone bead without a change folder")
     code, payload, _ = _specs(context, "lint", "--change", context.epic, "--against", context.base)
     if code:
         findings = [str(item) for item in (payload or {}).get("findings", [])]
@@ -623,6 +624,98 @@ def qa(context: Context) -> StepResult:
                       next="fix the missing or stale cases, then run gin ship check again")
 
 
+def _parity_proposal(context: Context) -> str:
+    """The text of the epic's proposal, open or archived; "" when there is none."""
+    folder = _change(context)
+    if folder is None and (archived := _archived(context)):
+        cfg = specs.sdd_config(specs.load_config(context.worktree))
+        folder = specs.changes_dir(context.worktree, cfg) / "archive" / archived
+    if folder is None:
+        return ""
+    proposal = specs.change_file(folder, "proposal")
+    return proposal.read_text(encoding="utf-8", errors="replace") if proposal.is_file() else ""
+
+
+def _parity_groups(sources: Sequence[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """The `Parity with:` folders by capability, in order, and the folders that are not `<capability>/assets/<date>`."""
+    groups: dict[str, list[str]] = {}
+    malformed: list[str] = []
+    for source in sources:
+        parts = Path(source).parts
+        if len(parts) >= 3 and parts[-2] == "assets":
+            groups.setdefault(parts[-3], []).append(source)
+        else:
+            malformed.append(source)
+    return groups, malformed
+
+
+def _parity_verdict(executable: str, context: Context, capability: str, folders: Sequence[str]
+                    ) -> tuple[str, list[tuple[str, str, str]]] | str:
+    """`(verdict, [(state, check, reason)])` of one capability, or why the whole step is skipped."""
+    argv = [executable, "parity", "verdict", capability,
+            *(arg for folder in folders for arg in ("--source", f"{folder}/description.md")), "--format", "json"]
+    try:
+        done = subprocess.run(argv, cwd=context.worktree, text=True, capture_output=True, check=False)
+    except OSError as error:
+        return f"gin-qa failed: {error}"
+    if done.returncode == 2 and done.stderr.startswith("usage:") and "gin-qa parity" not in done.stderr:
+        return "this gin-qa has no parity command"
+    if done.returncode == 2 and "no '## Parity' section" in done.stderr:
+        return "the guidelines have no ## Parity section"
+    if done.returncode in (0, 1):
+        try:
+            found = json.loads(done.stdout)
+            checks = [(str(row["state"]), str(row["check"]), str(row.get("reason", ""))) for row in found["checks"]]
+            return str(found["verdict"]), checks
+        except (ValueError, KeyError, TypeError):
+            pass
+    return "not proven", [("fail", "gin-qa parity verdict", (done.stderr or done.stdout).strip()
+                           or f"exit {done.returncode}")]
+
+
+def parity(context: Context) -> StepResult:
+    """The parity proof of an epic of kind parity: `gin-qa parity verdict` for each capability it names."""
+    def skipped(why: str) -> StepResult:
+        return StepResult("parity", "skipped", f"parity proof ({why})")
+
+    mode = str(context.state.get("project", {}).get("parity_proof", "off"))
+    if not context.sdd:
+        return skipped("not the SDD layout")
+    text = _parity_proposal(context)
+    if epic_kind.spec_kind(text) != "parity":
+        return skipped("the epic's kind is not parity")
+    if mode == "off":
+        return skipped("project.parity_proof is off")
+    executable = tool("gin-qa", context.worktree)
+    if executable is None:
+        return skipped("gin-qa is not on PATH")
+    groups, malformed = _parity_groups(epic_kind.parity_sources(text))
+    results: dict[str, tuple[str, list[tuple[str, str, str]]]] = {}
+    for capability, folders in groups.items():
+        found = _parity_verdict(executable, context, capability, folders)
+        if isinstance(found, str):
+            return skipped(found)
+        results[capability] = found
+    for source in malformed:
+        results[source] = ("not proven", [("fail", "Parity with", f"{source} is not <capability>/assets/<date>")])
+    if not results:
+        results["Parity with"] = ("not proven", [("fail", "Parity with", "the proposal names no folder")])
+    if all(state == "proven" for state, _ in results.values()):
+        return StepResult("parity", "ok", f"parity proven: {', '.join(results)}")
+    lines: list[str] = []
+    for name, (state, checks) in results.items():
+        if state == "proven":
+            continue
+        wanted = "fail" if state == "not proven" else "gap"
+        lines += [f"{name}: {state}", *(f"  {check}: {reason}" for found, check, reason in checks if found == wanted)]
+    broken = [name for name, (state, _) in results.items() if state == "not proven"]
+    cause = "\n".join(lines)
+    if broken and mode == "block":
+        return StepResult("parity", "failed", "parity proof is not proven", cause=cause,
+                          next=f"run /gin-qa:parity {broken[0]}, then gin ship check again")
+    return StepResult("parity", "warn", "parity proof is not complete", cause=cause)
+
+
 def lane_plan(context: Context) -> StepResult:
     """Team mode with a lane plan: the findings of `gin team check-plan <lane plan>` must be none."""
     if not context.lane:
@@ -644,6 +737,51 @@ def lane_plan(context: Context) -> StepResult:
                           next="fix the lane plan (a question marked for the lane needs its Decision:), then run "
                                "gin ship check again")
     return StepResult("lane plan", "ok", f"gin team check-plan {', '.join(plans)} found nothing")
+
+
+def branch_review(context: Context) -> StepResult:
+    """Closed tracks that were only self-checked need one approved branch review at the tip of the feature branch."""
+    if context.team is not None:
+        return StepResult("branch review", "ok", "team mode: a person reviews the pull request of the lane")
+    events = _events(_home(context))
+    tracks = [track for track in _closed_tracks(context)
+              if any((event.payload or {}).get("mode") == "self_check" for event in reviews(events, track))]
+    if not tracks:
+        return StepResult("branch review", "ok", "not needed: no track was self-checked")
+    feature = _feature(context)
+    detail = f"needed: {', '.join(tracks)} self-checked"
+    parsed = _git(context.worktree, "rev-parse", "--verify", "--quiet", f"{feature}^{{commit}}")
+    if parsed.returncode:
+        return StepResult("branch review", "failed", detail, cause=f"feature branch {feature} does not exist",
+                          next="check out the feature branch, then run gin ship check again")
+    tip = parsed.stdout.strip()
+    if unmerged := track_branches(context):
+        return StepResult("branch review", "failed", detail,
+                          cause=f"track branches are not merged into {feature}: {', '.join(unmerged)}",
+                          next=f"merge each into {feature} (git merge --no-edit <branch>), then run gin ship check "
+                               "again")
+    # Matched by commit, not by workflow id: the commit names the reviewed content.
+    held = [event for event in events if event.event_type == REVIEW_COMPLETED
+            and (event.payload or {}).get("scope") == "branch"]
+    at_tip = [event for event in held if (event.payload or {}).get("head") == tip]
+    if approved := next((event for event in at_tip if is_approved(event)), None):
+        return StepResult("branch review", "ok", f"approved at {tip} by {(approved.payload or {}).get('actor')}")
+    if at_tip:
+        cause = f"the branch review at {tip} requested changes"
+    elif held:
+        cause = f"the last branch review is at {(held[-1].payload or {}).get('head')}, and the branch has moved"
+    else:
+        cause = f"no branch review at {tip}"
+    config = specs.load_config(context.worktree)
+    harness = str(config.get("harness") or "")
+    catalog = catalog_for(config, harness) if harness else None
+    route = (f"gin reviewer --base {context.base} --implementer {harness or '<provider>'} --model "
+             f"{catalog.models[0] if catalog else '<model>'}" + (" --effort low" if catalog and catalog.efforts else "")
+             + " --json")
+    return StepResult("branch review", "failed", detail, cause=cause,
+                      next=f'review {context.base}...{feature} with gin:code-reviewer at the route of "{route}", then '
+                           f"gin reviewer record --branch --mode independent --spec <verdict> --code <verdict> "
+                           f"--actor <actor_id> --workflow-id {context.workflow_id}, then run gin ship check again")
 
 
 def _track_worktrees(context: Context, feature: str = "") -> list[tuple[int, Worktree]]:
@@ -736,9 +874,11 @@ def _head_branch(context: Context) -> str:
 
 
 def pull_request(context: Context) -> StepResult:
-    branch = _head_branch(context)
+    branch = _feature(context)
     if not branch:
         return StepResult("pull request", "skipped", "detached HEAD")
+    if branch == context.base:
+        return StepResult("pull request", "skipped", f"on the base branch {branch}, no feature branch to ask for")
     if _git(context.worktree, "remote", "get-url", "origin").returncode:
         return StepResult("pull request", "skipped", "no origin remote")
     try:
@@ -747,6 +887,19 @@ def pull_request(context: Context) -> StepResult:
         return StepResult("pull request", "skipped", f"the host was not asked: {error}")
     if found is None:
         return StepResult("pull request", "ok", f"none for {branch}")
+    if found.state == "merged":
+        tip = _git(context.worktree, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip()
+        if not tip:
+            return StepResult("pull request", "skipped", f"{found.url} (merged): the head of {branch} is unknown")
+        if not found.merge_commit or _git(context.worktree, "merge-base", "--is-ancestor", tip,
+                                          found.merge_commit).returncode:
+            try:  # as `close`: the merge commit holds the tip, else (squash, rebase) the pull request head is the tip
+                head = team_host.fetch_pr(found.url, _host(context), context.worktree).head_sha
+            except (team_host.HostUnavailable, ValueError) as error:
+                return StepResult("pull request", "skipped", f"the head of {found.url} was not read: {error}")
+            if head != tip:
+                return StepResult("pull request", "ok", f"none for {branch} with its current head; {found.url} "
+                                  f"(merged) has {'an older head ' + head[:12] if head else 'no head commit'}")
     return StepResult("pull request", "ok", f"{found.url} ({found.state})",
                       next=f"gin ship close --evidence {found.url}" if found.state == "merged" else "")
 
@@ -1687,8 +1840,9 @@ def _advance_base(context: Context, holder: Path | None) -> StepResult:
 
 
 def _hosted(context: Context, feature: str) -> tuple[team_host.PrInfo | None, StepResult | None]:
-    """The pull request of the feature branch, read in full: the newest one of the branch, which `--evidence <url>`
-    must be. (None, failure) when the host knows none or the URL names another."""
+    """The pull request of the feature branch, read in full: the chosen one of the branch (open, else the one whose
+    head is the branch tip, else the newest), or another pull request of the branch that `--evidence <url>` names.
+    (None, failure) when the host knows none or the URL names none of them."""
     host, url = _host(context), context.evidence or ""
     try:
         newest = team_host.pr_for_branch(host, feature, context.worktree)
@@ -1697,6 +1851,10 @@ def _hosted(context: Context, feature: str) -> tuple[team_host.PrInfo | None, St
                                    "merge the pull request on the host, then run gin ship close again; after a "
                                    "local merge pass --evidence <merge commit>")
         if url and newest.url.rstrip("/") != url.rstrip("/"):
+            named = next((pull for pull in team_host.prs_for_branch(host, feature, context.worktree)
+                          if pull.url.rstrip("/") == url.rstrip("/")), None)
+            if named is not None:
+                return team_host.fetch_pr(named.url, host, context.worktree), None
             return None, _unproven(f"{url} is not the pull request of {feature}",
                                    f"the pull request of {feature} is {newest.url}",
                                    f"pass --evidence {newest.url}, or the merge commit")
@@ -2029,8 +2187,8 @@ def ship_policy(context: Context) -> StepResult:
                       next="choose the pr or keep option")
 
 
-CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, lane_plan, pending,
-                                 pull_request, options)
+CHECK_STEPS: tuple[Step, ...] = (gate, hooks, review_waivers, acceptance, prep, ledger, sdd, qa, parity, lane_plan,
+                                 branch_review, pending, pull_request, options)
 # A merge runs the checks first, so it never acts on a stale check; `options` is for `check` only. `gate` always
 # runs: open tracks stop a merge even when the base already holds the feature branch.
 MERGE_STEPS: tuple[Step, ...] = (clean_tree, branch, gate, *map(before_merge, (
@@ -2061,9 +2219,9 @@ CONFIRMED_DISCARD_STEPS: tuple[Step, ...] = (discard_branch, clean_main_checkout
 SUBCOMMANDS: dict[str, tuple[Step, ...]] = {"check": CHECK_STEPS, "merge": MERGE_STEPS, "pr": PR_STEPS,
                                             "keep": (keep,), "discard": DISCARD_STEPS, "close": CLOSE_STEPS}
 # Steps that change nothing.
-CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "lane plan",
-                         "pending", "pull request", "options", "clean tree", "branch", "keep", "discard", "host",
-                         "handoff", "ship policy", "repositories merged", "lane"))
+CHECK_NAMES = frozenset(("gate", "hooks", "review waivers", "acceptance", "prep", "ledger", "sdd", "qa", "parity",
+                         "lane plan", "branch review", "pending", "pull request", "options", "clean tree", "branch",
+                         "keep", "discard", "host", "handoff", "ship policy", "repositories merged", "lane"))
 
 
 def applied(results: Sequence[StepResult], parts: bool = False) -> list[str]:

@@ -175,6 +175,8 @@ class TestChanges(QaCase):
                                  "--repository", str(self.root)], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([], self.findings())
+        self.assertEqual([], self.run_json("plan", "--change", "ep-1")["missing"])
+        self.assertEqual(0, qa(self.root, self.bin, "check", "--change", "ep-1").returncode)
 
     def test_change_scope_and_removed_requirement(self):
         removed = ("### REQ-AUTH-002: Reject wrong password\n<!-- base: " + "0" * 64 + " -->\nReason: merged\n")
@@ -288,6 +290,38 @@ class TestIdsAndExport(QaCase):
                 self.assertEqual(1, len(found), found)
                 self.assertRegex(found[0], rf"^qa/cases/auth\.md:\d+: {tc}: {re.escape(message)}$")
                 self.assertEqual(1, qa(self.root, self.bin, "check").returncode)
+
+
+class TestParityCases(QaCase):
+    def put(self, name: str, ref: str, extra: str = "") -> None:
+        write(self.root, f"qa/cases/auth/{name}", case_file(name.split("-x")[0], ref, extra=extra))
+
+    def test_check_reports_a_parity_case_without_legacy(self):
+        ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
+        self.put("TC-AUTH-001-x.parity.md", ref)
+        self.put("TC-AUTH-002-x.parity.md", ref, "Legacy: qa/legacy/auth/list.json\n")
+        self.put("TC-AUTH-003-x.parity.md", ref, "Legacy: docs/specs/auth/assets/2026-10-01/description.md#Help\n")
+        write(self.root, "qa/guidelines.md", "## Types\n\n- `parity`: x\n")
+        need = "a parity case needs a Legacy: field with at least one <description.md path>#<screen>"
+        self.assertEqual([f"qa/cases/auth/TC-AUTH-001-x.parity.md:1: TC-AUTH-001: {need}",
+                          f"qa/cases/auth/TC-AUTH-002-x.parity.md:1: TC-AUTH-002: {need}"], self.findings())
+        self.assertEqual(1, qa(self.root, self.bin, "check").returncode)
+
+    def test_an_api_case_with_legacy_stays_valid(self):
+        ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
+        self.put("TC-AUTH-001-x.api.md", ref, "Legacy: qa/legacy/auth/list.json\n")
+        self.put("TC-AUTH-002-x.api.md", ref)
+        write(self.root, "qa/guidelines.md", "## Types\n\n- `api`: x\n")
+        self.assertEqual([], self.findings())
+
+    def test_export_rows_of_a_parity_case_have_the_same_keys(self):
+        ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
+        self.put("TC-AUTH-001-x.parity.md", ref, "Legacy: docs/specs/auth/assets/2026-10-01/description.md#Help\n")
+        self.put("TC-AUTH-002-x.api.md", ref)
+        rows = {row["id"]: row for row in self.run_json("export")["cases"]}
+        self.assertEqual(set(rows["TC-AUTH-002"]), set(rows["TC-AUTH-001"]))
+        self.assertEqual("parity", rows["TC-AUTH-001"]["type"])
+        self.assertEqual(["docs/specs/auth/assets/2026-10-01/description.md#Help"], rows["TC-AUTH-001"]["legacy"])
 
 
 class TestCaseFiles(QaCase):
@@ -740,6 +774,15 @@ class TestCasesDue(QaCase):
         self.guidelines("- Regression: `high+medium`")
         self.assertEqual(("TC-AUTH-001", "regression", "passed"), self.due()[0])
 
+    def test_regression_levels_include_critical_cases(self):
+        self.start("critical")
+        self.guidelines("- Regression: `high`")
+        self.assertEqual(("TC-AUTH-001", "regression", "passed"), self.due()[0])
+        self.guidelines("- Regression: `high+medium`")
+        self.assertEqual(("TC-AUTH-001", "regression", "passed"), self.due()[0])
+        self.guidelines("- Regression: `none`")
+        self.assertEqual(["TC-AUTH-002", "TC-AUTH-003"], [row[0] for row in self.due()])
+
     def test_all_lists_every_manual_case_sorted(self):
         self.start()
         self.assertEqual([("TC-AUTH-001", "all", "passed"), ("TC-AUTH-002", "all", "outdated"),
@@ -752,6 +795,14 @@ class TestCasesDue(QaCase):
         self.guidelines("- Regression: `high`")
         self.assertEqual([("TC-AUTH-001", "regression", "passed"), ("TC-AUTH-003", "todo", "not run")],
                          self.due("--change", "ep-1"))
+
+    def test_change_scope_survives_the_archive(self):
+        self.start()
+        commit_all(self.root)
+        result = subprocess.run([shutil.which("gin", path=str(self.bin)), "specs", "archive", "--change", "ep-1",
+                                 "--repository", str(self.root)], capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual([("TC-AUTH-003", "todo", "not run")], self.due("--change", "ep-1"))
 
     def test_text_output_and_nothing_due(self):
         self.start()

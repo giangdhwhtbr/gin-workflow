@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src/scripts"))
 
+from workflow_core import hooks  # noqa: E402
 from tests.workflow_core.test_workspace import git, init_repo  # noqa: E402
 from tests.workflow_core.test_workspace_cli_resolution import run  # noqa: E402
 
@@ -128,7 +129,7 @@ class WorkspaceCliTests(unittest.TestCase):
         row = json.loads(done.stdout)["repos"][0]
         self.assertEqual("occupied", row.get("hooks", {}).get("pre-commit"))
         expected_hook = self.root / "services/api/.git/hooks/pre-commit"
-        self.assertIn(f'services/api: add `exec gin hooks run pre-commit "$@"` to {expected_hook} to chain it', done.stderr)
+        self.assertIn(f'services/api: add `{hooks.chain_line("pre-commit")}` to {expected_hook} to chain it', done.stderr)
 
     def test_clone_team_commit_msg_occupied_reports_chain_line(self):
         # R2, US-2: occupied commit-msg hook prints chain line with hook file path to stderr
@@ -254,7 +255,7 @@ class WorkspaceCliTests(unittest.TestCase):
         doctor = json.loads(run(self.root, "setup", "doctor", "--format", "json").stdout)
         self.assertNotIn(missing, doctor["actions"])
         self.assertIn("workspace: services/api: pre-commit is occupied; chain "
-                      f'`exec gin hooks run pre-commit "$@"` into {hook}', doctor["actions"])
+                      f'`{hooks.chain_line("pre-commit")}` into {hook}', doctor["actions"])
         self.assertEqual({"pre-commit": "occupied", "pre-push": "ok"},
                          doctor["checks_details"]["workspace"]["repos"]["services/api"]["hooks"])
         self.assertNotIn("hooks", doctor["checks_details"]["workspace"]["repos"]["apps/web"])

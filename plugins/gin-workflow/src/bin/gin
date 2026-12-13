@@ -1,0 +1,10 @@
+#!/bin/sh
+# gin CLI of a Claude Code plugin install: Claude Code puts this bin/ on the Bash tool's PATH.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+script="$here/../scripts/gin"
+for python in python3 python; do
+  if command -v "$python" >/dev/null 2>&1; then exec "$python" -X utf8 "$script" "$@"; fi
+done
+if command -v py >/dev/null 2>&1; then exec py -3 -X utf8 "$script" "$@"; fi
+echo "gin: Python 3.11 or later not found (python3, python, or py -3)" >&2
+exit 127

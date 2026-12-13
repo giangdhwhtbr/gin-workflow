@@ -24,22 +24,15 @@ HUMAN_GATE = "human-gate"
 _EXTERNAL = re.compile(r"^external: ")
 
 
-def goal_text(epic: str, tracks: Sequence[dict[str, Any]], workflow_id: str, review_ledger: bool, *,
-              member: str | None = None, lane: str | None = None, waiting: frozenset[str] = frozenset()) -> str:
-    """The /goal line for the open tracks the agent can finish, or a line saying why there is none.
+def unattended(tracks: Sequence[dict[str, Any]], *, waiting: frozenset[str] = frozenset()
+               ) -> tuple[dict[str, dict[str, Any]], set[str], set[str]]:
+    """(open tracks in dependency order, ids held by a human gate or behind one, ids waiting for another lane).
 
-    The review clause is part of the condition only when the review ledger is on; otherwise no ledger
-    exists and no waiver is recorded, so the clause could never be met. With `member` (team mode) the goal
-    covers that member's tracks, or with `lane` the member's and unassigned tracks of the lane; a track that
-    depends on a bead in `waiting` (a lane not merged yet) is left out like a human gate. A lane bead
-    (`Plan: <path>, Lane <name>`) is never a track; when the member's only open beads are lane beads, one line
-    per lane says to plan it.
-    """
-    planning = {track["id"]: (found_lane[1], track) for track in tracks if track.get("status") != "closed"
-                and (found_lane := lane_bead(str(track.get("description") or ""))) is not None}
+    Lane beads and `external:` placeholders are no tracks; a track that depends on a bead in `waiting`, or on a
+    late track, is late."""
     found = {track["id"]: track for track in tracks
              if track.get("status") != "closed" and not _EXTERNAL.match(track.get("title") or "")
-             and track["id"] not in planning}
+             and lane_bead(str(track.get("description") or "")) is None}
     blockers = {bead: {dep.get("depends_on_id") for dep in track.get("dependencies") or []
                        if dep.get("type", "blocks") == "blocks"} & found.keys()
                 for bead, track in found.items()}
@@ -53,6 +46,23 @@ def goal_text(epic: str, tracks: Sequence[dict[str, Any]], workflow_id: str, rev
             held.add(bead)
         elif deps & waiting or blockers[bead] & late:
             late.add(bead)
+    return open_tracks, held, late
+
+
+def goal_text(epic: str, tracks: Sequence[dict[str, Any]], workflow_id: str, review_ledger: bool, *,
+              member: str | None = None, lane: str | None = None, waiting: frozenset[str] = frozenset()) -> str:
+    """The /goal line for the open tracks the agent can finish, or a line saying why there is none.
+
+    The review clause is part of the condition only when the review ledger is on; otherwise no ledger
+    exists and no waiver is recorded, so the clause could never be met. With `member` (team mode) the goal
+    covers that member's tracks, or with `lane` the member's and unassigned tracks of the lane; a track that
+    depends on a bead in `waiting` (a lane not merged yet) is left out like a human gate. A lane bead
+    (`Plan: <path>, Lane <name>`) is never a track; when the member's only open beads are lane beads, one line
+    per lane says to plan it.
+    """
+    planning = {track["id"]: (found_lane[1], track) for track in tracks if track.get("status") != "closed"
+                and (found_lane := lane_bead(str(track.get("description") or ""))) is not None}
+    open_tracks, held, late = unattended(tracks, waiting=waiting)
 
     def mine(track: dict[str, Any], name: str | None) -> bool:
         assignee = (track.get("assignee") or "").lower()

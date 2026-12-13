@@ -30,7 +30,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from . import epic_kind, task_markdown, tasks, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID, validate_plan_assignments
-from .catalog import catalog_for
+from .catalog import catalog_for, tier_of
 from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import EventPersistenceError, WorkflowEvent, WorkflowEventStore
@@ -45,7 +45,7 @@ from .project_detect import detect_project
 from .routes import resolve
 from .specs import (CHANGE_FILES, SpecsError, design_doc, find_change, line_value, render, sdd_config, shown,
                     template_text)
-from .team import (FENCE, _LANE_HEADING, _LANES_HEADING, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
+from .team import (_LANE_HEADING, _LANES_HEADING, _fence_line, Lane, TeamConfig, TeamError, check_lane_plan, check_plan,
                    check_plan_repos, current_member, git_email, lead_plan, plan_lane, plan_lanes, require_member,
                    team_for_repo)
 from .team_pending import lane_bead, topic_of, track_lane
@@ -160,7 +160,7 @@ def _match(children: Sequence[Mapping[str, Any]], plan_path: str,
             warnings.append(f"{child['id']}: names Track {number}, which the plan no longer has")
             continue
         matched[number] = child
-        if child.get("title") != titles[number]:
+        if child.get("title") not in (titles[number], f"Track {number}: {titles[number]}"):  # 3.5.x prefixed the title
             warnings.append(f"Track {number}: {child['id']} is titled '{child.get('title')}'; "
                             f"the plan says '{titles[number]}'")
     return matched, warnings
@@ -207,6 +207,18 @@ def _route_findings(tracks: Sequence[TrackSpec], config: EffectiveConfig, harnes
         if track.effort is None and efforts:
             found.append(f"Track {track.number}: no Effort line; the catalog lists {', '.join(efforts)}")
     return found
+
+
+def _steps_warnings(tracks: Sequence[TrackSpec], config: EffectiveConfig, harness: str) -> list[str]:
+    """One warning per track on the weakest model of the catalog that has no Steps block."""
+    try:
+        catalog = catalog_for(config.to_dict(), harness)
+    except KeyError:
+        return []
+    return [f"Track {track.number}: Model {track.model} is the weakest of the catalog and the track has no Steps "
+            "block; add exact steps or raise the model"
+            for track in tracks
+            if not track.steps and track.model in catalog.models and tier_of(catalog, track.model) == "low"]
 
 
 def _plan_findings(path: Path, plan_path: str, lanes: bool) -> tuple[PlanDoc, list[str]]:
@@ -266,14 +278,11 @@ def _lane_scopes(text: str) -> dict[str, str]:
     """The `Scope:` line of each `### Lane <name>` under `## Lanes`, which `plan_lanes` does not read; fenced code
     is skipped as `plan_lanes` skips it."""
     scopes: dict[str, str] = {}
-    name, inside, fence = None, False, ""
+    name, inside, fences = None, False, []
     for line in text.splitlines():
-        opener = FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-        elif opener:
-            fence = opener.group(1)
-        elif line.startswith("## "):
+        if _fence_line(fences, line):
+            continue
+        if line.startswith("## "):
             name, inside = None, line.strip() == _LANES_HEADING
         elif inside and line.startswith("### "):
             heading = _LANE_HEADING.match(line)
@@ -372,16 +381,17 @@ def _workspace_findings(space: workspace.Workspace, path: Path, tracks: Sequence
     return findings
 
 
-def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Path,
-                  plan_path: str) -> tuple[str, list[str]]:
+def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Path, plan_path: str,
+                  team: bool) -> tuple[str, list[str]]:
     """The change folder name, which is each track bead's `--spec-id`, and the finding of a plan that is not the
-    change's `04-plan.md`. A change that cannot be found is a finding of the spec."""
+    change's `04-plan.md`; in team mode a lane plan's lead plan is compared instead. A change that cannot be found
+    is a finding of the spec."""
     try:
         change = find_change(root, cfg, workflow_id)
     except SpecsError:
         return "", []
     expected = change / CHANGE_FILES["plan"]
-    if path.resolve() != expected.resolve():
+    if (Path(lead_plan(path)) if team else path).resolve() != expected.resolve():
         return change.name, [f"Plan: the SDD layout reads {shown(root, expected)}, not {plan_path}"]
     return change.name, []
 
@@ -415,7 +425,7 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
         findings += _workspace_findings(space, path, doc.tracks, team is not None)
     cfg = sdd_config(config.to_dict())
     sdd = cfg["layout"] == "sdd"
-    spec_id, found = _sdd_findings(root, cfg, workflow_id, path, plan_path) if sdd else ("", [])
+    spec_id, found = _sdd_findings(root, cfg, workflow_id, path, plan_path, team is not None) if sdd else ("", [])
     findings += found
     lane, unplanned = None, ()
     if team is not None and (doc.tracks or doc.lanes):
@@ -423,13 +433,14 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
             # check_lane_plan reads the lead plan beside the lane plan relative to the working directory, as
             # `gin team check-plan` does, so its findings name the paths relative to the repository
             with contextlib.chdir(root):
-                findings += check_lane_plan(team, Path(plan_path), root)  # includes: the lead plan declares the lane
+                # includes: the lead plan declares the lane, and the plan diagnostics `_plan_findings` listed already
+                findings += [item for item in check_lane_plan(team, plan_path, root) if item not in findings]
             lane = _declared_lane(path)
             if lane is not None and not team.beads_remote and lane.owner.lower() != member:
                 findings.append(f"Plan: lane {lane.name} is owned by {lane.owner}; without team.beads_sync only the "
                                 "lane owner runs its lane plan")
         else:
-            findings += check_plan(team, path)
+            findings += [item for item in check_plan(team, path) if item not in findings]  # same, no repeats
             unplanned = _unplanned(path, doc)
             findings += [f"lane {item.name}: no Scope: line to title its lane bead" for item, scope in unplanned
                          if not scope]
@@ -443,6 +454,8 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
         findings.append(f"Plan: no epic for {workflow_id} yet; run gin orchestrate --plan {lead_plan(plan_path)} "
                         "first")
     matched, warnings = _match(_children(root, epic), plan_path, doc.tracks)
+    if check:
+        warnings += _steps_warnings(doc.tracks, config, harness)
 
     setting = project_settings(config.to_dict()).worktree
     due = team is None and (setting == "always" or (setting == "parallel" and doc.workers_mode == "parallel"))
@@ -725,24 +738,25 @@ def _ready(root: Path, epic: str) -> list[str]:
     blocker is closed when that project has a closed `provides:<capability>` bead."""
     children = _children(root, epic)
     status = {str(child["id"]): child.get("status") for child in children}
-
-    def closed(bead: str) -> bool:
-        if bead not in status and bead.startswith("external:"):  # external:<project>:<capability>, as task ready
-            executable = tool("bd", root)
-            status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
-        if bead not in status:
-            try:
-                shown = _tracker(root, ["show", bead])
-            except OrchestrateError:
-                shown = None  # a blocker that cannot be read is open
-            record = shown[0] if isinstance(shown, list) and shown else shown
-            status[bead] = record.get("status") if isinstance(record, Mapping) else None
-        return status[bead] == "closed"
-
     return [str(child["id"]) for child in tracks_of(children) if child.get("status") == "open"
             and lane_bead(str(child.get("description") or "")) is None and all(
-                closed(str(dep.get("depends_on_id"))) for dep in child.get("dependencies") or []
+                _blocker_closed(root, str(dep.get("depends_on_id")), status) for dep in child.get("dependencies") or []
                 if dep.get("type", "blocks") == "blocks")]
+
+
+def _blocker_closed(root: Path, bead: str, status: dict[str, Any]) -> bool:
+    """Whether a blocker is closed; `status` maps the epic's children to their status and caches each blocker read."""
+    if bead not in status and bead.startswith("external:"):  # external:<project>:<capability>, as task ready
+        executable = tool("bd", root)
+        status[bead] = "closed" if executable and tasks._shipped(root, executable, bead) else None
+    if bead not in status:
+        try:
+            shown = _tracker(root, ["show", bead])
+        except OrchestrateError:
+            shown = None  # a blocker that cannot be read is open
+        record = shown[0] if isinstance(shown, list) and shown else shown
+        status[bead] = record.get("status") if isinstance(record, Mapping) else None
+    return status[bead] == "closed"
 
 
 def _goal(root: Path, workflow_id: str) -> str:

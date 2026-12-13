@@ -1,0 +1,159 @@
+"""`gin schedule`: the six subcommands over a repository that `gin orchestrate` set up. The markdown test needs no
+`bd`; the others run on Beads and carry the skip guard."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from team_fixtures import init_beads  # noqa: E402
+from test_execute_prepare import SPEC_PATH, WORKFLOW, plan_text  # noqa: E402
+from test_orchestrate import PLAN_PATH, git, make_template  # noqa: E402
+from workflow_core import execute, lifecycle_cli, orchestrate, schedule_cli  # noqa: E402
+from workflow_core.cli import main as cli_main  # noqa: E402
+from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
+
+KEYS = ["unattended", "needs_you", "waiting", "queued", "blocked"]
+
+
+def run(root: Path, *argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli_main(["schedule", *argv, "--repository", str(root)])
+    return code, out.getvalue(), err.getvalue()
+
+
+def labels(root: Path) -> dict[str, tuple[list[str], str]]:
+    rows = orchestrate._tracker(root, ["list", "--all", "--limit", "0"])
+    return {row["id"]: (sorted(row.get("labels") or []), row["status"]) for row in rows}
+
+
+class MarkdownBackend(unittest.TestCase):
+    def test_markdown_backend_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_template(Path(directory) / "repo")
+            code, out, err = run(root, "list")
+        self.assertEqual((code, out, err), (1, "", "error: the schedule needs Beads\n"))
+
+
+@unittest.skipUnless(shutil.which("bd"), "bd is not installed")
+class OnBeads(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._templates = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._templates.cleanup)
+        root = make_template(Path(cls._templates.name) / "repo", "providers.task_tracking=beads")
+        init_beads(root)
+        (root / PLAN_PATH).parent.mkdir(parents=True, exist_ok=True)
+        (root / PLAN_PATH).write_text(plan_text(), encoding="utf-8")
+        with (root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as config:
+            config.write("project:\n  worktree: never\n")
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            WorkflowEventStore(root / ".agent-workflow/runtime/events.jsonl").append(WorkflowEvent.create(
+                event_type="requirement.confirmed", workflow_id=WORKFLOW, payload={"evidence": SPEC_PATH}))
+            assert 0 == lifecycle_cli.main(["record", "plan-approved", "--evidence", PLAN_PATH, "--workflow-id",
+                                            WORKFLOW, "--actor", "t@t", "--repository", str(root)])
+            assert 0 == cli_main(["orchestrate", "--plan", PLAN_PATH, "--workflow-id", WORKFLOW, "--actor", "t@t",
+                                  "--repository", str(root)])
+        cls.template = root
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "repo"
+        shutil.copytree(self.template, self.root, symlinks=True)
+        git(self.root, "checkout", "-q", "feat/demo")
+        patcher = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path(directory.name))})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        rows = orchestrate._tracker(self.root, ["list", "--all", "--limit", "0"])
+        self.epic = next(row["id"] for row in rows if row["issue_type"] == "epic")
+
+    def standalone(self, title: str) -> str:
+        made = orchestrate._tracker(self.root, ["create", title, "-d", "Do the thing.", "-t", "task"])
+        return (made[0] if isinstance(made, list) else made)["id"]
+
+    def test_list_json_keys(self):
+        code, out, _ = run(self.root, "list", "--format", "json")
+        self.assertEqual(code, 0)
+        groups = json.loads(out)
+        self.assertEqual(list(groups), KEYS)
+        epics = [item for item in groups["unattended"] if item["id"] == self.epic]
+        self.assertEqual([item["workflow_id"] for item in epics], [WORKFLOW])
+
+    def test_add_labels_and_refuses_with_exit_1(self):
+        ready = self.standalone("Ready bead")
+        code, out, _ = run(self.root, "add", ready, "nosuch-id")
+        self.assertEqual(code, 1)
+        self.assertIn(f"queued {ready}", out)
+        self.assertIn("refused nosuch-id: unknown id", out)
+        self.assertIn(schedule_cli.schedule.QUEUED, labels(self.root)[ready][0])
+        # an epic without runnable tracks is refused
+        shot = schedule_cli.snapshot(self.root)
+        stuck = execute.Selection(WORKFLOW, self.epic, (), (), (), None, None, None)
+        shot = schedule_cli.schedule.Snapshot(shot.beads, shot.gates, {self.epic: stuck}, shot.comments,
+                                              shot.runnable_beads, shot.member)
+        with mock.patch.object(schedule_cli, "snapshot", return_value=shot):
+            code, out, _ = run(self.root, "add", self.epic)
+        self.assertEqual(code, 1)
+        self.assertIn(f"refused {self.epic}:", out)
+        self.assertNotIn(schedule_cli.schedule.QUEUED, labels(self.root)[self.epic][0])
+
+    def test_block_replaces_the_label_and_appends_a_note(self):
+        bead = self.standalone("Blockable")
+        run(self.root, "add", bead)
+        code, _, _ = run(self.root, "block", bead, "--cause", "needs the key")
+        self.assertEqual(code, 0)
+        self.assertEqual(labels(self.root)[bead][0], [schedule_cli.schedule.BLOCKED])
+        shown = orchestrate._tracker(self.root, ["show", bead, "--include-comments"])
+        record = shown[0] if isinstance(shown, list) else shown
+        self.assertIn("schedule blocked: needs the key", record.get("notes", ""))
+        self.assertEqual(record.get("comments") or [], [])
+
+    def test_block_of_an_unqueued_id_exits_1(self):
+        bead = self.standalone("Never queued")
+        code, _, err = run(self.root, "block", bead, "--cause", "x")
+        self.assertEqual((code, err), (1, f"error: {bead} is not queued\n"))
+
+    def test_show_changes_no_label(self):
+        bead = self.standalone("Queued bead")
+        run(self.root, "add", bead)
+        before = labels(self.root)
+        code, out, _ = run(self.root, "show", "--format", "json")
+        self.assertEqual(code, 0)
+        self.assertEqual(list(json.loads(out)), ["order", "finished", "waiting", "stale"])
+        self.assertEqual(labels(self.root), before)
+
+    def test_remove_clears_both_labels(self):
+        bead = self.standalone("Removable")
+        run(self.root, "add", bead)
+        run(self.root, "block", bead, "--cause", "x")
+        self.assertEqual(run(self.root, "remove", bead)[0], 0)
+        self.assertEqual(labels(self.root)[bead][0], [])
+
+    def test_goal_prints_the_empty_queue_line(self):
+        code, out, _ = run(self.root, "goal")
+        self.assertEqual((code, out), (0, "No goal: the schedule is empty.\n"))
+
+    def test_selection_error_lands_in_needs_you(self):
+        error = execute.PrepareError("no lane could be chosen", 1)
+        with mock.patch.object(execute, "selection", side_effect=error):
+            code, out, _ = run(self.root, "list", "--format", "json")
+        self.assertEqual(code, 0)
+        found = [item for item in json.loads(out)["needs_you"] if item["id"] == self.epic]
+        self.assertEqual([item["reason"] for item in found], ["no lane could be chosen"])
+
+
+if __name__ == "__main__":
+    unittest.main()

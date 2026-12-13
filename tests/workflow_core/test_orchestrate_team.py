@@ -441,6 +441,18 @@ class MarkdownTests(Shared, Base):
                       payload["diagnostics"])
         self.assertEqual(count, len(self.beads()))
 
+    def test_plan_diagnostics_are_reported_once(self):
+        self.ready_repo(plan_text(API, FORM.replace("Track 1\n", "see the spec\n")))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual(1, payload["diagnostics"].count("Track 2: cannot read Dependencies 'see the spec'"))
+        self.lead_run_with_lane_be()
+        self.write(LANE_PLAN_PATH, lane_plan_text(LANE_TRACK_1, LANE_TRACK_2.replace("Track 1\n", "Track 7\n")))
+        code, payload = self.orchestrate("--check", plan=LANE_PLAN_PATH)
+        self.assertEqual(1, code, payload)
+        message = "Track 2: depends on Track 7, which the plan does not have"
+        self.assertEqual(1, payload["diagnostics"].count(message), payload["diagnostics"])
+
     def test_lead_plan_with_check_plan_findings_writes_nothing(self):
         self.ready_repo(plan_text(API.replace("services/auth/login.py", "web/other.tsx")))
         code, payload = self.orchestrate()
@@ -455,6 +467,14 @@ class MarkdownTests(Shared, Base):
         code, payload = self.orchestrate()
         self.assertEqual(1, code, payload)
         self.assertEqual(["lane be: no Scope: line to title its lane bead"], payload["diagnostics"])
+
+    def test_lane_scope_after_a_nested_fence_is_read(self):
+        nested = "# Plan: Demo\n\n```markdown\n```mermaid\nflowchart TD\n```\n```\n\n"
+        self.ready_repo(plan_text(FORM.replace("Track 2: Form", "Track 1: Form").replace("Track 1\n", "none\n"),
+                                  lanes=LANE_WEB + "\n" + LANE_BE).replace("# Plan: Demo\n\n", nested))
+        code, payload = self.orchestrate()
+        self.assertEqual(0, code, payload)
+        self.lane_bead(payload["epic"])
 
     def test_lane_plan_needs_the_epic(self):
         self.ready_repo(plan_text(FORM.replace("Track 2: Form", "Track 1: Form").replace("Track 1\n", "none\n"),

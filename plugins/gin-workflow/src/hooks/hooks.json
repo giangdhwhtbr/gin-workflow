@@ -1,5 +1,5 @@
 {
-  "description": "Gin workflow safety hooks.",
+  "description": "Gin workflow hooks: safety check, version check, and the prime card.",
   "hooks": {
     "PreToolUse": [
       {
@@ -9,6 +9,38 @@
             "type": "command",
             "command": "s=\"${CLAUDE_PLUGIN_ROOT:-$PLUGIN_ROOT}/scripts/safety_check.py\"; if [ ! -f \"$s\" ]; then echo \"gin: $s not found, hook skipped\" >&2; exit 0; fi; if command -v python3 >/dev/null 2>&1; then exec python3 \"$s\"; fi; exec python \"$s\"",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"${CLAUDE_PLUGIN_ROOT}/bin/gin\"; if [ ! -f \"$g\" ]; then exit 0; fi; sh \"$g\" version --hook; exit 0",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"${CLAUDE_PLUGIN_ROOT}/bin/gin\"; if [ ! -f \"$g\" ]; then exit 0; fi; sh \"$g\" prime --hook; exit 0",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "g=\"${CLAUDE_PLUGIN_ROOT}/bin/gin\"; if [ ! -f \"$g\" ]; then exit 0; fi; sh \"$g\" prime --pre-compact; exit 0",
+            "timeout": 15
           }
         ]
       }

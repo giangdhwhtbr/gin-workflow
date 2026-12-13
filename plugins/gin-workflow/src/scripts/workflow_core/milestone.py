@@ -477,16 +477,64 @@ def schedule(milestone: Mapping[str, Any], beads: Beads, start: date, today: dat
             "overflow_days": workdays_after(end, last) if last else 0, "epics": rows}
 
 
-def _moved_in_after(epic: Mapping[str, Any], milestone_id: str, kickoff: date) -> bool:
-    """The epic's latest move into `milestone_id` (its `milestone_moves`) is dated after `kickoff`."""
+def _moves(epic: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The readable entries of the epic's `milestone_moves` metadata; none when it is malformed."""
     stored = _meta(epic).get("milestone_moves")
     try:
         moves = json.loads(stored) if isinstance(stored, str) else list(stored or [])
     except (ValueError, TypeError):
-        return False
-    into = [move for move in moves if isinstance(move, Mapping) and move.get("to") == milestone_id]
+        return []
+    return [move for move in moves if isinstance(move, Mapping)]
+
+
+def _moved_in_after(epic: Mapping[str, Any], milestone_id: str, kickoff: date) -> bool:
+    """The epic's latest move into `milestone_id` (its `milestone_moves`) is dated after `kickoff`."""
+    into = [move for move in _moves(epic) if move.get("to") == milestone_id]
     when = _day(into[-1].get("at")) if into else None
     return when is not None and when > kickoff
+
+
+def _member_on(epic: Mapping[str, Any], milestone_id: str, day: date) -> bool:
+    """The epic was in `milestone_id` on `day`: its last move dated up to `day` went there; with no such move,
+    it started there (its first move leaves `milestone_id`) or, never moved, it is still there."""
+    moves = _moves(epic)
+    seen = [move for move in moves if (when := _day(move.get("at"))) is not None and when <= day]
+    if seen:
+        return seen[-1].get("to") == milestone_id
+    return moves[0].get("from") == milestone_id if moves else epic.get("parent") == milestone_id
+
+
+def scope_on(milestone_id: str, beads: Beads, day: date, today: date) -> list[Mapping[str, Any]]:
+    """The epics in `milestone_id` on `day` that were not closed before it: an epic closed on or after `day`
+    counts whatever the day the command runs. Up to today the members are the current children; for a past
+    `day` they are read from the `milestone_moves`."""
+    scope = []
+    for epic in beads.values():
+        if epic.get("issue_type") != "epic":
+            continue
+        if epic.get("status") == "closed" and ((ended := _day(epic.get("closed_at"))) is None or ended < day):
+            continue
+        if (epic.get("parent") == milestone_id) if day >= today else _member_on(epic, milestone_id, day):
+            scope.append(epic)
+    return scope
+
+
+def moved_out(milestone: Mapping[str, Any], beads: Beads) -> list[tuple[Mapping[str, Any], str | None]]:
+    """The epics that left `milestone` after its kick-off (any time, for a closed milestone without one) and are
+    not its children now,
+    each with the milestone it went to (None when it went to none), by id."""
+    kickoff = _day(_meta(milestone).get("kickoff"))
+    if kickoff is None and milestone.get("status") != "closed":
+        return []
+    found = []
+    for epic in sorted(beads.values(), key=lambda bead: bead["id"]):
+        if epic.get("issue_type") != "epic" or epic.get("parent") == milestone["id"]:
+            continue
+        out = [move for move in _moves(epic) if move.get("from") == milestone["id"]
+               and (kickoff is None or ((when := _day(move.get("at"))) is not None and when > kickoff))]
+        if out:
+            found.append((epic, out[-1].get("to")))
+    return found
 
 
 def velocity(milestone: Mapping[str, Any], beads: Beads, today: date) -> dict[str, Any]:
@@ -501,8 +549,12 @@ def velocity(milestone: Mapping[str, Any], beads: Beads, today: date) -> dict[st
     pace = round(sum(d for _, d in measured) / sum(p for p, _ in measured), 2) if measured else None
     kickoff = _day(meta.get("kickoff"))
     added = sum(points_of(epic) or 0 for epic in epics
-                if kickoff is not None and _moved_in_after(epic, milestone["id"], kickoff))
+                if kickoff is not None and _moved_in_after(epic, milestone["id"], kickoff)
+                and not _member_on(epic, milestone["id"], kickoff))
+    spilled = [epic for epic, _ in moved_out(milestone, beads)]
     return {"committed_points": committed, "completed_points": completed, "added_points": added,
+            "spilled_points": sum(points_of(epic) or 0 for epic in spilled),
+            "spilled_epics": [epic["id"] for epic in spilled],
             "say_do": round(completed / committed, 2) if committed else None,
             "days_per_point": pace, "planned_days_per_point": planned,
             "accuracy": round(planned / pace, 2) if planned and pace else None}
@@ -523,6 +575,9 @@ def show_payload(milestone: Mapping[str, Any], beads: Beads, start: date | None,
             "integration": i.isoformat() if (i := _integration(milestone)) else None,
             "deadline": deadline.isoformat() if deadline else None,
             "days_per_point": pace.as_json(), "velocity": velocity(milestone, beads, today),
+            "moved_out": [{"id": epic["id"], "title": epic.get("title", ""), "status": epic.get("status"),
+                           "points": points_of(epic), "moved_out_to": to}
+                          for epic, to in moved_out(milestone, beads)],
             **schedule(milestone, beads, schedule_start, today, default_lanes, confirmed, builders, pace=pace)}
 
 
@@ -617,12 +672,15 @@ def list_payload(beads: Beads, today: date, include_closed: bool, roadmap: Roadm
             continue
         meta = _meta(milestone)
         epics = epics_of(milestone["id"], beads)
+        spilled = len(moved_out(milestone, beads))
+        closed_milestone = milestone.get("status") == "closed"
         entry = {"id": milestone["id"], "title": milestone.get("title", ""),
                  "status": "closed" if milestone.get("status") == "closed" else "planned",
                  "start": meta.get("start"), "end": meta.get("end"), "kickoff": meta.get("kickoff"),
                  "lanes": lanes_of(milestone, default_lanes),
-                 "finish": None, "epics": {"total": len(epics),
-                                           "closed": sum(epic.get("status") == "closed" for epic in epics)},
+                 "finish": None, "epics": {"total": len(epics) + (spilled if closed_milestone else 0),
+                                           "closed": sum(epic.get("status") == "closed" for epic in epics),
+                                           "moved_out": spilled},
                  "warnings": None, "error": None, "velocity": velocity(milestone, beads, today)}
         try:
             entry["status"] = status(milestone, today)

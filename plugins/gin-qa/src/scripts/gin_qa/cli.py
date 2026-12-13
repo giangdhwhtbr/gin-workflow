@@ -1,4 +1,4 @@
-"""`gin-qa cases`, `gin-qa e2e`, `gin-qa tests`, `gin-qa runs`, and `gin-qa report`: exit 0 ok, 1 findings, 2 usage or environment error."""
+"""`gin-qa cases`, `gin-qa e2e`, `gin-qa tests`, `gin-qa parity`, `gin-qa runs`, and `gin-qa report`: exit 0 ok, 1 findings, 2 usage or environment error."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ import sys
 from typing import Any, Sequence
 
 from . import cases as tc
-from . import bugs, e2e, numbering, report, runs, tests
+from . import bugs, e2e, numbering, parity, report, runs, tests
 from .reqs import Effective, QaError, current_hashes, locate, specs_reqs
 
-VERSION = "3.5.4"
+VERSION = "3.6.1"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -43,6 +43,13 @@ def _parser() -> argparse.ArgumentParser:
     item.add_argument("--discovered-from")
     item.add_argument("--run")
     item.add_argument("--actor")
+    item = sub.add_parser("bug-close", parents=[common])
+    item.add_argument("bead")
+    outcome = item.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--fixed", dest="outcome", action="store_const", const="fixed")
+    outcome.add_argument("--not-bug", dest="outcome", action="store_const", const="not-bug")
+    outcome.add_argument("--cancel", dest="outcome", action="store_const", const="cancel")
+    item.add_argument("--reason", required=True)
     item = sub.add_parser("to-manual", parents=[common])
     item.add_argument("id")
     item.add_argument("--reason", required=True)
@@ -151,6 +158,7 @@ def _check(root: Path, eff: Effective, change: str | None) -> list[str]:
     types, problems = tc.declared_types(root, eff.guidelines)
     errors += problems
     errors += tc.regression_level(root, eff.guidelines)[1]
+    errors += parity.case_findings(cases)
     if types is not None:
         errors += [f"{case.path}:{case.line}: {case.id}: type '{case.type}' is not listed under "
                    f"'{tc.TYPES_SECTION}' in {eff.guidelines}" for case in cases if case.type and case.type not in types]
@@ -259,6 +267,10 @@ def _run(args: argparse.Namespace) -> int:
         for warning in row["warnings"]:
             print(f"warning: {warning}", file=sys.stderr)
         return 0
+    if args.command == "bug-close":
+        row = bugs.close_bug(root, eff, args.bead, args.outcome, args.reason)
+        _emit(row, args.format, f"{row['bug']} closed {row['label']}")
+        return 0
     if args.command == "to-manual":
         row = e2e.to_manual(root, eff, args.id, args.reason)
         _emit(row, args.format, "\n".join([row["file"], row["spec"] or "no spec"]))
@@ -350,6 +362,69 @@ def _run_tests(args: argparse.Namespace) -> int:
     return code or (1 if errors else 0)
 
 
+def _parity_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--repository", type=Path, default=None)
+    common.add_argument("--format", choices=("text", "json"), default="text")
+    parser = argparse.ArgumentParser(prog="gin-qa parity")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan", parents=[common]).add_argument("capability")
+    item = sub.add_parser("run", parents=[common])
+    item.add_argument("capability")
+    mode = item.add_mutually_exclusive_group()
+    mode.add_argument("--canary", metavar="PATCH")
+    mode.add_argument("--fresh", action="store_true")
+    item = sub.add_parser("accept", parents=[common])
+    item.add_argument("capability")
+    item.add_argument("target")
+    item.add_argument("--reason", required=True)
+    item = sub.add_parser("verdict", parents=[common])
+    item.add_argument("capability")
+    item.add_argument("--source", action="append", default=[], metavar="PATH")
+    return parser
+
+
+def _verdict_lines(payload: dict) -> list[str]:
+    return [f"{payload['capability']}: {payload['verdict']}",
+            *(f"{row['state']} {row['check']}: {row['reason']}" for row in payload["checks"]),
+            *(f"mask {row['entry'] or 'all'}: {row['mask']} ({row['why']})" for row in payload["masks"]),
+            *(f"tolerance {row['entry'] or 'all'}: rel {row['rel']} abs {row['abs']} ({row['why']})"
+              for row in payload["tolerances"]),
+            *(f"accepted {row['entry']}: {row['reason']} ({row['by']}, {row['at']})" for row in payload["accepted"]),
+            *(f"not compared {row['screen']}: {row['reason']} ({row['by']}, {row['at']})"
+              for row in payload["not_compared"]),
+            *(f"run {row['kind']}: {row['run']} ({row['mode']}, {row['started']}, commit {row['commit'] or 'none'})"
+              for row in payload["runs"]),
+            *(f"does not prove: {item}" for item in payload["does_not_prove"])]
+
+
+def _run_parity(args: argparse.Namespace) -> int:
+    root, eff = locate(args.repository)
+    if args.command == "run":
+        payload = parity.run(root, eff, args.capability, canary=args.canary, fresh=args.fresh)
+        _emit(payload, args.format, "\n".join([*(f"{row['id']} {row['verdict']}" for row in payload["entries"]),
+                                               *payload["findings"],
+                                               *(f"{row['tc']} {row['result']}" for row in payload["recorded"]),
+                                               f"run: {payload['run']}"]))
+        return payload["exit"]
+    if args.command == "accept":
+        payload = parity.accept(root, eff, args.capability, args.target, args.reason)
+        _emit(payload, args.format, f"accepted {payload['target']} ({payload['kind']}) in {payload['file']}")
+        return 0
+    if args.command == "verdict":
+        declaration = parity.require(root, eff)
+        payload = parity.verdict(root, eff, args.capability, args.source, declaration)
+        _emit(payload, args.format, "\n".join(_verdict_lines(payload)))
+        return 1 if payload["verdict"] == "not proven" else 0
+    work = parity.plan(root, eff, args.capability)
+    lines = [*(f"missing {row['tc']}" for row in work["missing"]),
+             *(f"stale {row['id']} ({row['tc']})" for row in work["stale"]),
+             *(f"orphan {row['id']}" for row in work["orphan"]),
+             *(f"uncovered {row['path']}#{row['screen']}" for row in work["uncovered"]), *work["findings"]]
+    _emit({"guidelines": eff.guidelines, **work}, args.format, "\n".join(lines) or "nothing to do")
+    return 1 if work["findings"] else 0
+
+
 def _report_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gin-qa report")
     parser.add_argument("capability", nargs="?")
@@ -408,11 +483,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"gin-qa {VERSION}")
         return 0
     groups = {"cases": (_parser, _run), "e2e": (_e2e_parser, _run_e2e), "tests": (_tests_parser, _run_tests),
+              "parity": (_parity_parser, _run_parity),
               "runs": (_runs_parser, _run_runs), "report": (_report_parser, _run_report)}
     if not argv or argv[0] not in groups:
-        print("usage: gin-qa cases {plan,next-id,pin,result,bug,to-manual,new,split,renumber,check,export} ...\n"
+        print("usage: gin-qa cases {plan,next-id,pin,result,bug,bug-close,to-manual,new,split,renumber,check,export} ...\n"
               "       gin-qa e2e {init,plan,pin,run,check,export} ...\n"
               "       gin-qa tests {plan,pin,check,run} ...\n"
+              "       gin-qa parity {plan,run,accept,verdict} <capability> ...\n"
               "       gin-qa runs export [--capability CAP] [--case TC-ID] [--since YYYY-MM-DD]\n"
               "       gin-qa report [capability] [--out DIR] [--zip]", file=sys.stderr)
         return 2

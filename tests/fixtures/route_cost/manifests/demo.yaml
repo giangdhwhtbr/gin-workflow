@@ -1,0 +1,18 @@
+workflow_id: demo-one
+assignments:
+- task_id: demo-one.1
+  requested: &req1
+    model: haiku
+    effort: low
+  resolved: &res1
+    provider: claude
+    model: sonnet
+    effort: medium
+- task_id: demo-three.1
+  requested:
+    provider_role: backend
+    model: sonnet
+    reasoning: high
+  resolved:
+    provider: claude
+    model: sonnet

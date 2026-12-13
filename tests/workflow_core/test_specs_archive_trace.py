@@ -207,7 +207,7 @@ class TestArchiveSignoff(unittest.TestCase):
         return (self.folder / signoff.SIGNOFF_FILE).read_text(encoding="utf-8")
 
     def test_signoff_from_the_event_log_is_written_and_staged(self):
-        requirements = signoff.requirements_of(self.root, "ep-1")
+        requirements = signoff.signed_requirements(self.root, "ep-1")[0]
         self.log("requirement.confirmed", {"evidence": "docs/changes/ep-1-lockout", "requirements": requirements})
         result = archive(self.root, self.cfg, self.change, today=TODAY)
         for line in ("Epic: ep-1", "By: ba", "Evidence: docs/changes/ep-1-lockout", "Source: events",

@@ -1,0 +1,1 @@
+With `project.team.enabled`, tracks add `Area:`/`Lane:`/`Owner:` or lanes are declared, the plan is committed on `plan/<topic>` and approved through a PR, and lanes start from the default branch after it merges (the `team` skill, `references/lanes.md`).

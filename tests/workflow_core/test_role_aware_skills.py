@@ -26,15 +26,16 @@ class TestRoleAwareSkills(unittest.TestCase):
         self.assertIn("Decision:", text)
 
     def test_discuss_reads_the_team_skill_before_asking(self):
-        text = (SRC / "skills/discuss/SKILL.md").read_text(encoding="utf-8")
-        clarify = next(line for line in text.splitlines() if "**Clarify**" in line)
+        text = (SRC / "templates/stage/discuss.team.md").read_text(encoding="utf-8")
+        clarify = next(line for line in text.splitlines() if "clarifying question" in line)
         self.assertIn("`team` skill", clarify)
 
     def test_plan_resolves_open_questions_first(self):
         text = (SRC / "skills/plan/SKILL.md").read_text(encoding="utf-8")
         step = next(line for line in section(text, "## Steps").splitlines() if line.startswith("1. "))
-        for needle in ("## Open Technical Questions", "Decision:", "03-design.md", "record plan-approved"):
+        for needle in ("## Open Technical Questions", "Decision:", "record plan-approved"):
             self.assertIn(needle, step)
+        self.assertIn("03-design.md", (SRC / "templates/stage/plan.sdd.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

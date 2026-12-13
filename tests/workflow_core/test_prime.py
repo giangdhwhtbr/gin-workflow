@@ -269,7 +269,7 @@ class CardTests(PrimeCase):
 
     def test_a_kind_that_cannot_be_read_is_marked_unknown(self):
         cases = [({"return_value": ("capability", "bd exited 1")}, "kind unknown (bd exited 1)"),
-                 ({"side_effect": prime.SourceError("bd timed out")}, "kind unknown (bd timed out)")]
+                 ({"side_effect": prime.SourceError("bd timed out")}, "kind unknown (bd timed out); run bd show wf-1")]
         self.add("requirement.confirmed", "wf-1", {"evidence": "spec.md"})
         for behaviour, expected in cases:
             with self.subTest(expected=expected), mock.patch.object(prime.epic_kind, "lookup", **behaviour):
@@ -281,7 +281,7 @@ class CardTests(PrimeCase):
         self.add("requirement.confirmed", "wf-1", {"evidence": "spec.md"})
         with mock.patch.object(prime.epic_kind, "lookup", return_value=("parity", None)) as lookup:
             out = self.prime("--workflow-id", "wf-1")[1]
-        lookup.assert_called_once_with(self.root, "wf-1", "spec.md")
+        lookup.assert_called_once_with(self.root, "wf-1", "spec.md", {})
         self.assertIn("Workflow: wf-1 (kind parity)", out)
 
     def test_a_failed_ready_call_marks_only_its_line(self):
@@ -332,7 +332,30 @@ class RoundTests(unittest.TestCase):
         self.assertEqual((1, None), got["state"])
         self.assertEqual((None, "bd exited 1"), got["ready"])
         self.assertEqual((None, "timed out after 0.2s"), got["shipped"])
-        self.assertEqual((None, "timed out after 0.2s"), got["kind"])
+        self.assertEqual((None, "not started: no round time left"), got["kind"])
+
+    def test_jobs_past_the_round_are_not_started(self):
+        started = []
+
+        def job(name, pause):
+            def run():
+                started.append(name)
+                time.sleep(pause)
+                return name
+            return run
+
+        got = prime.bounded({"a": job("a", 0.1), "b": job("b", 0.3), "c": job("c", 0), "d": job("d", 0)}, 0.2)
+        self.assertEqual(("a", None), got["a"])
+        self.assertEqual((None, "timed out after 0.2s"), got["b"])
+        self.assertEqual((None, "not started: no round time left"), got["c"])
+        time.sleep(0.3)
+        self.assertEqual(["a", "b"], started)
+
+    def test_a_cause_of_time_names_the_command_that_fills_the_line(self):
+        self.assertEqual("; run bd memories", prime._run_hint("timed out after 9s", "bd memories"))
+        self.assertEqual("; run gin state", prime._run_hint("not started: no round time left", "gin state"))
+        self.assertEqual("; run gin state", prime._run_hint("bd timed out after 4s", "gin state"))
+        self.assertEqual("", prime._run_hint("bd exited 1", "gin state"))
 
 
 def beads(**answers):
@@ -346,6 +369,17 @@ def beads(**answers):
 
 
 class BeadsLinesTests(PrimeCase):
+    def test_lines_the_round_did_not_fill_name_their_command(self):
+        self.add("orchestration.ready", "wf-1", {"epic": "ep-1", "evidence": "plan.md"})
+        backend, query = beads()
+        with backend, query, mock.patch.object(prime, "bounded", side_effect=lambda jobs, limit: {
+                name: (None, "timed out after 9s" if name == "state" else "not started: no round time left")
+                for name in jobs}):
+            out = self.prime("--workflow-id", "wf-1")[1]
+        self.assertIn("Stage: unknown (timed out after 9s); run gin state --workflow-id wf-1", out)
+        self.assertIn("Ready tracks: unknown (not started: no round time left); run bd ready --parent ep-1", out)
+        self.assertIn("Beads memories: unknown (not started: no round time left); run bd memories", out)
+
     def run_with(self, *argv, **answers):
         backend, query = beads(**answers)
         with backend, query:
@@ -431,15 +465,20 @@ class BeadsLinesTests(PrimeCase):
         self.assertIn("Workflow: wf-1", out)
 
     def test_a_slow_memories_job_leaves_the_earlier_lines_intact(self):
+        # The memories job waits until the card is out, so it outlasts the round however slow the runner is; the
+        # earlier jobs get a budget a slow Windows runner meets. Released before the temporary folder goes.
+        released = threading.Event()
+        self.addCleanup(released.set)
+
         def answer(root, argv, timeout=30):
             if argv[0] == "memories":
-                time.sleep(1)
+                released.wait(30)
             return [], None
 
-        with mock.patch.object(prime, "ROUND_TIMEOUT", 0.3), mock.patch("workflow_core.tasks.backend", return_value="beads"), \
+        with mock.patch.object(prime, "ROUND_TIMEOUT", 3), mock.patch("workflow_core.tasks.backend", return_value="beads"), \
                 mock.patch("workflow_core.tasks.query_result", side_effect=answer):
             out = self.prime("--workflow-id", "wf-1")[1]
-        self.assertIn("Beads memories: unknown (timed out after 0.3s)", out)
+        self.assertIn("Beads memories: unknown (timed out after 3s)", out)
         self.assertIn("Stage:", out)
         self.assertIn("Next: /gin:discuss wf-1", out)
         self.assertTrue(out.rstrip("\n").endswith(prime.REFERENCE))
@@ -465,13 +504,47 @@ class BeadsLinesTests(PrimeCase):
             self.prime("--workflow-id", "wf-1")
         self.assertEqual(["comments", "list", "memories"], calls[-3:])
 
-    def test_review_cycles_only_with_the_review_ledger(self):
+    def test_review_cycles_come_from_the_ledger_when_it_is_on(self):
         self.add("orchestration.ready", "wf-1", {"epic": "ep-1", "evidence": "plan.md"})
-        with mock.patch.object(prime, "review_cycles", return_value=["t-1 1/2"]):
-            self.assertNotIn("Review cycles:", self.run_with("--workflow-id", "wf-1"))
-            (self.root / ".agent-workflow/config.yaml").write_text(
-                "schema_version: '2.3'\nproject:\n  review_ledger: true\n", encoding="utf-8")
+        (self.root / ".agent-workflow/config.yaml").write_text(
+            "schema_version: '2.3'\nproject:\n  review_ledger: true\n", encoding="utf-8")
+        with mock.patch.object(prime, "review_cycles", return_value=["t-1 1/2"]), \
+                mock.patch.object(prime, "recorded_cycles") as recorded:
             self.assertIn("Review cycles: t-1 1/2", self.run_with("--workflow-id", "wf-1"))
+        recorded.assert_not_called()
+
+    def review(self, bead, verdict):
+        WorkflowEventStore(self.log).append(WorkflowEvent.create(
+            event_type="review.completed", workflow_id="wf-1", task_id=bead,
+            payload={"task_id": bead, "scope": "track", "spec": verdict, "code": verdict},
+            idempotency_key=f"{bead}:{verdict}:{len(self.log.read_text().splitlines()) if self.log.exists() else 0}"))
+
+    def cards(self):
+        self.add("orchestration.ready", "wf-1", {"epic": "ep-1", "evidence": "plan.md"})
+        return self.run_with("--workflow-id", "wf-1", list=[{"id": "t-1"}])
+
+    def test_review_cycles_come_from_the_events(self):
+        self.review("t-1", "changes_requested")
+        self.review("t-1", "changes_requested")
+        self.assertIn("Review cycles: t-1 2/2", self.cards())
+
+    def test_review_cycles_reset_after_an_approved_review(self):
+        self.review("t-1", "changes_requested")
+        self.review("t-1", "approved")
+        self.review("t-1", "changes_requested")
+        self.assertIn("Review cycles: t-1 1/2", self.cards())
+
+    def test_no_review_cycles_line_without_events(self):
+        self.assertNotIn("Review cycles:", self.cards())
+
+    def test_review_cycles_in_team_mode(self):
+        from tests.workflow_core.team_fixtures import TEAM
+        (self.root / ".agent-workflow/config.yaml").write_text(
+            "schema_version: '2.7'\n" + TEAM.format(host="github"), encoding="utf-8")
+        self.review("t-1", "changes_requested")
+        with mock.patch("workflow_core.team.require_member"), mock.patch("workflow_core.team_beads.ready", return_value=[]), \
+                mock.patch("workflow_core.team_pending.pending", return_value=[]):
+            self.assertIn("Review cycles: t-1 1/2", self.cards())
 
     def test_a_markdown_project_has_no_memories_section(self):
         out = self.prime("--workflow-id", "wf-1")[1]

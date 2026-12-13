@@ -61,10 +61,11 @@ def _instance_of(remote: str) -> str:
 def _logged_in_instances(executable: str, host: str, cwd: Path) -> list[str]:
     """The instances `gt auth status --json` lists (one row per account) whose host name is `host`."""
     shown = _ran([executable, "auth", "status", "--json"], cwd)
-    try:
-        rows = json.loads(shown.stdout) if shown and shown.returncode == 0 else []
+    try:  # read whatever the exit code: one broken credential of another instance fails the whole command
+        rows = json.loads(shown.stdout) if shown and shown.stdout.strip() else []
     except json.JSONDecodeError:
         rows = []
+    rows = rows if isinstance(rows, list) else []
     instances = {row["host"] for row in rows if isinstance(row, dict) and isinstance(row.get("host"), str)}
     return sorted(url for url in instances if (urlparse(url).hostname or "").lower() == host)
 
@@ -89,7 +90,19 @@ class Gitea:
     ci_unsupported: str = ""
 
     def auth_check_argv(self, root: Path) -> list[str]:
-        return [self.executable, "auth", "status"]
+        """Scoped to the instance of `origin`: unscoped, one broken credential of any other instance (a `GITEA_TOKEN`
+        without `GITEA_INSTANCE_URL`) fails the command. An SSH origin takes its instance from the logged-in ones
+        with its host name, when exactly one matches."""
+        scope = self._origin(root)[0]
+        executable = tool(self.executable, root)
+        if not scope and executable:
+            try:
+                host = repo_slug(origin_url(root)).partition("/")[0]
+            except TeamError:
+                host = ""
+            found = _logged_in_instances(executable, host, root) if host else []
+            scope = ["--host", found[0]] if len(found) == 1 else []
+        return [self.executable, "auth", "status", *scope]
 
     def _gt(self, argv: list[str], cwd: Path, instance: str = _INSTANCE) -> Any:
         try:
@@ -151,17 +164,16 @@ class Gitea:
                                               pull.get("body") or ""))
         return found
 
-    def pr_for_branch(self, branch: str, cwd: Path) -> team_host.PrInfo | None:
+    def prs_for_branch(self, branch: str, cwd: Path) -> list[team_host.PrInfo]:
         host, instance = self._origin(cwd)
         pulls = self._pages("pull request list", ["api", *host, "repos/{owner}/{repo}/pulls", "-f", "state=all",
                                                   *_PAGES, "--max-pages", _BRANCH_PAGES], cwd, instance)
-        same = [pull for pull in pulls if _head_branch(pull) == branch]
-        if not same:
-            return None
-        newest = max(same, key=lambda pull: pull.get("number") or 0)
-        merged = bool(newest.get("merged"))
-        return team_host.PrInfo(newest.get("html_url", ""), "merged" if merged else str(newest.get("state", "")),
-                                merged, newest.get("merge_commit_sha") or "", "", "", (), ())
+        same = sorted((pull for pull in pulls if _head_branch(pull) == branch),
+                      key=lambda pull: pull.get("number") or 0, reverse=True)
+        return [team_host.PrInfo(pull.get("html_url", ""),
+                                 "merged" if pull.get("merged") else str(pull.get("state", "")),
+                                 bool(pull.get("merged")), pull.get("merge_commit_sha") or "",
+                                 (pull.get("head") or {}).get("sha", ""), "", (), ()) for pull in same]
 
     def repo_id(self, location: str, *, pr: bool = False) -> str:
         """`host/owner/repo`, lower-cased; the port and any subpath are ignored (SSH and HTTP ports differ)."""
@@ -200,9 +212,9 @@ class Gitea:
             instance = found[0]
         login = f"gt auth login --host {instance}"
         status = _ran([executable, "auth", "status", "--host", instance], root)
-        checks["host_login"] = (bool(status and status.returncode == 0), login)
-        if not checks["host_login"][0]:
-            return checks
+        if not (status and status.returncode == 0):
+            return {**checks, "host_login": (False, login)}
+        checks["host_login"] = (True, "")
         answer = _ran([executable, "api", "--host", instance, "version"], root)
         try:
             version = json.loads(answer.stdout)["version"] if answer and answer.returncode == 0 else ""
@@ -211,9 +223,13 @@ class Gitea:
         major = re.match(r"\d+", version if isinstance(version, str) else "")
         if not major:
             checks["server_version"] = (False, f"could not read the Gitea version of {instance}; check the instance URL and run `{login}`")
+        elif int(major.group()) == 1:                   # Gitea 1.27 was followed by 28.0: a note, gt mostly works on 1.x
+            checks["server_version"] = (True, f"{instance} runs Gitea {version}, a release before Gitea {_MIN_SERVER}, "
+                                              "the oldest gt documents; upgrade the instance if a gt call fails")
+        elif int(major.group()) < _MIN_SERVER:
+            checks["server_version"] = (False, f"{instance} runs Gitea {version}; gt needs Gitea {_MIN_SERVER} or later: upgrade the instance")
         else:
-            checks["server_version"] = (int(major.group()) >= _MIN_SERVER,
-                                        f"{instance} runs Gitea {version}; gt needs Gitea {_MIN_SERVER} or later: upgrade the instance")
+            checks["server_version"] = (True, "")
         return checks
 
     def doctor_notes(self) -> list[str]:

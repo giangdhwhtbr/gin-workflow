@@ -10,7 +10,7 @@ import subprocess
 from typing import Any
 
 from . import cases as tc
-from . import e2e, tests
+from . import e2e, parity, tests
 from .reqs import Effective, QaError
 
 
@@ -37,7 +37,7 @@ def held(root: Path, eff: Effective, cap: str) -> set[str]:
     return {item for item in ids if cap_of(item) == cap}
 
 
-UNTOUCHED = ["bug bead titles", "gin-qa tests run folders", "exported reports"]
+UNTOUCHED = ["bug bead titles", "gin-qa tests run folders", "parity run folders", "exported reports"]
 
 
 def _pattern(mapping: dict[str, str]) -> tuple[re.Pattern[str], dict[str, str]]:
@@ -112,7 +112,8 @@ def renumber(root: Path, eff: Effective, cap: str, dry_run: bool) -> tuple[dict[
         edits: dict[Path, str] = {}
         moves: list[tuple[Path, Path]] = []
         tracked = [*(root / case.path for case in mine), *(root / path for path, _, _ in specs),
-                   *(root / path for path in files)]
+                   *(root / path for path in files),
+                   *[manifest for manifest in [root / parity.folder(eff, cap) / "cases.json"] if manifest.is_file()]]
         evidence: list[Path] = []
         runs: dict[Path, dict[str, str]] = {}
         evidence_base = (root / e2e.evidence_root(eff)).resolve()

@@ -8,6 +8,7 @@
     "environment": ["CLAUDE_CODE_SESSION_ID", "environment variable"],
     "instructions": ["CLAUDE.md", "AGENTS.md"],
     "worktrees": ["worktree"],
+    "models": ["model alias", "effort:", "skill effort"],
     "permissions": ["permission mode", "auto mode", "allowed-tools"]
   },
   "beads": {

@@ -13,8 +13,8 @@ Read it on the [documentation site](https://giangdhwhtbr.github.io/gin-workflow/
 | [Architecture](docs/concepts/architecture.md) | how the pieces fit, with flow diagrams |
 | Concepts | [lifecycle and gates](docs/concepts/lifecycle.md), [state model](docs/concepts/state-model.md), [providers and routing](docs/concepts/providers.md) |
 | [Team roles](docs/roles.md) | who owns what in a team, and what each role reads |
-| Guides | [use cases](docs/guides/use-cases.md), [using AI effectively](docs/guides/ai-strategy.md), [working with Claude Code](docs/guides/claude-workflow.md), [customizing templates](docs/guides/customizing-templates.md), [recommended tools](docs/guides/recommended-tools.md), [Windows](docs/guides/windows.md), [rule packs](docs/guides/rules.md), [SDD living specs](docs/guides/sdd.md), [team mode](docs/guides/team.md), [team git agreement](docs/guides/git-flow.md), [workspace](docs/guides/workspace.md), [QA add-on](docs/guides/qa.md), [business analyst](docs/guides/ba.md), [upgrading](docs/guides/upgrading.md), [leaving gin](docs/guides/leaving-gin.md) |
-| Reference | [skills](docs/reference/skills.md), [CLI](docs/reference/cli.md), [configuration](docs/reference/config.md), [troubleshooting](docs/reference/troubleshooting.md) |
+| Guides | [use cases](docs/guides/use-cases.md), [using AI effectively](docs/guides/ai-strategy.md), [working with Claude Code](docs/guides/claude-workflow.md), [customizing templates](docs/guides/customizing-templates.md), [recommended tools](docs/guides/recommended-tools.md), [Windows](docs/guides/windows.md), [rule packs](docs/guides/rules.md), [SDD living specs](docs/guides/sdd.md), [team mode](docs/guides/team.md), [team git agreement](docs/guides/git-flow.md), [agents as team members](docs/guides/agent-members.md), [workspace](docs/guides/workspace.md), [QA add-on](docs/guides/qa.md), [business analyst](docs/guides/ba.md), [upgrading](docs/guides/upgrading.md), [leaving gin](docs/guides/leaving-gin.md) |
+| Reference | [skills](docs/reference/skills.md), [CLI](docs/reference/cli.md), [JSON output](docs/reference/json.md), [configuration](docs/reference/config.md), [troubleshooting](docs/reference/troubleshooting.md) |
 | [Contributing](docs/contributing.md) | build, test, release |
 | [Changelog](docs/changelog.md) | what changed in each release |
 
@@ -24,7 +24,7 @@ Read it on the [documentation site](https://giangdhwhtbr.github.io/gin-workflow/
 
 | Need | For | Install |
 |---|---|---|
-| Python 3.11 or later with PyYAML | the `gin` CLI | `python3 -m pip install PyYAML` |
+| Python 3.11 or later | the `gin` CLI | your package manager or python.org |
 | git | branches, worktrees, review checkpoints | your package manager |
 | [Beads](https://github.com/gastownhall/beads) (`bd`) 1.3.4 or later, optional | task tracking; without it, `/setup` offers local Markdown tasks (`providers.task_tracking: markdown`) | `brew install beads`, `npm install -g @beads/bd`, or `curl -fsSL https://raw.githubusercontent.com/gastownhall/beads/main/scripts/install.sh \| bash` |
 | A harness | running the skills | Claude Code, Codex CLI, Antigravity CLI (`agy`), OpenCode, or GitHub Copilot CLI (`copilot`) |
@@ -35,24 +35,29 @@ Then, in each repository, run `/gin:setup` once ([getting started](docs/getting-
 
 ### The plugin
 
-Skills call the `gin` CLI, so it must be on `PATH` (`~/.local/bin`). The installer links it and adds `~/.local/bin` to your shell startup file (`--no-modify-path` to opt out); a marketplace install alone does not ([fix](docs/reference/troubleshooting.md#gin-command-not-found-after-a-marketplace-install)).
+In Claude Code, the marketplace install is the whole install: the plugin's `bin/` directory is on the `PATH` of the Bash tool, so skills find `gin` without a launcher. Git hooks run from a terminal find `gin` through a stable shim at `~/.local/share/gin/bin/gin` that each session start refreshes. Open Claude Code once after installing ([troubleshooting](docs/reference/troubleshooting.md#gin-not-found-open-claude-code-once-or-run-gin-hooks-install)).
+
+The other harnesses have no `bin/` on `PATH`, so `install.sh` (or `install.ps1`) links the `gin` launcher into `~/.local/bin` and adds that folder to your shell startup file (`--no-modify-path` to opt out; [fix](docs/reference/troubleshooting.md#gin-command-not-found-after-a-marketplace-install)).
 
 Upgrading from 2.x: see [Upgrading from gin-workflow 2.x](docs/reference/troubleshooting.md#upgrading-from-gin-workflow-2x).
 
-**Any harness, with the launcher** (clones this repository and runs `install.sh`):
+**Claude Code marketplace** (the Claude Code install):
+
+```text
+/plugin marketplace add giangdhwhtbr/gin-workflow
+/plugin install gin@gin-workflow-marketplace
+/plugin install gin-qa@gin-workflow-marketplace
+```
+
+The last line adds the [QA add-on](docs/guides/qa.md) and is optional.
+
+**Other harnesses, with the installer** (clones this repository and runs `install.sh`):
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/master/remote-install.sh | bash -s -- --platform all
 ```
 
-Use `--platform claude`, `codex`, `antigravity`, `opencode`, or `copilot` for one harness, and `--plugin all` to add every extension. On Windows use `install.ps1` ([contributing](docs/contributing.md#windows-powershell-7)).
-
-**Claude Code marketplace:**
-
-```bash
-claude plugin marketplace add giangdhwhtbr/gin-workflow
-claude plugin install gin@gin-workflow-marketplace
-```
+`--platform claude` also installs the Claude Code skills from a clone, but writes no launcher. Use `--platform claude`, `codex`, `antigravity`, `opencode`, or `copilot` for one harness, and `--plugin all` to add every extension. On Windows use `install.ps1` ([contributing](docs/contributing.md#windows-powershell-7)).
 
 **Codex marketplace:**
 
@@ -108,5 +113,7 @@ All skills, including the support skills and the `gin-qa` add-on: [skills refere
 The `lean` rule pack's ideas come from [ponytail](https://github.com/dietrichgebert/ponytail) (MIT).
 
 The lifecycle skills (discuss, plan, debugging, worktrees, review response, parallel agents) started as forks of [superpowers](https://github.com/obra/superpowers) (MIT).
+
+The SDD layout (living specs per capability, change folders with spec deltas, archive at ship) takes its model from [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT).
 
 The documentation style rules come from [technical-writer](https://github.com/riekelt/technical-writer) (MIT).

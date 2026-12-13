@@ -134,7 +134,8 @@ class TestGateRows(PendingCase):
                                      reviews=[("dung-qe", "APPROVED", "c1")])))
         self.assertEqual([{"gate": "requirement_confirmed", "branch": "spec/login", "url": PR_SPEC,
                            "author": "binh-dev", "epic": "e-1", "approvals": ["dung-qe"],
-                           "missing": ["missing approval from one of ba, be_lead, fe_lead"], "notes": []}],
+                           "missing": ["missing approval from one of ba, be_lead, fe_lead"],
+                           "missing_roles": [{"roles": ["ba", "be_lead", "fe_lead"], "area": None}], "notes": []}],
                          self.pending())
         self.assertEqual([("ls-remote", "--heads", "origin"), ("fetch", "--quiet", "origin", "refs/heads/spec/login"),
                           ("show", f"FETCH_HEAD:{SPEC_PATH}")], [call.args[1:] for call in self.git.call_args_list])
@@ -226,13 +227,78 @@ class TestGateRows(PendingCase):
         self.assertEqual([], self.pending())
 
 
+class TestMissingRoles(PendingCase):
+    def spec_pr(self, *reviews: tuple[str, str, str], author: str = "binh-dev") -> None:
+        self.branches["spec/login"] = {SPEC_PATH: "# Login\n\nEpic: e-1\n"}
+        self.gh(("spec/login", gh_pr(PR_SPEC, state="OPEN", author=author, files=[SPEC_PATH], reviews=list(reviews))))
+
+    def test_role_list_gives_one_entry_with_every_role(self):
+        self.spec_pr(("dung-qe", "APPROVED", "c1"))
+        [row] = self.pending()
+        self.assertEqual(["missing approval from one of ba, be_lead, fe_lead"], row["missing"])
+        self.assertEqual([{"roles": ["ba", "be_lead", "fe_lead"], "area": None}], row["missing_roles"])
+
+    def test_all_and_any_give_one_entry_per_missing_all_role_and_one_for_any(self):
+        self.configure("requirement_confirmed: [ba, be_lead, fe_lead]",
+                       "requirement_confirmed: {all: [ba, qe], any: [be_lead, fe_lead]}")
+        self.spec_pr(("chi-fe", "APPROVED", "c1"), author="em-dev")
+        [row] = self.pending()
+        self.assertEqual(["missing approval from ba", "missing approval from qe"], row["missing"])
+        self.assertEqual([{"roles": ["ba"], "area": None}, {"roles": ["qe"], "area": None}], row["missing_roles"])
+        self.spec_pr(author="em-dev")
+        [row] = self.pending()
+        self.assertEqual([{"roles": ["ba"], "area": None}, {"roles": ["qe"], "area": None},
+                          {"roles": ["be_lead", "fe_lead"], "area": None}], row["missing_roles"])
+
+    def test_area_lead_names_the_lead_and_the_area(self):
+        self.branches["plan/login"] = {PLAN_PATH: f"{PLAN}\nEpic: e-1\n"}
+        self.gh(("plan/login", gh_pr(PR_PLAN, state="OPEN", author="em-dev", files=[PLAN_PATH],
+                                     reviews=[("binh-dev", "APPROVED", "c1")])))
+        [row] = self.pending()
+        self.assertEqual([{"roles": ["fe_lead"], "area": "frontend"}], row["missing_roles"])
+
+    def test_host_policy_gives_an_empty_list(self):
+        self.configure("requirement_confirmed: [ba, be_lead, fe_lead]", "requirement_confirmed: host")
+        self.spec_pr(author="em-dev")
+        self.assertEqual([], self.pending()[0]["missing_roles"])
+
+    def test_kind_map_uses_the_entry_of_the_epic_kind(self):
+        self.configure("requirement_confirmed: [ba, be_lead, fe_lead]",
+                       "requirement_confirmed: {capability: [ba], technical: [be_lead]}")
+        self.bd(labels=("kind:technical",))
+        self.spec_pr(("an-ba", "APPROVED", "c1"), author="em-dev")
+        self.assertEqual([{"roles": ["be_lead"], "area": None}], self.pending()[0]["missing_roles"])
+
+    def test_track_row_and_gateless_quick_row_have_an_empty_list(self):
+        self.configure("    ship: [qe]\n", "")
+        self.branches["quick/fix"] = {}
+        self.bd(TRACK)
+        self.gh(("feat/login-t2", gh_pr(PR_TRACK, state="OPEN", author="em-dev", files=["a.py"])),
+                ("quick/fix", gh_pr(PR_QUICK, state="OPEN", author="em-dev", files=["a.py"])))
+        rows = self.pending()
+        self.assertEqual({"feat/login-t2", "quick/fix"}, {row["branch"] for row in rows})
+        self.assertEqual([[], []], [row["missing_roles"] for row in rows])
+
+    def test_met_policy_gives_an_empty_list(self):
+        self.spec_pr(("an-ba", "APPROVED", "c1"))
+        self.assertEqual([], self.pending()[0]["missing_roles"])
+
+    def test_row_with_an_error_has_an_empty_list(self):
+        self.branches["plan/gone"] = None
+        self.gh(("plan/gone", gh_pr(PR_PLAN, state="OPEN", author="chi-fe", files=[PLAN_PATH])))
+        [row] = self.pending()
+        self.assertIn("error", row)
+        self.assertEqual([], row["missing_roles"])
+
+
 class TestTrackRows(PendingCase):
     def test_open_track_pr_lists_its_approvers_and_no_gate(self):
         self.bd(TRACK)
         self.gh(("feat/login-t2", gh_pr(PR_TRACK, state="OPEN", author="em-dev", files=["services/auth/login.py"],
                                         reviews=[("binh-dev", "APPROVED", "c1")])))
         self.assertEqual([{"gate": None, "branch": "feat/login-t2", "url": PR_TRACK, "author": "em-dev",
-                           "epic": "e-1", "approvals": ["binh-dev"], "missing": [], "notes": []}], self.pending())
+                           "epic": "e-1", "approvals": ["binh-dev"], "missing": [], "missing_roles": [], "notes": []}],
+                         self.pending())
 
 
     def test_two_tracks_of_one_lane_give_one_row_on_the_lane_branch(self):

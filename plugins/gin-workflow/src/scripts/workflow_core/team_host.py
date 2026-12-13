@@ -70,8 +70,22 @@ def merged_with_text(host: str, text: str, cwd: Path) -> list[PrInfo]:
     return adapter(host).merged_with_text(text, cwd)
 
 
-def pr_for_branch(host: str, branch: str, cwd: Path) -> PrInfo | None:
-    """The newest PR/MR of any state from `branch` (url, state, merge commit only), or None."""
+def prs_for_branch(host: str, branch: str, cwd: Path) -> list[PrInfo]:
+    """Every PR/MR of any state from `branch`, newest first (url, state, merge commit, head sha only)."""
     from .hosts import adapter
 
-    return adapter(host).pr_for_branch(branch, cwd)
+    return adapter(host).prs_for_branch(branch, cwd)
+
+
+def pr_for_branch(host: str, branch: str, cwd: Path) -> PrInfo | None:
+    """The one PR/MR of `branch` every caller works with: an open one, else the one whose head is the local tip of
+    `branch`, else the newest; None when the branch has none."""
+    found = prs_for_branch(host, branch, cwd)
+    if len(found) < 2:
+        return found[0] if found else None
+    for pull in found:
+        if pull.state == "open":
+            return pull
+    tip = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=cwd, text=True,
+                         capture_output=True, check=False).stdout.strip()
+    return next((pull for pull in found if tip and pull.head_sha == tip), found[0] if found else None)

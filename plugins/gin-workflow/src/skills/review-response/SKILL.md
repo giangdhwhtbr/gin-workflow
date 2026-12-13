@@ -8,7 +8,7 @@ description: Use when receiving review findings, to verify each technically and 
 Verify before implementing, ask before assuming; technical correctness over social comfort. Per finding: read it fully, restate it (or ask), check it against the codebase, decide whether it is right for this codebase, respond, and implement one item at a time with a test each.
 
 ## Triage
-Walk the findings in severity order; each gets an explicit answer and there is no silent dismissal. When undecided, apply critical findings and defer suggestions. Without the ledger, answer each in your report to the reviewer: fixed (where), disputed (why), deferred (follow-up bead), or a clarification.
+Walk the findings in severity order; each gets an explicit answer and there is no silent dismissal. A note (anything but wrong behaviour, an unmet acceptance criterion or requirement, a security defect, or data loss) goes into your report or a follow-up bead and never starts another cycle. When undecided, apply critical findings and defer suggestions. Without the ledger, answer each in your report to the reviewer: fixed (where), disputed (why), deferred (follow-up bead), or a clarification.
 
 With `project.review_ledger: true` (the `review` skill), load the open findings with `python3 review-ledger.py status --bead-id <bead-id>`; every finding gets a ledger transaction. All commands take `--bead-id <bead-id> --actor-id <id>`.
 - **Fix** (valid, in scope): change the tree first, then `fix-finding --finding-id <id>`. This moves the finding to `fixed-awaiting-verification`, and only the reviewer can make it terminal. Never mark a fix you then revert.
@@ -34,4 +34,4 @@ No performative agreement ("You're absolutely right!", "Great point!") and no th
 - Re-run the tests of what changed and commit the fix (with the ledger: `checkpoint --repo-id <id> --commit-msg "fix: review findings"`, which commits on the feature branch), then request re-review.
 
 ## Completion
-The cycle ends when the reviewer approves; with the ledger, every finding is also terminal (`verified`, `withdrawn`, `accepted-as-is`, `deferred-verified`, `human-waived`). The implementation bead must not close before that and before acceptance evidence is complete. After `project.max_cycles` cycles without approval, ask the user instead of retrying; with the ledger, `start-review` is refused until `record-human-decision` is written.
+The cycle ends when the reviewer's `spec:` and `code:` lines both say `approved`; with the ledger, every finding is also terminal (`verified`, `withdrawn`, `accepted-as-is`, `deferred-verified`, `human-waived`). The implementation bead must not close before that and before acceptance evidence is complete. After `project.max_cycles` cycles without approval, ask the user instead of retrying; with the ledger, `start-review` is refused until `record-human-decision` is written.

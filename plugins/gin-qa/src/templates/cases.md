@@ -17,3 +17,5 @@
 
 **Expected:**
 - The dashboard is shown
+
+A `.parity.md` case needs the `Legacy:` line with a screen (`<description.md path>#<screen>`).

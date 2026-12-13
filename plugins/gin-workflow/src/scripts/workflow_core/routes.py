@@ -29,6 +29,7 @@ from .models import EffectiveConfig
 from . import workspace
 from .project_detect import detect_project
 from .provider_config import PROVIDER_DEFAULT
+from .specs import shown
 
 
 def _top_model_warning(config_dict: Mapping[str, Any], entries: Sequence[Mapping[str, Any]]) -> str | None:
@@ -101,7 +102,7 @@ def resolve(
         except (AssignmentResolutionError, OSError) as error:
             diagnostics.append(f"workflow_id: {error}")
         else:
-            manifest = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+            manifest = shown(root, path)
     if manifest and (warning := _top_model_warning(config_dict, entries)):
         warnings.append(warning)
     return {
@@ -130,7 +131,10 @@ def dispatch(
         / f"{workflow_id}.yaml"
     )
     if not manifest_path.is_file():
-        return {"status": "error", "message": f"manifest not found: {manifest_path}"}, 2
+        return {"status": "error", "message": (
+            f"manifest not found: {manifest_path}; route the work first with "
+            f"gin routes resolve --workflow-id {workflow_id} --tracks <file>"
+        )}, 2
 
     yaml = require_yaml()
     lock_path = manifest_path.with_name(f".{manifest_path.name}.lock")

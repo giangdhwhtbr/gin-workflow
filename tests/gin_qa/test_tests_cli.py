@@ -120,7 +120,7 @@ class TestDeclaration(TestsCase):
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertEqual([
             "qa/guidelines.md:3: api: Run needs {junit}",
-            "qa/guidelines.md:7: e2e: cannot be declared here; e2e and manual have their own commands",
+            "qa/guidelines.md:7: e2e: cannot be declared here; e2e, manual, and parity have their own commands",
             "qa/guidelines.md:11: unit: needs a '- Tests:' line with one or more backticked globs",
             "qa/guidelines.md:11: unit: {files} must be a whole argument",
             "qa/guidelines.md:14: api: declared twice (first at line 3)",
@@ -146,6 +146,20 @@ class TestDeclaration(TestsCase):
                 result = self.gin_tests(*args)
                 self.assertEqual(2, result.returncode)
                 self.assertIn("--type api: not declared", result.stderr)
+
+
+class TestParityIsNotAutomated(TestsCase):
+    def test_parity_cannot_be_declared_as_an_automated_type(self):
+        self.guidelines.write_text(GUIDELINES + "\n### parity\n- Tests: `p/*.py`\n- Run: `x {junit}`\n")
+        result = self.gin_tests("check")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("qa/guidelines.md:11: parity: cannot be declared here; e2e, manual, and parity have their "
+                      "own commands", result.stdout.splitlines())
+
+    def test_plan_does_not_list_parity_cases(self):
+        self.add_case("TC-AUTH-004", "parity")
+        payload = self.run_json("plan")
+        self.assertEqual(["TC-AUTH-001", "TC-AUTH-002"], [row["tc"] for row in payload["missing"]])
 
 
 class TestPlanPinCheck(TestsCase):

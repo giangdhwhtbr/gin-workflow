@@ -31,7 +31,7 @@ remote-install.sh                 clone-and-install for curl
 
 ## Build and install locally
 
-`install.sh` rebuilds `plugins/<plugin>/dist/<harness>/` from `src/` and registers it with each harness it finds; it also links the `gin` (and `gin-qa`) launcher into `~/.local/bin`.
+`install.sh` rebuilds `plugins/<plugin>/dist/<harness>/` from `src/` and registers it with each harness it finds; for the harnesses without a plugin `bin/` on `PATH` it also links the `gin` (and `gin-qa`) launcher into `~/.local/bin`. A `--platform claude` install no longer refreshes `~/.local/bin/gin`: Claude Code runs `gin` from the plugin's `bin/`, and `bin/gin` and `bin/gin.cmd` need git mode `100755` (`git update-index --chmod=+x`).
 
 Each harness registers differently. Claude Code gets the bundle at `~/.claude/skills/<plugin>`. Codex registers it through its plugin marketplace (`codex plugin marketplace add`, `codex plugin add`), and Antigravity through `agy plugin install`. OpenCode gets the bundle at `~/.config/opencode/skills/<plugin>`, which it scans as a global skills source.
 
@@ -65,9 +65,11 @@ Parameters mirror the shell script: `-Platform`, `-Plugin`, `-Link` (may need De
 
 ### Refreshing installs after a change
 
-Each harness keeps a snapshot of the plugin taken at install time, so a committed fix reaches a machine only after the installer runs again there: `./install.sh --platform all`. Commit first: the Codex marketplace source reads the committed tree, not your working directory. `./install.sh` stamps the CLI install directory with a hash of `plugins/gin-workflow/src`; `gin setup doctor` adds an `install:` action when `src` no longer matches it. See [Troubleshooting](reference/troubleshooting.md#a-repository-still-hits-a-gin-workflow-bug-that-was-already-fixed-and-shipped-on-master).
+Each harness keeps a snapshot of the plugin taken at install time, so a committed fix reaches a machine only after the installer runs again there: `./install.sh --platform all`. Commit first: the Codex marketplace source reads the committed tree, not your working directory. `./install.sh` stamps the CLI install directory with a hash of `plugins/gin-workflow/src`; `gin setup doctor` adds an `install:` action when `src` no longer matches it. It also adds one when a launcher at `~/.local/bin/gin` reports another version than the plugin ([troubleshooting](reference/troubleshooting.md#gin-path-is-gin-x-but-this-plugin-runs-gin-y)). See [Troubleshooting](reference/troubleshooting.md#a-repository-still-hits-a-gin-workflow-bug-that-was-already-fixed-and-shipped-on-master).
 
 ## Tests
+
+Contributors need PyYAML and jsonschema to run the tests; the installed CLI does not.
 
 ```bash
 python3 -m pip install PyYAML jsonschema pytest pytest-xdist
@@ -157,4 +159,5 @@ Benchmarks compare the token cost and outcome of gin-workflow with other agent w
 - Compare four configurations: `gin-easy` (rigor `easy`, `/quick`), `gin-standard` (rigor `standard`, full lifecycle), `superpowers` (its default flow), and `spec-kit` (its default flow). Use the same harness and model for all, and record the framework versions.
 - Measure input, output, cache-write, and cache-read tokens; tool calls; wall time; and whether the task's tests pass. Report a run whose tests fail as failed.
 - Collect the numbers with `python3 scripts/benchmark/summarize_usage.py gin-easy=<session.jsonl> superpowers=<session.jsonl>`. It prints a Markdown table with one row per label, read from Claude Code transcripts (`~/.claude/projects/<project>/<session>.jsonl`).
+- Compare developer routes by running `python3 scripts/benchmark/route_cost.py --transcripts <project dir> --manifests .agent-workflow/runtime/assignments --closed <ids file> --price <alias>=<input>,<output>,<cache write>,<cache read>` to print tokens, USD, and review cycles per closed track for each model and effort.
 - Write each benchmark to `docs/benchmarks/YYYY-MM-DD-<sample>.md` with the sample commit, prompts, framework versions, the table, and each run's test outcome.

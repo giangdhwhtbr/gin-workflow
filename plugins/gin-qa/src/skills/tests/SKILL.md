@@ -1,6 +1,6 @@
 ---
 name: tests
-description: Write, run, and check automated tests for api, unit, integration, or other declared case types (not e2e) in the project's own test style, traced to the cases by the gin-qa CLI.
+description: Write, run, and check automated tests for declared case types other than e2e in the project's own test style, traced to the cases.
 ---
 
 # Automated Tests

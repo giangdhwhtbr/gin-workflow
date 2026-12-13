@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from .specs import REQ_ID
-from .team import Lane, Track, FENCE, _TRACK, plan_lanes, plan_tracks
+from .team import Lane, Track, _TRACK, _fence_line, plan_lanes, plan_tracks
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class TrackSpec:
     acceptance: str
     requirements: tuple[str, ...]      # REQ ids of an SDD plan
     base: Track                        # the record plan_tracks returns: area, owner, files, repo, reads, lane
+    steps: bool = False                # the track section has a Steps block
 
 
 @dataclass(frozen=True)
@@ -36,15 +37,20 @@ class PlanDoc:
 
 
 _LABELS = ("Dependencies", "Provider role", "Model", "Effort", "Why", "Human gate", "Acceptance criteria",
-           "Requirements")
+           "Requirements", "Decisions", "Interfaces", "Tests", "Steps")
 # `- **Model:** x`, `- **Model**: x`, `- Model: x`
 _LABEL = re.compile(r"^-\s*(?:\*\*)?(" + "|".join(_LABELS) + r")(?::\*\*|\*\*:|:)\s*(.*)$")
 _QUOTED = re.compile(r"`([^`]*)`")
 _NOTE = re.compile(r"\s*\([^()]*\)\s*$")
 _TRACK_REFERENCE = re.compile(r"Track (\d+)")
 _ID_REFERENCE = re.compile(r"track-(\d+)")
+_LISTED = re.compile(r"(Tracks?\s+)?(\d+)", re.IGNORECASE)  # `Track 1`, `Tracks 1`, or a bare `2` after a first item
+_EXTERNAL = re.compile(r"external\s+`?[^`\s]*#lane-\S+?`?", re.IGNORECASE)
+_PARENTHESIZED = re.compile(r"\([^()]*\)")
 _OTHER_FIELD = re.compile(r"\*\*[A-Z][^*]*(?:\*\*:|:\*\*)")  # `**Provider role**:` or `**Provider role:**`
-_MULTILINE = ("Why", "Human gate", "Acceptance criteria")  # a value may continue on later lines
+_MULTILINE = ("Why", "Human gate", "Acceptance criteria", "Decisions", "Interfaces", "Tests", "Steps")  # a value may continue on later lines
+# a Steps block that is not a list label: `**Steps**`, `**Steps:**`, `Steps:`, `#### Steps`, a checkbox step
+_STEPS = re.compile(r"^(?:\*\*Steps(?::\*\*|\*\*)|Steps:|#{4,6}\s+Steps|- \[[ x]\] \*\*Step \d)")
 _MODES = ("sequential", "parallel")
 
 
@@ -66,13 +72,22 @@ def _dependencies(value: str, number: int) -> tuple[tuple[int, ...], str | None]
     if text.lower() in ("none", "[]"):
         return (), None
     if text.startswith("[") and text.endswith("]"):
-        items, reference = text[1:-1].split(","), _ID_REFERENCE
-    else:
-        items, reference = text.split(","), _TRACK_REFERENCE
-    found = [reference.fullmatch(_unquoted(item.strip())) for item in items]
-    if not all(found):
-        return (), f"Track {number}: cannot read Dependencies '{value}'"
-    return tuple(int(match.group(1)) for match in found), None
+        found = [_ID_REFERENCE.fullmatch(_unquoted(item.strip())) for item in text[1:-1].split(",")]
+        if not all(found):
+            return (), f"Track {number}: cannot read Dependencies '{value}'"
+        return tuple(int(match.group(1)) for match in found), None
+    numbers: list[int] = []
+    # a note in parentheses may follow any item and may hold commas; `,` and `;` separate items
+    for position, item in enumerate(re.split(r"[,;]", _unquoted(_PARENTHESIZED.sub("", value.strip().rstrip(".")).strip()))):
+        item = _unquoted(item.strip())
+        if _EXTERNAL.fullmatch(item):
+            return (), (f"Track {number}: Dependencies names a lane of another plan ('{item}'); "
+                        "declare it in the lead plan's `Depends on lanes:` instead")
+        found = _LISTED.fullmatch(item)
+        if not found or (position == 0 and not found.group(1)):
+            return (), f"Track {number}: cannot read Dependencies '{value}'"
+        numbers.append(int(found.group(2)))
+    return tuple(numbers), None
 
 
 def _track_fields(text: str) -> list[dict[str, str]]:
@@ -81,15 +96,11 @@ def _track_fields(text: str) -> list[dict[str, str]]:
     each item on its own line, a continuation joined to the line before it."""
     sections: list[dict[str, str]] = []
     current: dict[str, str] | None = None
-    fence = ""
+    fences: list[tuple[str, str]] = []
     open_label: tuple[str, int] | None = None  # label and indent of the value being continued
     for line in text.splitlines():
-        opener = FENCE.match(line)
-        if fence:
-            fence = "" if line.strip() == fence else fence
-            continue
-        if opener:
-            fence, open_label = opener.group(1), None
+        if _fence_line(fences, line):
+            open_label = None
             continue
         stripped = line.strip()
         indent = len(line) - len(line.lstrip())
@@ -111,30 +122,44 @@ def _track_fields(text: str) -> list[dict[str, str]]:
         if label and label.group(1) not in current:
             current[label.group(1)] = label.group(2).strip()
             open_label = (label.group(1), indent) if label.group(1) in _MULTILINE else None
+        elif current is not None and _STEPS.match(stripped):
+            current.setdefault("Steps", "")
     return sections
+
+
+def track_text(body: str, number: int) -> str:
+    """The `### Track <number>:` section of a plan, heading included, up to the next track or `## ` heading; "" when
+    absent. Headings inside fenced code belong to the section."""
+    lines: list[str] = []
+    capturing = False
+    fences: list[tuple[str, str]] = []
+    for line in body.splitlines():
+        heading = _TRACK.match(line)
+        if not _fence_line(fences, line) and (heading or line.startswith("## ")):
+            if capturing:
+                break
+            capturing = heading is not None and int(heading.group(1)) == number
+        if capturing:
+            lines.append(line)
+    return "\n".join(lines).rstrip()
 
 
 def _workers_mode(text: str) -> tuple[str, str | None]:
     """`workers.mode` of the first top-level fenced `yaml` block that contains `execution_strategy:`, and the
     diagnostic when it is neither `sequential` nor `parallel`; `""` and no diagnostic when there is no such value."""
     block: list[str] | None = None
-    fence = ""
+    fences: list[tuple[str, str]] = []
     for line in text.splitlines():
-        opener = FENCE.match(line)
-        if fence:
-            if line.strip() != fence:
-                if block is not None:
-                    block.append(line)
-                continue
-            fence = ""
+        step = _fence_line(fences, line)
+        if step == "open" and len(fences) == 1:
+            block = [] if fences[0][1] == "yaml" else None
+        elif step == "close" and not fences:
             if block is not None and any(item.strip() == "execution_strategy:" for item in block):
                 mode = _mode_in(block)
                 return (mode, None) if mode in _MODES else ("", None if not mode else f"Plan: cannot read workers.mode '{mode}'")
             block = None
-            continue
-        if opener:
-            fence = opener.group(1)
-            block = [] if line.strip()[len(fence):].strip() == "yaml" else None
+        elif step and block is not None:
+            block.append(line)
     return "", None
 
 
@@ -196,7 +221,8 @@ def read_plan(path: Path, text: str | None = None) -> PlanDoc:
             base.number, base.title, dependencies, _plain(values.get("Provider role", "")),
             _plain(values.get("Model", "")), _plain(values["Effort"]) if "Effort" in values else None,
             values.get("Why", ""), values.get("Human gate", ""), values.get("Acceptance criteria", ""),
-            tuple(dict.fromkeys(found.group(0) for found in REQ_ID.finditer(values.get("Requirements", "")))), base))
+            tuple(dict.fromkeys(found.group(0) for found in REQ_ID.finditer(values.get("Requirements", "")))), base,
+            "Steps" in values))
     numbers = {spec.number for spec in specs}
     diagnostics += [f"Track {number}: declared twice"
                     for number in sorted(numbers) if [spec.number for spec in specs].count(number) > 1]

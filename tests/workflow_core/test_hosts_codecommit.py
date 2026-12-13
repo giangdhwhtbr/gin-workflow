@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import TEAM, calls, fake_cli, git, make_team_repo, path_with, run_cli, write  # noqa: E402
 from workflow_core.configuration import ConfigValidationError, validate_portable_config  # noqa: E402
+from workflow_core import team_host  # noqa: E402
 from workflow_core.hosts import adapter  # noqa: E402
 from workflow_core.team import load_team, validate_team  # noqa: E402
 from workflow_core.team_host import HostUnavailable  # noqa: E402
@@ -189,23 +190,34 @@ class TestSearch(CodeCommitCase):
             rule("get-pull-request", "--pull-request-id", "6", stdout=pull_request(ref="refs/heads/other")),
             rule("get-pull-request", "--pull-request-id", "5",
                  stdout=pull_request(status="CLOSED", merged=True, ref="refs/heads/spec/x")),
+            rule("get-pull-request", "--pull-request-id", "4", stdout=pull_request(ref="refs/heads/other")),
         ])
         with mock.patch.dict(os.environ, self.env):
-            found = adapter("codecommit").pr_for_branch("spec/x", self.root)
+            found = team_host.pr_for_branch("codecommit", "spec/x", self.root)
         self.assertEqual((URL.replace("/7?", "/5?"), "merged", True, "m" * 40),
                          (found.url, found.state, found.merged, found.merge_commit))
-        self.assertNotIn("4", [item for call in self.aws_calls() for item in call])
+
+    def test_prs_for_branch_lists_every_pull_request_of_the_branch_with_its_head(self):
+        self.aws([
+            rule("list-pull-requests", "--repository-name", "app", stdout={"pullRequestIds": ["4", "6"]}),
+            rule("get-pull-request", "--pull-request-id", "6", stdout=pull_request(source="a" * 40, ref="refs/heads/spec/x")),
+            rule("get-pull-request", "--pull-request-id", "4",
+                 stdout=pull_request(status="CLOSED", merged=True, source="b" * 40, ref="refs/heads/spec/x")),
+        ])
+        with mock.patch.dict(os.environ, self.env):
+            found = adapter("codecommit").prs_for_branch("spec/x", self.root)
+        self.assertEqual([("open", "a" * 40), ("merged", "b" * 40)], [(pull.state, pull.head_sha) for pull in found])
 
     def test_pr_for_branch_without_a_match_is_none(self):
         self.aws([rule("list-pull-requests", stdout={"pullRequestIds": []})])
         with mock.patch.dict(os.environ, self.env):
-            self.assertIsNone(adapter("codecommit").pr_for_branch("spec/x", self.root))
+            self.assertIsNone(team_host.pr_for_branch("codecommit", "spec/x", self.root))
 
     def test_searching_needs_a_region(self):
         root = self.repo(Path(self.tmp.name) / "noregion", origin="codecommit://dev@app")
         with mock.patch.dict(os.environ, {**self.env, "AWS_REGION": "", "AWS_DEFAULT_REGION": ""}), \
                 self.assertRaisesRegex(HostUnavailable, "AWS_REGION"):
-            adapter("codecommit").pr_for_branch("spec/x", root)
+            team_host.pr_for_branch("codecommit", "spec/x", root)
 
 
 class TestRepoId(unittest.TestCase):

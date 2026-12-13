@@ -6,17 +6,20 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import TEAM, fake_cli, git, make_team_repo, path_with, run_cli, write  # noqa: E402
 
 from workflow_core.team import load_team  # noqa: E402
-from workflow_core.team_init import reroot, single_holder_notes  # noqa: E402
+from workflow_core.team_init import AGENT_GUIDE, agent_gate_warnings, reroot, single_holder_notes  # noqa: E402
 from test_workspace import init_repo  # noqa: E402
 
 GITHUB = [".github/CODEOWNERS", ".github/pull_request_template.md", ".githooks/commit-msg"]
@@ -274,6 +277,45 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def _agent_team(approvals: dict, agent_roles=("qe",), host: str = "github"):
+    members = {"p@corp.com": {"roles": ["ba", "qe"], "login": "p"},
+               "a@corp.com": {"roles": list(agent_roles), "login": "a", "agent": True}}
+    return load_team({"team": {"host": host, "members": members, "approvals": approvals}})
+
+
+class TestAgentGateWarnings(unittest.TestCase):
+    def test_no_warning_without_agent_members(self):
+        team = load_team({"team": {"members": {"p@corp.com": {"roles": ["ba"], "login": "p"}},
+                                   "approvals": {"ship": []}}})
+        self.assertEqual([], agent_gate_warnings(team))
+
+    def test_warns_for_a_gate_without_a_policy(self):
+        team = _agent_team({"requirement_confirmed": ["ba"], "ship": []})
+        self.assertEqual([f"warning: ship has no policy, so an agent member can record it alone; see {AGENT_GUIDE}"],
+                         agent_gate_warnings(team))
+
+    def test_warns_when_only_agents_hold_the_roles(self):
+        for ship in (["qe"], {"all": ["qe"], "any": ["qe"]}):
+            with self.subTest(ship=ship):
+                team = _agent_team({"requirement_confirmed": ["ba"], "ship": ship}, agent_roles=("qe",))
+                team = replace(team, members={"a@corp.com": team.members["a@corp.com"],
+                                              "p@corp.com": replace(team.members["p@corp.com"], roles=("ba",))})
+                self.assertEqual([f"warning: only agent members hold the roles of ship (qe); see {AGENT_GUIDE}"],
+                                 agent_gate_warnings(team))
+
+    def test_no_warning_when_a_person_holds_one_role(self):
+        team = _agent_team({"requirement_confirmed": ["ba", "qe"], "ship": ["qe"]})
+        self.assertEqual([], agent_gate_warnings(team))
+
+    def test_capability_entry_of_a_kind_map_is_the_one_checked(self):
+        team = _agent_team({"requirement_confirmed": {"capability": ["ba"], "technical": []}, "ship": ["qe"]})
+        self.assertEqual([], agent_gate_warnings(team))
+
+    def test_host_policy_gives_no_warning(self):
+        team = _agent_team({"requirement_confirmed": "host", "ship": "host"})
+        self.assertEqual([], agent_gate_warnings(team))
+
+
 class TestTeamDoctor(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -302,6 +344,26 @@ class TestTeamDoctor(unittest.TestCase):
         run_cli(root, "team", "hooks")
         payload = self.doctor(root)
         self.assertTrue(payload["checks"]["team"], payload["checks_details"]["team"])
+
+    def test_agent_warning_is_an_action_and_changes_no_check(self):
+        fake_cli(self.bin, "gh", [{"argv": ["auth", "status"], "stdout": "ok"}])
+        plain = TEAM.format(host="github").replace("    ship: [qe]\n", "")
+        agent = plain.replace("login: dung-qe}", "login: dung-qe, agent: true}")
+        extra = "artifacts:\n  spec_review: pr\n"
+        runs = {}
+        for name, team in (("plain", plain), ("agent", agent)):
+            root = make_team_repo(self.base / name, team=team, extra=extra)
+            result = run_cli(root, "setup", "doctor", "--format", "json", env=path_with(self.bin))
+            runs[name] = (result.returncode, json.loads(result.stdout))
+        self.assertEqual(runs["plain"][0], runs["agent"][0])
+        self.assertEqual(runs["plain"][1]["status"], runs["agent"][1]["status"])
+        self.assertEqual(runs["plain"][1]["checks"], runs["agent"][1]["checks"])
+        self.assertEqual(runs["plain"][1]["checks_details"]["team"]["checks"],
+                         runs["agent"][1]["checks_details"]["team"]["checks"])
+        warning = [a for a in runs["agent"][1]["actions"] if a.startswith("team: warning:")]
+        self.assertEqual(1, len(warning), warning)
+        self.assertIn("ship has no policy", warning[0])
+        self.assertEqual([], [a for a in runs["plain"][1]["actions"] if a.startswith("team: warning:")])
 
     def test_gate_policy_check_names_missing_gates(self):
         team = TEAM.format(host="github").replace("    ship: [qe]\n", "")
@@ -593,4 +655,22 @@ class TestTeamAllRepos(unittest.TestCase):
         self.assertEqual(custom_pr_tpl, (root / "web/shop/.github/pull_request_template.md").read_text())
 
 
+class TestAgentGuide(unittest.TestCase):
+    PAGE = Path(__file__).resolve().parents[2] / "docs/guides/agent-members.md"
 
+    def test_agent_guide_config_loads_without_warnings(self):
+        from workflow_core.configuration import SUPPORTED_WORKFLOW_VERSION
+        from workflow_core.schemas import validate_config_schema
+        from workflow_core.team import validate_team
+        fence = re.search(r"```yaml\n(.*?)```", self.PAGE.read_text(), re.DOTALL)
+        self.assertIsNotNone(fence)
+        config = yaml.safe_load(fence.group(1))
+        validate_config_schema({"schema_version": SUPPORTED_WORKFLOW_VERSION, **config})
+        self.assertEqual([], validate_team(config["team"]))
+        team = load_team(config)
+        self.assertTrue(any(member.agent for member in team.members.values()))
+        self.assertEqual([], agent_gate_warnings(team))
+
+    def test_agent_guide_address_matches_the_page(self):
+        self.assertTrue(AGENT_GUIDE.endswith("guides/agent-members/"))
+        self.assertTrue(self.PAGE.is_file())

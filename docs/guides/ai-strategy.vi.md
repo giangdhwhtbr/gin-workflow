@@ -4,6 +4,8 @@ Chọn model yếu nhất mà vẫn làm được stage, chỉ tăng effort cho 
 
 Lời khuyên về model và effort là một quy ước. gin-workflow ghi lại `Model:` và `Effort:` của mỗi track trong plan và định tuyến theo chúng, nhưng không chọn thay bạn. Các tên lấy từ model catalog trong [cấu hình](../reference/config.md#models): `haiku`, `sonnet`, và `opus` cho model, `low`, `medium`, và `high` cho effort.
 
+Trên Claude Code, chín skill của các stage tự đặt effort: `low` cho orchestrate, ship, và progress; `medium` cho execute, quick, và workflow; `high` cho discuss, plan, và review. Effort của skill thay effort của session cho lượt chạy stage đó; `CLAUDE_CODE_EFFORT_LEVEL` vẫn được ưu tiên hơn. Điều này đúng cả khi bạn gõ lệnh của stage lẫn khi Claude tự nạp stage. Các dòng `/gin:execute` bên dưới là route của developer subagent cho mỗi track, do các dòng `Model:` và `Effort:` của track đặt.
+
 ## Model và effort theo stage { #model-and-effort-by-stage }
 
 Các stage đọc và ghi văn bản có cấu trúc chạy trên `sonnet`. Các stage cân nhắc đánh đổi trên toàn repository chạy trên `opus`. Công việc cơ học chạy trên `haiku` ở effort `low`.
@@ -15,7 +17,7 @@ Các stage đọc và ghi văn bản có cấu trúc chạy trên `sonnet`. Các
 | `/gin:tech-doc` | `sonnet` | `medium` | Đọc nhiều code, nhưng tóm tắt chứ không thiết kế |
 | `/gin:roadmap` | `opus` | `high` | Chia mục tiêu thành các epic phụ thuộc nhau; chia sai tốn cả một milestone |
 | `/gin:roadmap --milestone` | `sonnet` | `medium` | Chọn epic theo năng lực và blocker từ một danh sách cố định |
-| `/gin:discuss` | `sonnet` | `medium` | Biến câu trả lời thành spec; dùng `opus` cho một capability legacy có rủi ro |
+| `/gin:discuss` | `sonnet` | `high` | Biến câu trả lời thành spec; dùng `opus` cho một capability legacy có rủi ro |
 | `/gin:plan` | `opus` | `high` | Quyết định track, area, owner, và route; mọi stage sau đều kế thừa nó |
 | `/gin:orchestrate`, team mode | `haiku` | `low` | Phản chiếu plan vào bead; plan đã chứa các quyết định |
 | `/gin:execute`, track ở `low` | `haiku` | `low` | Chỉnh sửa cơ học và boilerplate |
@@ -29,6 +31,8 @@ Các stage đọc và ghi văn bản có cấu trúc chạy trên `sonnet`. Các
 | `/gin-qa:run` | `haiku` | `low` | Dẫn tester đi qua các bước và ghi lại kết quả |
 | `/gin-qa:e2e` | `sonnet` | `medium` | Khám phá ứng dụng đang chạy để viết spec |
 | `/gin-qa:report` | `haiku` | `low` | Chạy `gin-qa report` và tóm tắt đầu ra |
+
+`gin:agent-researcher` chạy trên `haiku` ở `low`: nó tìm code và trả về `file:line`. Nơi gọi cần một kiểm tra liên module thì truyền model mạnh hơn cho lần gọi đó.
 
 Đặt model cho một track của plan trong các dòng `Model:` và `Effort:` của nó. Đổi model cho session của chính bạn bằng `/model` trong Claude Code, như [Làm việc với Claude Code](claude-workflow.md#context-hygiene-and-session-habits) mô tả.
 

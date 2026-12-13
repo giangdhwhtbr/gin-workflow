@@ -153,6 +153,63 @@ class TestSpecsReqs(unittest.TestCase):
         result = reqs(self.root, "--change", "nope")
         self.assertEqual(2, result.returncode)
         self.assertIn("unknown change", result.stderr)
+        self.assertIn("docs/changes/archive", result.stderr)
+
+    def test_archived_change_gives_the_living_blocks_of_its_delta(self):
+        make_change(self.root)
+        commit_all(self.root)
+        archived = specs(self.root, "archive", "--change", "ep-1")
+        self.assertEqual(0, archived.returncode, archived.stdout + archived.stderr)
+        living = {row["id"]: row for row in self.payload()["requirements"]}
+        [folder] = [p.name for p in (self.root / "docs/changes/archive").iterdir()]
+        rows = self.payload("--change", "ep-1")["requirements"]
+        self.assertEqual([("REQ-AUTH-003", "ADDED", folder, "ep-1", living["REQ-AUTH-003"]["hash"],
+                           living["REQ-AUTH-003"]["source"])],
+                         [(r["id"], r["section"], r["change"], r["epic"], r["hash"], r["source"]) for r in rows])
+        self.assertEqual(living["REQ-AUTH-003"]["scenarios"], rows[0]["scenarios"])
+
+    def test_an_open_change_wins_over_an_archived_one(self):
+        write(self.root, "docs/changes/archive/2026-01-01-ep-1-old/02-spec-delta.md",
+              delta(added=ADDED_BLOCK.replace("003", "009")))
+        make_change(self.root)
+        rows = self.payload("--change", "ep-1")["requirements"]
+        self.assertEqual([("REQ-AUTH-003", "ep-1-lockout")], [(r["id"], r["change"]) for r in rows])
+
+    def test_several_archived_changes_are_joined(self):
+        living = AUTH_SPEC.rstrip("\n") + "\n\n" + ADDED_BLOCK + "\n" + ADDED_BLOCK.replace("003", "004")
+        write(self.root, "docs/specs/auth/spec.md", living)
+        modified = AUTH_SPEC.split("### REQ-AUTH-002")[1]
+        write(self.root, "docs/changes/archive/2026-01-01-ep-1-lockout/01-proposal.md", "# A\n\nEpic: ep-1\n")
+        write(self.root, "docs/changes/archive/2026-01-01-ep-1-lockout/02-spec-delta.md", delta(added=ADDED_BLOCK))
+        write(self.root, "docs/changes/archive/2026-02-01-ep-1/06-signoff.md", "# Sign-off\n\nEpic: ep-1\n")
+        write(self.root, "docs/changes/archive/2026-02-01-ep-1/02-spec-delta.md",
+              delta(added=ADDED_BLOCK.replace("003", "004"), modified="### REQ-AUTH-002" + modified))
+        write(self.root, "docs/changes/archive/2026-03-01-ep-10/02-spec-delta.md",
+              delta(added=ADDED_BLOCK.replace("003", "010")))
+        rows = self.payload("--change", "ep-1")["requirements"]
+        self.assertEqual([("REQ-AUTH-003", "ADDED", "2026-01-01-ep-1-lockout", "ep-1"),
+                          ("REQ-AUTH-004", "ADDED", "2026-02-01-ep-1", "ep-1"),
+                          ("REQ-AUTH-002", "MODIFIED", "2026-02-01-ep-1", "ep-1")],
+                         [(r["id"], r["section"], r["change"], r["epic"]) for r in rows])
+        self.assertTrue(all(r["source"].startswith("docs/specs/auth/spec.md:") for r in rows))
+
+    def test_archived_removed_and_retired_blocks_are_kept(self):
+        write(self.root, "docs/specs/auth/spec.md", AUTH_SPEC.split("### REQ-AUTH-002")[0].rstrip("\n")
+              + "\n\n## Retired\n\n### REQ-AUTH-002: Reject wrong password\nReason: merged into 001\n\n"
+              "### REQ-AUTH-004: X\nReason: y\n")
+        removed = "### REQ-AUTH-002: Reject wrong password\n<!-- base: " + "0" * 64 + " -->\nReason: merged into 001\n"
+        write(self.root, "docs/changes/archive/2026-01-01-ep-1-lockout/02-spec-delta.md",
+              delta(removed=removed, retired="### REQ-AUTH-004: X\nReason: y\n"))
+        rows = self.payload("--change", "ep-1")["requirements"]
+        self.assertEqual([("REQ-AUTH-002", "REMOVED", "merged into 001", "docs/specs/auth/spec.md:"),
+                          ("REQ-AUTH-004", "RETIRED", "y", "docs/specs/auth/spec.md:")],
+                         [(r["id"], r["section"], r["reason"], r["source"].split(":")[0] + ":") for r in rows])
+
+    def test_archived_block_retired_later_is_retired(self):
+        write(self.root, "docs/specs/auth/spec.md", AUTH_SPEC + "\n## Retired\n\n### REQ-AUTH-003: Lock\nReason: gone\n")
+        write(self.root, "docs/changes/archive/2026-01-01-ep-1-lockout/02-spec-delta.md", delta(added=ADDED_BLOCK))
+        rows = self.payload("--change", "ep-1")["requirements"]
+        self.assertEqual([("REQ-AUTH-003", "RETIRED", "gone")], [(r["id"], r["section"], r["reason"]) for r in rows])
 
 
 if __name__ == "__main__":

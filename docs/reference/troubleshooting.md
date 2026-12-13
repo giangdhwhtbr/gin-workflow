@@ -2,16 +2,39 @@
 
 ## `gin: command not found` after a marketplace install
 
-Cause: a marketplace install (`claude plugin install`, `codex plugin add`) copies the plugin but does not link the `gin` launcher that the skills call, or the `gin-qa` launcher of the QA add-on. Only the installer links them, at `~/.local/bin/gin` and `~/.local/bin/gin-qa`.
+Cause: in Claude Code, the plugin's `bin/` directory is on the `PATH` of the Bash tool only while the plugin is enabled and the session has started after it was installed. Outside Claude Code (a terminal, Codex, Antigravity, OpenCode, Copilot) nothing puts `gin` on `PATH`; `install.sh` and `install.ps1` link the launcher at `~/.local/bin/gin` for those harnesses.
 
-1. Run the installer, with `--platform claude` for Claude Code and `--plugin all` to add `gin-qa`; the other options are in [Contributing](../contributing.md#build-and-install-locally):
+1. In Claude Code, run `/plugin`, check that `gin` is enabled, and restart the session.
+2. For another harness, run the installer, for example with `--platform codex`, and `--plugin all` to add `gin-qa`; the other options are in [Contributing](../contributing.md#build-and-install-locally):
 
    ```bash
    curl -sSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/master/remote-install.sh | bash -s -- --platform codex
    ```
 
-2. If you installed with `--no-modify-path`, add `~/.local/bin` to `PATH`.
-3. Run `gin --version`; it prints `gin X.Y.Z`, the release version.
+3. If you installed with `--no-modify-path`, add `~/.local/bin` to `PATH`.
+4. Run `gin --version`; it prints `gin X.Y.Z`, the release version.
+
+## `gin not found; open Claude Code once or run gin hooks install`
+
+Cause: a `pre-commit` or `pre-push` hook that `gin hooks install` wrote found neither the stable shim at `~/.local/share/gin/bin/gin` nor a `gin` on `PATH`. The plugin install writes the shim at each session start, so a machine where Claude Code has not opened since the install has none. The hook exits 1, so the commit or push stops.
+
+1. Open Claude Code once in any project, or run `gin hooks install` from a shell where `gin` works.
+2. Retry the commit or push.
+
+## `gin: plugin not found at <root>; reinstall the gin plugin or run gin hooks install`
+
+Cause: the stable shim points at a plugin directory that no longer exists, typically because a plugin update replaced it. The shim is rewritten at the next session start.
+
+1. Open Claude Code once, or run `gin hooks install` from a shell where `gin` works. Both point the shim at the running plugin.
+2. If the plugin is gone, reinstall it with `/plugin install gin@gin-workflow-marketplace`.
+
+## `gin: <path> is gin X, but this plugin runs gin Y`
+
+Cause: another `gin` on `PATH`, usually an old launcher at `~/.local/bin/gin` that an installer wrote, reports a different version from the plugin. The session-start check prints the line `gin: <path> is gin X, but this plugin runs gin Y (<plugin root>/bin/gin); remove <path> or re-run the installer that put it there.`, and `gin setup doctor` reports `install: <path> is gin X, the plugin is gin Y; remove it, or re-run the installer of the other harness that uses it`.
+
+1. Remove the older copy, or re-run `install.sh` with the other harness, for example `--platform codex`, to refresh it.
+2. A `--platform claude` run leaves a managed `~/.local/bin/gin-workflow` launcher (2.x) and a managed `gin-qa` launcher as they are. A run for another harness removes or refreshes them. It leaves `~/.local/bin/gin` itself untouched too ([Contributing](../contributing.md#build-and-install-locally)).
+3. Run `gin --version` and check that it matches the plugin.
 
 ## `gin` runs `Get-ComputerInfo` in PowerShell
 

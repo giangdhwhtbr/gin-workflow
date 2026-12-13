@@ -114,6 +114,8 @@ sequenceDiagram
     B-->>A: dependents become ready
 ```
 
+On Claude Code, `/gin:execute` with no id replaces the spawn per track with one `run-tracks` workflow run over the ready tracks; the developer statuses stay the same. See [Execute and review](lifecycle.md#execute-and-review).
+
 A track closes when its tests pass and its review is approved, without waiting for a merge; that unblocks the next track. The reviewer runs in a fresh session of the main harness within `routing.review.max_cycles`. See [Lifecycle](lifecycle.md#execute-and-review).
 
 ## Provider routing

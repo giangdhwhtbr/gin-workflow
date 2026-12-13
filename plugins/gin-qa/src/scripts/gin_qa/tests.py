@@ -20,7 +20,7 @@ from .e2e import ignore_evidence, new_run_folder
 from .reqs import Effective, QaError, workspace_checkouts
 
 SECTION = "## Automated types"
-RESERVED = ("e2e", "manual")
+RESERVED = ("e2e", "manual", "parity")
 MARKER = re.compile(r"\bTC: (TC-[A-Z][A-Z0-9-]*-\d{3,})@([0-9a-f]{8})\b")
 _ITEM = re.compile(r"^- (Tests|Run): (.*)$")
 _BACKTICKED = re.compile(r"`([^`]+)`")
@@ -75,7 +75,7 @@ def declared(root: Path, eff: Effective) -> tuple[dict[str, AutomatedType], list
             errors.append(f"{where}: not a type name (lower-case letters, digits, and '-')")
             continue
         if name in RESERVED:
-            errors.append(f"{where}: cannot be declared here; e2e and manual have their own commands")
+            errors.append(f"{where}: cannot be declared here; e2e, manual, and parity have their own commands")
             continue
         if name in first:
             errors.append(f"{where}: declared twice (first at line {first[name]})")

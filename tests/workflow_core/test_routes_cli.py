@@ -230,6 +230,16 @@ class TestRoutesCLI(unittest.TestCase):
         manifest_file.write_text(yaml.safe_dump({"workflow_id": workflow_id, "assignments": entries, "tracks": tracks_map}), encoding="utf-8")
         return manifest_file
 
+    def test_dispatch_without_a_manifest_names_gin_routes_resolve(self):
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            code = routes.main(["dispatch", "--workflow-id", "wf-none", "--task-id", "t1",
+                                "--repository", str(self.root), "--json"])
+        self.assertEqual(2, code)
+        data = json.loads(stdout.getvalue())
+        self.assertEqual("error", data["status"])
+        self.assertIn("gin routes resolve --workflow-id wf-none --tracks <file>", data["message"])
+
     def test_dispatch_prints_route_and_appends_dispatched_event(self):
         entry = {
             "task_id": "t1",
