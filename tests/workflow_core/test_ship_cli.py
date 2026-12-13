@@ -1273,7 +1273,7 @@ class TestMerge(ShipMergeCase):
         code, out, _ = self.merge()
         self.assertEqual(1, code, out)
         self.assertIn("failed branch: HEAD is on main", out)
-        self.assertIn("cause: feat/login-t1 holds commits", out)
+        self.assertIn("cause: feat/login-t1, feat/login-t2 hold commits", out)
         self.assertNotIn("gin ship close", self.line(out, "next:"))
         self.assertFalse(self.has("main", "src/t1.py"))
         self.assertEqual("open", self.bead(EPIC)["status"])
@@ -2137,24 +2137,25 @@ class TestClose(ShipCloseCase):
         self.assertEqual(("closed", f"shipped: {merged}"),
                          tuple(self.bead(EPIC)[key] for key in ("status", "close_reason")))
 
-    def test_gone_branch_names_an_abandoned_track_branch(self):
+    def test_gone_branch_names_every_abandoned_track_branch(self):
         self.write("src/late.py", "# written after the workflow started\n")
         self.commit("feat: late")
-        git(self.root, "worktree", "remove", "--force", str(self.track_worktree(2)))  # an abandoned attempt
+        for number in (1, 2):  # abandoned attempts
+            git(self.root, "worktree", "remove", "--force", str(self.track_worktree(number)))
         with mock.patch.dict(ship.SUBCOMMANDS, {"merge": ship.MERGE_STEPS[:-1]}), \
                 mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
             code, out, _ = self.merge()
         self.assertEqual(0, code, out)
         merged = git(self.root, "rev-parse", "main")
         self.assertEqual("", git(self.root, "branch", "--list", "feat/login"))
-        cause = f"cause: feat/login-t2 holds commits {merged[:12]} does not contain"
+        cause = f"cause: feat/login-t1, feat/login-t2 hold commits {merged[:12]} does not contain"
         for run, argv in ((self.merge, ()), (self.close, ("--evidence", merged))):
             code, out, _ = run(*argv)
             self.assertEqual(1, code, out)
             self.assertIn(cause, out)
-            self.assertIn("git branch -D feat/login-t2", self.line(out, "next:"))
+            self.assertIn("git branch -D feat/login-t1 feat/login-t2", self.line(out, "next:"))
             self.assertEqual("open", self.bead(EPIC)["status"])
-        git(self.root, "branch", "-D", "feat/login-t2")
+        git(self.root, "branch", "-D", "feat/login-t1", "feat/login-t2")
         code, out, _ = self.close("--evidence", merged)
         self.assertEqual(0, code, out)
         self.assertEqual(f"shipped: {merged}", self.bead(EPIC)["close_reason"])

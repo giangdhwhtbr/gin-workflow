@@ -1025,11 +1025,11 @@ def _workflow_start(context: Context) -> float | None:
     return max(times) if times else None
 
 
-def _reflog_merge(context: Context, feature: str) -> tuple[str, str]:
-    """(the commit, the track branch it lacks) of the newest reflog entry of the base that records the merge of the
+def _reflog_merge(context: Context, feature: str) -> tuple[str, tuple[str, ...]]:
+    """(the commit, the track branches it lacks) of the newest reflog entry of the base that records the merge of the
     deleted feature branch, made after the workflow started, so an older merge of a branch with the same name never
-    counts; ("", "") without one. The track branch is the first `<feature>-t<N>` branch that still exists and is not
-    in the commit, "" when there is none: a fast-forward of the plan merged no track."""
+    counts; ("", ()) without one. The track branches are the `<feature>-t<N>` branches that still exist and are not
+    in the commit, () when there is none: a fast-forward of the plan merged no track."""
     entries = (f"merge {feature}:", f"commit (merge): Merge branch '{feature}'")
     start = _workflow_start(context)
     log = _git(context.main_root, "log", "-g", "--date=unix", "--format=%H %gd %gs", f"refs/heads/{context.base}")
@@ -1043,8 +1043,8 @@ def _reflog_merge(context: Context, feature: str) -> tuple[str, str]:
             if tracks.returncode:
                 raise ShipError(f"git for-each-ref failed in {context.main_root}: {tracks.stderr.strip()}")
             pattern = re.compile(rf"{re.escape(feature)}-t\d+")
-            return commit, next((track for track in tracks.stdout.split() if pattern.fullmatch(track)), "")
-    return "", ""
+            return commit, tuple(track for track in tracks.stdout.split() if pattern.fullmatch(track))
+    return "", ()
 
 
 def _merged_by_reflog(context: Context, feature: str) -> str:
@@ -1055,14 +1055,16 @@ def _merged_by_reflog(context: Context, feature: str) -> str:
 
 def _lacks_track(context: Context, name: str, detail: str, feature: str, evidence: str = "") -> StepResult | None:
     """The failure of step `name` when the reflog records the merge of the deleted feature branch, as the commit
-    `evidence` when given, and that commit lacks a track branch that still exists; None otherwise."""
+    `evidence` when given, and that commit lacks track branches that still exist, each named; None otherwise."""
     commit, lacks = _reflog_merge(context, feature)
     if not lacks or evidence not in ("", commit):
         return None
-    return StepResult(name, "failed", detail, cause=f"{lacks} holds commits {commit[:12]} does not contain",
-                      next=f"git branch -D {lacks} when it is abandoned, then run gin ship {context.subcommand} "
-                           f"again; when its work is needed, merge {lacks} into {context.base}, then "
-                           f"{_by_hand(context)}")
+    one, names = len(lacks) == 1, ", ".join(lacks)
+    return StepResult(name, "failed", detail,
+                      cause=f"{names} {'holds' if one else 'hold'} commits {commit[:12]} does not contain",
+                      next=f"git branch -D {' '.join(lacks)} when {'it is' if one else 'they are'} abandoned, then "
+                           f"run gin ship {context.subcommand} again; when {'its' if one else 'their'} work is "
+                           f"needed, merge {names} into {context.base}, then {_by_hand(context)}")
 
 
 def merge_commit(context: Context) -> str:

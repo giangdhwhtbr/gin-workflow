@@ -98,6 +98,8 @@ Refuses (exit 1) on a detached HEAD and when `team.approvals.ship` has a policy.
 
 The command does not push the base branch (E-20).
 
+Once the feature branch is deleted, the merge commit is the newest reflog entry of the base that records its merge. That entry counts only when its commit contains every `<feature>-t<N>` branch that still exists. A fast-forward of the plan alone is therefore no merge of its tracks. When the commit lacks one, `merge` and `close` fail and name every track branch it lacks.
+
 ### `gin ship pr`
 
 1. On a detached HEAD: `--branch NAME` is required; `git checkout -b NAME`.
