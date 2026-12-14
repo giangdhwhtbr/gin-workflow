@@ -60,9 +60,9 @@ def bead_worktree(root: Path, bead: str) -> Path | None:
 
     try:
         tree = worktrees._target(root, bead)
-    except (ValueError, RuntimeError):
+        return tree if tree.is_dir() and _worktree_branch(tree) is not None else None
+    except (ValueError, RuntimeError, OSError):  # OSError: git is not on PATH
         return None
-    return tree if tree.is_dir() and _worktree_branch(tree) is not None else None
 
 
 def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str, head: str) -> None:

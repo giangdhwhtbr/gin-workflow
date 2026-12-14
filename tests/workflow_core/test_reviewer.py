@@ -464,6 +464,13 @@ class RecordTests(ReviewLogCase):
         self.assertEqual(0, code)
         self.assertEqual(self.base, json.loads(out)["head"])
 
+    def test_git_off_path_exits_2(self):
+        self.bead_worktree()
+        with mock.patch.dict("os.environ", {"PATH": ""}):
+            code, out, err = self.track_with()
+        self.assertEqual((2, ""), (code, out))
+        self.assertIn("git rev-parse HEAD failed", err)
+
     def track_with(self, *extra: str):
         return self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved", "--code", "approved",
                            "--actor", ACTOR, *extra)
