@@ -23,7 +23,39 @@ def _review_state(root: Path, bead: str) -> str | None:
     return None if projection.active_approval is not None else projection.review_state
 
 
-def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str) -> None:
+def _commit(cwd: Path, ref: str) -> str:
+    """The commit `ref` names in `cwd`; "" when it names none or git cannot run there."""
+    import subprocess
+
+    try:
+        found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=cwd, text=True,
+                               capture_output=True, check=False)
+    except OSError:
+        return ""
+    return found.stdout.strip() if found.returncode == 0 else ""
+
+
+def _track_commit(root: Path, record: Mapping, bead: str) -> str:
+    """The commit a waiver of `bead` records: the tip of its track branch `feat/<topic>-t<N>` when that branch exists,
+    else the HEAD of its worktree `.planning/worktrees/<bead>`; "" when neither is found."""
+    from . import worktrees
+    from .team_beads import SyncConflict, track_of, track_repo
+
+    track = track_of(record)
+    if track is not None and track[1]:
+        try:
+            if tip := _commit(track_repo(root, track[2])[0], f"refs/heads/feat/{track[0]}-t{track[1]}"):
+                return tip
+        except SyncConflict:
+            pass  # the child repository is not workable: try the worktree
+    try:
+        tree = worktrees._target(root, bead)
+    except (ValueError, RuntimeError):
+        return ""
+    return _commit(tree, "HEAD") if tree.is_dir() else ""
+
+
+def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str, head: str) -> None:
     from .events import WorkflowEvent
     from .lifecycle_cli import _get_event_store
 
@@ -33,7 +65,7 @@ def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str) ->
                          if event.event_type == "orchestration.ready"
                          and isinstance(event.payload, Mapping) and event.payload.get("epic") == epic), epic)
         tx.append(WorkflowEvent.create(event_type=REVIEW_WAIVED, workflow_id=workflow, task_id=bead,
-                                       actor=actor, payload={"reason": reason},
+                                       actor=actor, payload={"reason": reason, **({"head": head} if head else {})},
                                        idempotency_key=f"{bead}:{REVIEW_WAIVED}:{reason}"))
 
 
@@ -120,13 +152,13 @@ def check(root: Path, argv: Sequence[str], ledger_base: Path | None = None) -> t
         if isinstance(record, Mapping) and record.get("parent"):
             state = _review_state(ledger_base or root, bead)
             if state:
-                unreviewed.append((bead, str(record["parent"]), state))
+                unreviewed.append((bead, str(record["parent"]), state, record))
     if unreviewed and waive is None:
         return forward, "\n".join(f'{bead}: review ledger not approved ({state}); '
-                                  f'pass --waive-review "<reason>" --actor <id>' for bead, _, state in unreviewed)
+                                  f'pass --waive-review "<reason>" --actor <id>' for bead, _, state, _ in unreviewed)
     try:
-        for bead, epic, _ in unreviewed:
-            _record_waiver(root, bead, epic, waive, actor)
+        for bead, epic, _, record in unreviewed:
+            _record_waiver(root, bead, epic, waive, actor, _track_commit(root, record, bead))
     except (EventPersistenceError, OSError) as error:
         return forward, f"review waiver not recorded: {error}"
     return forward, None

@@ -527,10 +527,13 @@ def ledger(context: Context) -> StepResult:
         return StepResult("ledger", "warn", f"validated {', '.join(beads)}; no approved commit was found, so the path "
                                             "rule was not applied")
     # Only commits no approved commit contains are judged, on HEAD and on the track branches still to merge. The
-    # branch of a waived or prep bead has no approved commit; its tip is left out instead.
+    # branch of a waived or prep bead has no approved commit; its tip is left out instead. A waiver's recorded commit
+    # counts as approved; one this repository does not hold, or a waiver without one, leaves its commits judged.
     unreviewed = _waived(context) | {str(child.get("id")) for child in context.children if is_prep(child)}
     exempt = [tree.branch for bead, tree in homes.items() if bead in unreviewed]
-    if outside := _changed_outside(context, "HEAD", *pending, "--not", *approved, *exempt):
+    waived = [head for entry in context.state.get("review_waivers") or () if (head := str(entry.get("head") or ""))
+              and _git(context.worktree, "cat-file", "-e", f"{head}^{{commit}}").returncode == 0]
+    if outside := _changed_outside(context, "HEAD", *pending, "--not", *approved, *exempt, *waived):
         newest = _git(context.worktree, "rev-list", "--topo-order", "-n", "1", *approved).stdout.strip()
         return StepResult("ledger", "failed", "a change after the last approval",
                           cause=f"changed after approval: {', '.join(outside)}",

@@ -53,6 +53,38 @@ class CloseGuardTests(unittest.TestCase):
                          [(e.task_id, e.workflow_id, e.payload["reason"], e.actor)
                           for e in events if e.event_type == "review.waived"])
 
+    def git(self, *argv, cwd=None):
+        return subprocess.run(["git", *argv], cwd=cwd or self.root, env=ENV, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def waive(self):
+        """Waive the review of ep-1.1 after a new commit on HEAD; the `head` each review.waived event records."""
+        self.git("commit", "-q", "--allow-empty", "-m", "later on HEAD")
+        closed = gw(self.root, "task", "close", "ep-1.1", "--waive-review", "spike", "--actor", "u")
+        self.assertEqual(0, closed.returncode, closed.stderr)
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        return [e.payload.get("head") for e in events if e.event_type == "review.waived"]
+
+    def test_waiver_records_the_tip_of_the_track_branch(self):
+        self.init(ledger=True)
+        updated = gw(self.root, "task", "update", "ep-1.1", "--description",
+                     "Plan: .planning/plans/2026-12-14-login.md, Track 1")
+        self.assertEqual(0, updated.returncode, updated.stderr)
+        self.git("branch", "feat/login-t1")
+        tip = self.git("rev-parse", "feat/login-t1")
+        self.assertEqual([tip], self.waive())
+
+    def test_waiver_records_the_head_of_the_track_worktree(self):
+        self.init(ledger=True)
+        tree = self.root / ".planning/worktrees/ep-1.1"
+        self.git("worktree", "add", "-q", "-b", "other-name", str(tree))
+        self.git("commit", "-q", "--allow-empty", "-m", "in the track", cwd=tree)
+        self.assertEqual([self.git("rev-parse", "HEAD", cwd=tree)], self.waive())
+
+    def test_waiver_without_a_track_branch_or_worktree_records_no_commit(self):
+        self.init(ledger=True)
+        self.assertEqual([None], self.waive())
+
     def test_us7_waiver_needs_a_reason_and_an_actor(self):
         self.init(ledger=True)
         self.assertIn("--waive-review needs", close_guard.check(self.root, ["close", "ep-1.1", "--waive-review", " "])[1])
@@ -83,7 +115,7 @@ class CloseGuardTests(unittest.TestCase):
             result = close_guard.check(self.root, ["close", "ep-1.1", "--session", "S", "--waive-review=why",
                                                    "--actor", "u", "--reason", "-d"])
         self.assertEqual((["close", "ep-1.1", "--session", "S", "--reason", "-d"], None), result)
-        record.assert_called_once_with(self.root, "ep-1.1", "ep-1", "why", "u")
+        record.assert_called_once_with(self.root, "ep-1.1", "ep-1", "why", "u", "")
 
     def test_us7_standalone_bead_closes_as_today(self):
         self.init(ledger=True)

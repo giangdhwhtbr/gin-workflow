@@ -10,6 +10,7 @@ Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-s
 - "The feature tip is an ancestor of the base" does not prove a merge: a feature branch with no commits of its own satisfies it. `merge` always runs the gate and requires every owned track branch on the base before it treats the merge as done.
 - `merge_commit` uses `git rev-list --first-parent --ancestry-path --reverse <tip>..<base>`; its first line is the merge commit that brought `<tip>` into `<base>` (git 2.43).
 - A deleted feature branch is proved by the reflog of the base only when the entry's commit contains every `<feature>-t<N>` branch that still exists (`_reflog_merge` in `ship.py`). A fast-forward of the plan alone therefore merges no track. `merge` and `close` name every track branch the commit lacks.
+- The ledger step's path rule judges `git log -c --name-only HEAD <pending track branches> --not <approved commits>`. A waiver's `head` (`close_guard._track_commit`: the track branch tip, else the track worktree HEAD, else none) counts as approved; a waiver without one leaves its commits judged (spec TQ-1).
 - `close` proves a host merge with `git fetch <remote> <ref>:refs/heads/<base>`: it fast-forwards a base that no worktree holds and refuses otherwise, so no checkout moves before the proof.
 - A child repository's worktrees live under the parent's `.planning/worktrees/`, and `checkout.worktrees(repo)` returns only worktrees inside the repository's folder, so `ship.py` lists them with `_listed_worktrees`.
 

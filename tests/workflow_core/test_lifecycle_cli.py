@@ -346,7 +346,11 @@ class TestLifecycleCLI(unittest.TestCase):
         for workflow in ("default-workflow", "other"):
             store.append(WorkflowEvent.create(event_type="review.waived", workflow_id=workflow, task_id=f"{workflow}.1",
                                               actor="u", payload={"reason": "spike"}, idempotency_key=workflow))
-        self.assertEqual([{"task_id": "default-workflow.1", "reason": "spike", "actor": "u"}],
+        store.append(WorkflowEvent.create(event_type="review.waived", workflow_id="default-workflow",
+                                          task_id="default-workflow.2", actor="u",
+                                          payload={"reason": "docs", "head": "a" * 40}, idempotency_key="2"))
+        self.assertEqual([{"task_id": "default-workflow.1", "reason": "spike", "actor": "u", "head": ""},
+                          {"task_id": "default-workflow.2", "reason": "docs", "actor": "u", "head": "a" * 40}],
                          self._state_json()["review_waivers"])
 
     def test_invalid_config_exits_2_without_traceback(self):

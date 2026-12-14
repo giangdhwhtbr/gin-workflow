@@ -599,6 +599,34 @@ class TestLedger(ShipCheckCase):
         self.assertEqual(0, code, payload)
         self.assertEqual("ok", self.step(payload, "ledger")["status"])
 
+    def waived_after_the_approval(self, head: bool) -> None:
+        """ep.2 approved; then ep.1, a waived track, commits straight on feat/login and is waived at that commit."""
+        self.approve(f"{EPIC}.2", "src/form.py")
+        self.write("src/t1.py", "# waived\n")
+        self.commit("feat: waived track")
+        self.event("review.waived", {"reason": "spike", **({"head": git(self.root, "rev-parse", "HEAD")} if head else {})},
+                   task_id=f"{EPIC}.1")
+        self.close(f"{EPIC}.1", f"{EPIC}.2")
+
+    def test_ledger_counts_the_waiver_commit_as_approved(self):
+        self.waived_after_the_approval(head=True)
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("ok", self.step(payload, "ledger")["status"])
+        self.write("src/app.py", "print('after the waiver')\n")
+        self.commit("fix: after the waiver")
+        code, payload = self.check_json()
+        self.assertEqual(1, code)
+        step = self.step(payload, "ledger")
+        self.assertEqual("failed", step["status"])
+        self.assertEqual("changed after approval: src/app.py", step["cause"])
+
+    def test_ledger_judges_a_waived_track_whose_waiver_names_no_commit(self):
+        self.waived_after_the_approval(head=False)
+        code, payload = self.check_json()
+        self.assertEqual(1, code)
+        self.assertEqual("changed after approval: src/t1.py", self.step(payload, "ledger")["cause"])
+
     def test_ledger_warns_without_an_approved_commit(self):
         self.close(f"{EPIC}.1", f"{EPIC}.2")
         passed = subprocess.CompletedProcess([], 0, "validated\n", "")

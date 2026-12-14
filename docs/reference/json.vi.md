@@ -81,6 +81,7 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `review_waivers[].task_id` | chuỗi hoặc null | Track được miễn review. |
 | `review_waivers[].reason` | chuỗi | Lý do miễn review. |
 | `review_waivers[].actor` | chuỗi hoặc null | Người miễn review. |
+| `review_waivers[].head` | chuỗi | Commit mà waiver ghi lại: đầu nhánh track, nếu không có thì HEAD của worktree track; `""` khi không tìm thấy cả hai. |
 | `sessions` | mảng của object | Các session gắn với workflow, cũ nhất trước. |
 | `sessions[].session_id` | chuỗi | Id của session. |
 | `sessions[].bound_at` | chuỗi | Thời điểm session được gắn lần đầu (UTC). |

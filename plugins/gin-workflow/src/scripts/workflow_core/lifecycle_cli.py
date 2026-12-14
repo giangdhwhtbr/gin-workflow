@@ -704,7 +704,8 @@ def state_payload(repo_path: Path, workflow_id: str, *, start: Path | None = Non
             if event.workflow_id == workflow_id and event.event_type == "quick.completed"
         ][-5:],
         "review_waivers": [
-            {"task_id": event.task_id, "reason": event.payload.get("reason", ""), "actor": event.actor}
+            {"task_id": event.task_id, "reason": event.payload.get("reason", ""), "actor": event.actor,
+             "head": event.payload.get("head", "")}
             for event in events or ()
             if event.workflow_id == workflow_id and event.event_type == "review.waived"
         ],
