@@ -341,7 +341,7 @@ class TestDoctor(GiteaCase):
         rows = [{"host": BASE, "user": "me"}, {"host": "https://other.example.com", "user": "me"}]
         self.gt([{"argv": ["--version"], "stdout": VERSION},
                  {"argv": ["auth", "status"], "exit": 1, "stderr": "Error: 1 of 2 credentials cannot authenticate"},
-                 {"argv": ["auth", "status", "--json"], "stdout": rows, "exit": 1},
+                 {"argv": ["auth", "status", "--json", "host"], "stdout": rows, "exit": 1},
                  {"argv": ["auth", "status", "--host", BASE]},
                  {"argv": ["api", "--host", BASE, "version"], "stdout": {"version": "28.0.0"}}])
         with mock.patch.dict(os.environ, self.env):
@@ -367,7 +367,7 @@ class TestDoctor(GiteaCase):
     def logged_in(self, *hosts: str, version: str = "28.0.0") -> None:
         """`gt` logged in to `hosts` (one account each); the instance login checks answer for BASE only."""
         rows = [{"host": host, "user": "me", "active": True} for host in hosts]
-        self.gt([{"argv": ["--version"], "stdout": VERSION}, {"argv": ["auth", "status", "--json"], "stdout": rows},
+        self.gt([{"argv": ["--version"], "stdout": VERSION}, {"argv": ["auth", "status", "--json", "host"], "stdout": rows},
                  {"argv": ["auth", "status", "--host", BASE]},
                  {"argv": ["api", "--host", BASE, "version"], "stdout": {"version": version}}])
 

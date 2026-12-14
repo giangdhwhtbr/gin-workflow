@@ -176,8 +176,35 @@ class TestTeamPr(TeamMixin, ShipPrCase):
         code, payload = self.team_json("pr")
         self.assertEqual(0, code, payload)
         made = [call[1:] for call in calls(self.bin) if call[:3] == ["glab", "mr", "create"]]
-        self.assertEqual([["mr", "create", "--title=Login (lane api)", f"--description={FILLED}", "--yes"]], made)
+        self.assertEqual([["mr", "create", "--title=Login (lane api)", f"--description={FILLED}",
+                           "--target-branch=main", "--yes"]], made)
         self.assertNotIn(STEWARD, json.dumps(payload))
+
+    def test_team_pr_command_of_gitea_and_codecommit(self):
+        """The argv follow gitea.com/gitea/cli (`gt pr create`) and the AWS CLI reference (`create-pull-request`)."""
+        self.write_config(SUITE + TEAM.format(host="gitea"))
+        self.commit("chore: gitea")
+        self.look_like("https://gitea.example.com/org/app.git")
+        fake_cli(self.bin, "gt", [{"argv": ["auth", "status"]},
+                                  {"argv": ["pr", "create"], "stdout": "https://gitea.example.com/org/app/pulls/3\n"}])
+        code, payload = self.team_json("pr")
+        self.assertEqual(0, code, payload)
+        made = [call[1:] for call in calls(self.bin) if call[:3] == ["gt", "pr", "create"]]
+        self.assertEqual([["pr", "create", "--title=Login (lane api)", f"--body={FILLED}", "--base=main",
+                           "--no-input"]], made)
+        self.write_config(SUITE + TEAM.format(host="codecommit"))
+        self.commit("chore: codecommit")
+        self.look_like("https://git-codecommit.us-east-1.amazonaws.com/v1/repos/app")
+        fake_cli(self.bin, "aws", [{"argv": ["sts", "get-caller-identity"]},
+                                   {"argv": ["codecommit", "create-pull-request"],
+                                    "stdout": {"pullRequest": {"pullRequestId": "42"}}}])
+        code, payload = self.team_json("pr")
+        self.assertEqual(0, code, payload)
+        made = [call[1:] for call in calls(self.bin) if call[:3] == ["aws", "codecommit", "create-pull-request"]]
+        self.assertEqual([["codecommit", "create-pull-request", "--output", "json", "--region", "us-east-1",
+                           "--title", "Login (lane api)", "--description", FILLED, "--targets",
+                           "repositoryName=app,sourceReference=feat/login-api,destinationReference=main"]], made)
+        self.assertIn("/repositories/app/pull-requests/42", self.step(payload, "open")["detail"])
 
     def test_team_pr_body_file_replaces_the_text(self):
         body = self.tmp / "body.md"

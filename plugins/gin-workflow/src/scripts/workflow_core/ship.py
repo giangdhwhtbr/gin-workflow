@@ -1681,8 +1681,10 @@ def _team_body(context: Context) -> tuple[str | None, str]:
 def _team_create(context: Context, branch: str, title: str | None, body: str | None
                  ) -> tuple[list[str], Callable[[str], str]]:
     """The `team.host` command that opens a pull request of `branch`, and the reader of the URL it prints. The host
-    fills a missing `title` or `body` (`--fill`). simplified: the gitlab, gitea, and codecommit commands follow
-    team/references/hosts.md and their CLI help; the tests run GitHub's and GitLab's through fake CLIs only."""
+    fills a missing `title` or `body` (`--fill`). simplified: the gitlab, gitea, and codecommit commands follow the
+    official docs (docs.gitlab.com/cli, gitea.com/gitea/cli, the AWS CLI reference) and run only against fake CLIs in
+    the tests, never a real CLI. Whether `gt pr create` prints the URL on stdout is unverified; the reader takes the
+    last http line there."""
     host = context.team.host
     if host == "codecommit":
         from .hosts.codecommit import console_url
@@ -1699,10 +1701,13 @@ def _team_create(context: Context, branch: str, title: str | None, body: str | N
                  "--targets", f"repositoryName={repo},sourceReference={branch},destinationReference={context.base}"],
                 console)
     command, text = {"github": (["pr", "create"], "--body"), "gitlab": (["mr", "create"], "--description"),
-                     "gitea": (["pr", "create"], "--description")}[host]
+                     "gitea": (["pr", "create"], "--body")}[host]
+    # gitlab: --yes skips the confirmation; gitea: --no-input fails instead of prompting.
+    after = {"gitlab": [f"--target-branch={context.base}", "--yes"],
+             "gitea": [f"--base={context.base}", "--no-input"]}.get(host, [])
     return [*command, *([] if title is not None and body is not None else ["--fill"]),
             *([f"--title={title}"] if title is not None else []), *([f"{text}={body}"] if body is not None else []),
-            *(["--yes"] if host == "gitlab" else [])], _url_line
+            *after], _url_line
 
 
 def _url_line(out: str) -> str:

@@ -60,8 +60,8 @@ def _instance_of(remote: str) -> str:
 
 def _logged_in_instances(executable: str, host: str, cwd: Path) -> list[str]:
     """The instances `gt auth status --json` lists (one row per account) whose host name is `host`."""
-    shown = _ran([executable, "auth", "status", "--json"], cwd)
-    try:  # read whatever the exit code: one broken credential of another instance fails the whole command
+    shown = _ran([executable, "auth", "status", "--json", "host"], cwd)   # --json needs a field list since gt 2.0.0
+    try:  # read whatever the exit code
         rows = json.loads(shown.stdout) if shown and shown.stdout.strip() else []
     except json.JSONDecodeError:
         rows = []
