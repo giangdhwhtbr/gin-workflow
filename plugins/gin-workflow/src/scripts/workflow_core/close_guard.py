@@ -38,10 +38,7 @@ def _commit(cwd: Path, ref: str) -> str:
 
 def _track_commit(root: Path, record: Mapping, bead: str) -> str:
     """The commit a waiver of `bead` records: the tip of its track branch `feat/<topic>-t<N>` when that branch exists,
-    else the HEAD of its worktree `.planning/worktrees/<bead>` when that path is the top of a worktree; "" when neither
-    is found. A plain folder there is no worktree: git would answer with the enclosing checkout's HEAD."""
-    from . import worktrees
-    from .orchestrate import _worktree_branch
+    else the HEAD of its worktree (`bead_worktree`); "" when neither is found."""
     from .team_beads import SyncConflict, track_of, track_repo
 
     track = track_of(record)
@@ -51,11 +48,21 @@ def _track_commit(root: Path, record: Mapping, bead: str) -> str:
                 return tip
         except SyncConflict:
             pass  # the child repository is not workable: try the worktree
+    tree = bead_worktree(root, bead)
+    return _commit(tree, "HEAD") if tree is not None else ""
+
+
+def bead_worktree(root: Path, bead: str) -> Path | None:
+    """`.planning/worktrees/<bead>` when that path is the top of a worktree, else None. A plain folder there is no
+    worktree: git would answer with the enclosing checkout's HEAD."""
+    from . import worktrees
+    from .orchestrate import _worktree_branch
+
     try:
         tree = worktrees._target(root, bead)
     except (ValueError, RuntimeError):
-        return ""
-    return _commit(tree, "HEAD") if tree.is_dir() and _worktree_branch(tree) is not None else ""
+        return None
+    return tree if tree.is_dir() and _worktree_branch(tree) is not None else None
 
 
 def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str, head: str) -> None:
