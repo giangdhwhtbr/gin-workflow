@@ -39,6 +39,7 @@ REVIEW_LEDGER = Path(__file__).resolve().parents[1] / "review-ledger.py"
 AFTER_APPROVAL = (".planning/specs/", ".planning/reviews/", ".planning/knowledge/")
 _INTEGRATION = re.compile(r"^\s*-\s*\*\*(Branch|Base)\*\*:\s*`?([^`\s]+)`?")
 _APPROVED = re.compile(r"approved source matches commit ([0-9a-f]{40})")
+_HEAD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a full SHA-1 or SHA-256 commit name, as a waiver records it
 LEDGER_CLEANUP = "chore(reviews): remove the review ledgers of {epic}"
 
 
@@ -528,10 +529,14 @@ def ledger(context: Context) -> StepResult:
                                             "rule was not applied")
     # Only commits no approved commit contains are judged, on HEAD and on the track branches still to merge. The
     # branch of a waived or prep bead has no approved commit; its tip is left out instead. A waiver's recorded commit
-    # counts as approved; one this repository does not hold, or a waiver without one, leaves its commits judged.
+    # counts as approved; one this repository does not hold, or a waiver without one, leaves its commits judged. In
+    # team mode only the waivers of the lane's tracks count, and a `head` that is no full commit hash is ignored.
     unreviewed = _waived(context) | {str(child.get("id")) for child in context.children if is_prep(child)}
     exempt = [tree.branch for bead, tree in homes.items() if bead in unreviewed]
-    waived = [head for entry in context.state.get("review_waivers") or () if (head := str(entry.get("head") or ""))
+    lane = {str(track.get("id")) for track in _lane_tracks(context)} if context.lane else None
+    waived = [head for entry in context.state.get("review_waivers") or ()
+              if (lane is None or str(entry.get("task_id")) in lane)
+              and _HEAD.fullmatch(head := str(entry.get("head") or ""))
               and _git(context.worktree, "cat-file", "-e", f"{head}^{{commit}}").returncode == 0]
     if outside := _changed_outside(context, "HEAD", *pending, "--not", *approved, *exempt, *waived):
         newest = _git(context.worktree, "rev-list", "--topo-order", "-n", "1", *approved).stdout.strip()
@@ -1686,8 +1691,9 @@ def _team_create(context: Context, branch: str, title: str | None, body: str | N
     """The `team.host` command that opens a pull request of `branch`, and the reader of the URL it prints. The host
     fills a missing `title` or `body` (`--fill`). simplified: the gitlab, gitea, and codecommit commands follow the
     official docs (docs.gitlab.com/cli, gitea.com/gitea/cli, the AWS CLI reference) and run only against fake CLIs in
-    the tests, never a real CLI. Whether `gt pr create` prints the URL on stdout is unverified; the reader takes the
-    last http line there."""
+    the tests, never a real CLI. Unverified: whether `gt pr create` prints the URL on stdout (the reader takes the
+    last http line there), `gt pr create --fill` together with `--title`, and `gt auth status --host`
+    (`hosts/gitea.py` `auth_check_argv`). Upgrade path: run each command once against a real gt, glab, and aws."""
     host = context.team.host
     if host == "codecommit":
         from .hosts.codecommit import console_url

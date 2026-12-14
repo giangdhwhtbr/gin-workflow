@@ -81,7 +81,7 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `review_waivers[].task_id` | string or null | The waived track. |
 | `review_waivers[].reason` | string | Why the review was waived. |
 | `review_waivers[].actor` | string or null | Who waived it. |
-| `review_waivers[].head` | string | The commit the waiver recorded: the tip of the track branch, else the HEAD of the track worktree; `""` when neither was found. |
+| `review_waivers[].head` | string | The commit the waiver recorded: the tip of the track branch, else the HEAD of the track worktree; `""` when neither was found, or when the waiver was recorded before this field existed. |
 | `sessions` | array of objects | The sessions bound to the workflow, oldest first. |
 | `sessions[].session_id` | string | The session id. |
 | `sessions[].bound_at` | string | When the session was first bound (UTC). |

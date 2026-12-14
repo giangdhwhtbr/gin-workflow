@@ -4,6 +4,7 @@ live approval, or with `--waive-review <reason> --actor <id>`, which records a `
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Mapping, Sequence
 
 REVIEW_WAIVED = "review.waived"
@@ -37,8 +38,10 @@ def _commit(cwd: Path, ref: str) -> str:
 
 def _track_commit(root: Path, record: Mapping, bead: str) -> str:
     """The commit a waiver of `bead` records: the tip of its track branch `feat/<topic>-t<N>` when that branch exists,
-    else the HEAD of its worktree `.planning/worktrees/<bead>`; "" when neither is found."""
+    else the HEAD of its worktree `.planning/worktrees/<bead>` when that path is the top of a worktree; "" when neither
+    is found. A plain folder there is no worktree: git would answer with the enclosing checkout's HEAD."""
     from . import worktrees
+    from .orchestrate import _worktree_branch
     from .team_beads import SyncConflict, track_of, track_repo
 
     track = track_of(record)
@@ -52,7 +55,7 @@ def _track_commit(root: Path, record: Mapping, bead: str) -> str:
         tree = worktrees._target(root, bead)
     except (ValueError, RuntimeError):
         return ""
-    return _commit(tree, "HEAD") if tree.is_dir() else ""
+    return _commit(tree, "HEAD") if tree.is_dir() and _worktree_branch(tree) is not None else ""
 
 
 def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str, head: str) -> None:
@@ -158,7 +161,11 @@ def check(root: Path, argv: Sequence[str], ledger_base: Path | None = None) -> t
                                   f'pass --waive-review "<reason>" --actor <id>' for bead, _, state, _ in unreviewed)
     try:
         for bead, epic, _, record in unreviewed:
-            _record_waiver(root, bead, epic, waive, actor, _track_commit(root, record, bead))
+            head = _track_commit(root, record, bead)
+            if not head:
+                print(f"note: the waiver of {bead} records no commit: no track branch or worktree was found, or git "
+                      "failed; the ship ledger path rule still judges its commits", file=sys.stderr)
+            _record_waiver(root, bead, epic, waive, actor, head)
     except (EventPersistenceError, OSError) as error:
         return forward, f"review waiver not recorded: {error}"
     return forward, None

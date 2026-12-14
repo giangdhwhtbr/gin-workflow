@@ -599,13 +599,14 @@ class TestLedger(ShipCheckCase):
         self.assertEqual(0, code, payload)
         self.assertEqual("ok", self.step(payload, "ledger")["status"])
 
-    def waived_after_the_approval(self, head: bool) -> None:
-        """ep.2 approved; then ep.1, a waived track, commits straight on feat/login and is waived at that commit."""
+    def waived_after_the_approval(self, head: bool | str) -> None:
+        """ep.2 approved; then ep.1, a waived track, commits straight on feat/login and is waived at that commit
+        (`head` True), with no commit (False), or with the text `head`."""
         self.approve(f"{EPIC}.2", "src/form.py")
         self.write("src/t1.py", "# waived\n")
         self.commit("feat: waived track")
-        self.event("review.waived", {"reason": "spike", **({"head": git(self.root, "rev-parse", "HEAD")} if head else {})},
-                   task_id=f"{EPIC}.1")
+        head = git(self.root, "rev-parse", "HEAD") if head is True else head
+        self.event("review.waived", {"reason": "spike", **({"head": head} if head else {})}, task_id=f"{EPIC}.1")
         self.close(f"{EPIC}.1", f"{EPIC}.2")
 
     def test_ledger_counts_the_waiver_commit_as_approved(self):
@@ -623,6 +624,18 @@ class TestLedger(ShipCheckCase):
 
     def test_ledger_judges_a_waived_track_whose_waiver_names_no_commit(self):
         self.waived_after_the_approval(head=False)
+        code, payload = self.check_json()
+        self.assertEqual(1, code)
+        self.assertEqual("changed after approval: src/t1.py", self.step(payload, "ledger")["cause"])
+
+    def test_ledger_judges_a_waived_track_whose_commit_this_repository_lacks(self):
+        self.waived_after_the_approval(head="b" * 40)
+        code, payload = self.check_json()
+        self.assertEqual(1, code)
+        self.assertEqual("changed after approval: src/t1.py", self.step(payload, "ledger")["cause"])
+
+    def test_ledger_ignores_a_waiver_head_that_is_no_commit_hash(self):
+        self.waived_after_the_approval(head="HEAD")
         code, payload = self.check_json()
         self.assertEqual(1, code)
         self.assertEqual("changed after approval: src/t1.py", self.step(payload, "ledger")["cause"])

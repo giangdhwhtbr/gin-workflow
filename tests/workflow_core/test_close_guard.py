@@ -57,11 +57,15 @@ class CloseGuardTests(unittest.TestCase):
         return subprocess.run(["git", *argv], cwd=cwd or self.root, env=ENV, check=True, capture_output=True,
                               text=True).stdout.strip()
 
-    def waive(self):
-        """Waive the review of ep-1.1 after a new commit on HEAD; the `head` each review.waived event records."""
+    def waive(self, note=False):
+        """Waive the review of ep-1.1 after a new commit on HEAD; the `head` each review.waived event records. The
+        stderr note that no commit was recorded appears exactly when `note` is set."""
         self.git("commit", "-q", "--allow-empty", "-m", "later on HEAD")
         closed = gw(self.root, "task", "close", "ep-1.1", "--waive-review", "spike", "--actor", "u")
         self.assertEqual(0, closed.returncode, closed.stderr)
+        self.assertEqual(note, "the waiver of ep-1.1 records no commit" in closed.stderr, closed.stderr)
+        if note:
+            self.assertIn("the ship ledger path rule still judges its commits", closed.stderr)
         events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
         return [e.payload.get("head") for e in events if e.event_type == "review.waived"]
 
@@ -83,7 +87,12 @@ class CloseGuardTests(unittest.TestCase):
 
     def test_waiver_without_a_track_branch_or_worktree_records_no_commit(self):
         self.init(ledger=True)
-        self.assertEqual([None], self.waive())
+        self.assertEqual([None], self.waive(note=True))
+
+    def test_waiver_ignores_a_plain_folder_where_the_worktree_would_be(self):
+        self.init(ledger=True)
+        (self.root / ".planning/worktrees/ep-1.1").mkdir(parents=True)
+        self.assertEqual([None], self.waive(note=True))
 
     def test_us7_waiver_needs_a_reason_and_an_actor(self):
         self.init(ledger=True)

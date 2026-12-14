@@ -242,6 +242,21 @@ class TestTeamPr(TeamMixin, ShipPrCase):
         self.assertEqual("", self.pushed("feat/login"))
 
 
+class TestTeamLedger(TeamMixin, ShipMergeCase):
+    def test_ledger_of_a_lane_ignores_the_waivers_of_other_lanes(self):
+        self.team_setup(extra="project:\n  review_ledger: true\n")
+        self.approve(f"{EPIC}.1", "src/limit.py")
+        self.write("src/late.py", "# after the approval\n")
+        self.commit("fix: after the approval")
+        self.event("review.waived", {"reason": "web only", "head": git(self.root, "rev-parse", "HEAD")},
+                   task_id=f"{EPIC}.2")
+        code, payload = self.team_json("check")
+        self.assertEqual(1, code, payload)
+        step = self.step(payload, "ledger")
+        self.assertEqual("failed", step["status"])
+        self.assertEqual("changed after approval: src/late.py", step["cause"])
+
+
 class TestTeamMerge(TeamMixin, ShipMergeCase):
     def setUp(self):
         super().setUp()
