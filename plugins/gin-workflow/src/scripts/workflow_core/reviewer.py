@@ -296,10 +296,13 @@ def _record_main(argv: Sequence[str]) -> int:
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
     root = workspace.repository_root(args.repository).resolve()
+    worktree = args.worktree.resolve() if args.worktree else None
+    if worktree is None and args.repository is None:
+        # The root of a workspace child's checkout is the workspace root; read the head where the command runs.
+        worktree = workspace.current(Path.cwd()).checkout
     try:
         result = record(root, task_id=args.task_id, mode=args.mode, spec=args.spec, code=args.code,
-                        actor=args.actor, workflow_id=args.workflow_id,
-                        worktree=args.worktree.resolve() if args.worktree else None)
+                        actor=args.actor, workflow_id=args.workflow_id, worktree=worktree)
     except ReviewerError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

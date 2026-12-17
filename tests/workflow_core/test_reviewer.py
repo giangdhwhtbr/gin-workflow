@@ -434,6 +434,48 @@ class RecordTests(ReviewLogCase):
         self.assertEqual(2, code)
         self.assertIn("is not a directory", err)
 
+    def workspace_with_lane(self) -> tuple[Path, Path]:
+        """`self.root` as a workspace with child `app` and its lane worktree on branch `lane`, one commit ahead."""
+        write(self.root, ".agent-workflow/config.yaml",
+              "workspace:\n  repos:\n    - path: app\n      url: https://example.invalid/app.git\n      shape: backend\n")
+        child = self.root / "app"
+        child.mkdir()
+        git(child, "init", "-q", "-b", "main")
+        git(child, "commit", "-q", "--allow-empty", "-m", "child base")
+        lane = self.root / ".planning/worktrees/epic-1-lane"
+        git(child, "worktree", "add", "-q", "-b", "lane", str(lane))
+        git(lane, "commit", "-q", "--allow-empty", "-m", "lane work")
+        return child, lane
+
+    def record_in(self, cwd: Path, *args: str) -> tuple[int, str, str]:
+        """`gin reviewer record` run from `cwd`, without `--repository`."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(Path, "cwd", return_value=cwd), mock.patch("sys.stdout", out), \
+                mock.patch("sys.stderr", err):
+            code = reviewer.main(["record", *args, "--mode", "independent", "--spec", "approved",
+                                  "--code", "approved", "--actor", ACTOR])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_record_without_worktree_takes_the_head_of_the_checkout_it_runs_in(self):
+        """#61: a workspace child's checkout records its own head, not the workspace root's."""
+        child, lane = self.workspace_with_lane()
+        heads = {path: git(path, "rev-parse", "HEAD").strip() for path in (self.root, child, lane)}
+        self.assertEqual(3, len(set(heads.values())))
+        for cwd, head in heads.items():
+            with self.subTest(cwd=cwd.name):
+                code, out, err = self.record_in(cwd, "--task-id", "t-1")
+                self.assertEqual((0, ""), (code, err))
+                self.assertEqual(head, json.loads(out)["head"])
+                self.assertEqual(head, self.events()[-1].payload["head"])
+
+    def test_record_branch_in_a_child_lane_worktree_finds_the_lane_workflow(self):
+        _, lane = self.workspace_with_lane()
+        self.ready("wf-lane", epic="e", evidence="e; /w; lane")
+        code, out, err = self.record_in(lane, "--branch")
+        self.assertEqual((0, ""), (code, err))
+        printed = json.loads(out)
+        self.assertEqual(("wf-lane", git(lane, "rev-parse", "HEAD").strip()), (printed["workflow_id"], printed["head"]))
+
     def track_with(self, *extra: str):
         return self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved", "--code", "approved",
                            "--actor", ACTOR, *extra)
