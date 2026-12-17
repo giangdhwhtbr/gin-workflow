@@ -809,6 +809,30 @@ class TestTeamWorkspace(TeamWorkspaceCase):
         self.assertEqual(1, code, out)
         self.assertIn("done: none", out)
 
+    def test_team_workspace_pr_defers_the_archive_while_other_lanes_have_requirements_left(self):
+        self.write_config(SUITE + WORKSPACE + TEAM.format(host="github") + "artifacts:\n  layout: sdd\n")
+        self.write("docs/changes/ep-lockout/01-proposal.md", f"# Lockout\n\nEpic: {EPIC}\n")
+        self.commit("chore: SDD layout and the open change")
+        self.task("update", f"{EPIC}.1", "--add-label", "req:REQ-AUTH-001")
+        self.task("update", f"{EPIC}.2", "--add-label", "req:REQ-AUTH-002")
+        seen: list[str] = []
+
+        def specs_main(argv):
+            seen.append(argv[0])
+            print(json.dumps({"findings": [], "missing": ["REQ-AUTH-001"] if argv[0] == "trace" else []}))
+            return 1 if argv[0] == "trace" else 0
+
+        with mock.patch("workflow_core.specs_cli.main", specs_main):
+            code, payload = self.team("pr", "--lane", "api")
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "archive")
+        self.assertEqual("skipped", step["status"], payload)
+        self.assertIn("left to other lanes: REQ-AUTH-001", step["detail"])
+        self.assertIn(f"gin specs archive --change {EPIC}", step["next"])
+        self.assertIn("archive ep-lockout deferred", self.step(payload, "pending")["detail"])
+        self.assertNotIn("archive", seen)
+        self.assertNotEqual(f"docs(specs): archive {EPIC}", git(self.root, "log", "-1", "--format=%s"))
+
     def parent_lane(self) -> tuple[Path, str]:
         """Lane docs in the parent (`Repo: .`, track 4, `ep.4` closed) with its worktree and one commit."""
         self.task("create", "--parent", EPIC, "--title", "Docs")
@@ -936,6 +960,52 @@ class TestSdd(WorkspaceCase):
         self.assertFalse([item for item in trace if item.startswith("apps/web=")])
         lint = next(argv for argv in seen if argv[0] == "lint")
         self.assertNotIn("--ref", lint)
+
+    def lane_sdd(self, missing: list[str], labels: bool = True) -> tuple[int, dict]:
+        """`gin ship check --lane api` where lane web's track names REQ-AUTH-001 and lane api's REQ-AUTH-002 in
+        `req:` labels, and `specs trace` reports `missing`."""
+        self.write_config(SUITE + WORKSPACE + TEAM.format(host="github") + "artifacts:\n  layout: sdd\n")
+        self.commit("chore: team mode, SDD layout")
+        for bead, (number, lane, path, req) in {f"{EPIC}.1": (1, "web", "apps/web", "REQ-AUTH-001"),
+                                                f"{EPIC}.2": (2, "api", "services/api", "REQ-AUTH-002")}.items():
+            self.task("update", bead, "--description", f"Plan: {PLAN}, Track {number}\nLane: {lane}\nRepo: {path}",
+                      *(("--add-label", f"req:{req}") if labels else ()))
+
+        def specs_main(argv):
+            print(json.dumps({"findings": [], "missing": missing if argv[0] == "trace" else []}))
+            return 1 if argv[0] == "trace" and missing else 0
+
+        with mock.patch("workflow_core.specs_cli.main", specs_main), \
+                mock.patch("workflow_core.team_host.merged_with_text", return_value=[]):
+            return self.check_json("--lane", "api")
+
+    def test_sdd_lane_passes_with_requirements_of_other_lanes_missing(self):
+        code, payload = self.lane_sdd(["REQ-AUTH-001"])
+        step = self.step(payload, "sdd")
+        self.assertEqual("ok", step["status"], payload)
+        self.assertIn("left to other lanes: REQ-AUTH-001", step["detail"])
+        self.assertEqual(0, code, payload)
+
+    def test_sdd_lane_fails_only_on_its_own_requirements(self):
+        code, payload = self.lane_sdd(["REQ-AUTH-001", "REQ-AUTH-002"])
+        step = self.step(payload, "sdd")
+        self.assertEqual("failed", step["status"], payload)
+        self.assertEqual("no test or code names REQ-AUTH-002", step["cause"])
+        self.assertIn("left to other lanes: REQ-AUTH-001", step["detail"])
+        self.assertEqual(1, code, payload)
+
+    def test_sdd_lane_fails_on_a_requirement_no_track_names(self):
+        code, payload = self.lane_sdd(["REQ-AUTH-001", "REQ-AUTH-009"])
+        step = self.step(payload, "sdd")
+        self.assertEqual("failed", step["status"], payload)
+        self.assertEqual("no test or code names REQ-AUTH-009", step["cause"])
+        self.assertIn("left to other lanes: REQ-AUTH-001", step["detail"])
+
+    def test_sdd_lane_without_requirement_labels_traces_the_whole_change(self):
+        code, payload = self.lane_sdd(["REQ-AUTH-001"], labels=False)
+        step = self.step(payload, "sdd")
+        self.assertEqual("failed", step["status"], payload)
+        self.assertEqual("no test or code names REQ-AUTH-001", step["cause"])
 
 
 class TestSddArchivePlace(ShipPrCase):
