@@ -579,13 +579,39 @@ def sdd(context: Context) -> StepResult:
                           else "fix the findings, then run gin ship check again")
     refs = [argument for ref in _lane_refs(context) for argument in ("--ref", ref)]
     code, payload, _ = _specs(context, "trace", "--change", context.epic, *refs)
-    if not code:
-        return StepResult("sdd", "ok", "lint passed; every requirement is traced")
-    missing = ", ".join(str(item) for item in (payload or {}).get("missing", []))
+    found = [str(item) for item in (payload or {}).get("missing", [])] if code else []
+    elsewhere = _other_lanes_requirements(context)
+    left = [item for item in found if item in elsewhere]
+    context.found["left to other lanes"] = left
+    others = f"; left to other lanes: {', '.join(left)}" if left else ""
+    if not code or (left and len(left) == len(found)):
+        scope = f"every requirement of lane {context.lane}" if elsewhere else "every requirement"
+        return StepResult("sdd", "ok", f"lint passed; {scope} is traced{others}")
+    missing = ", ".join(item for item in found if item not in left)
     if context.state.get("project", {}).get("rigor") == "easy":
-        return StepResult("sdd", "warn", f"no test or code names {missing}")
-    return StepResult("sdd", "failed", f"specs trace --change {context.epic}", cause=f"no test or code names {missing}",
+        return StepResult("sdd", "warn", f"no test or code names {missing}{others}")
+    return StepResult("sdd", "failed", f"specs trace --change {context.epic}{others}",
+                      cause=f"no test or code names {missing}",
                       next="add a test that names each REQ-ID, then run gin ship check again")
+
+
+def _other_lanes_requirements(context: Context) -> set[str]:
+    """Team mode with a lane: the REQ-IDs that `req:` labels of other lanes' tracks name and the lane's tracks do
+    not. Empty without a lane, or when no track of the lane names a REQ-ID, so the whole change counts.
+    simplified: a lane planned without tracks has no labels yet, so its REQ-IDs still count for every lane."""
+    if not context.lane:
+        return set()
+
+    def named(tracks: Sequence[Mapping[str, Any]]) -> set[str]:
+        return {label.removeprefix("req:") for track in tracks for label in track.get("labels") or ()
+                if isinstance(label, str) and label.startswith("req:")}
+
+    owned = named(_lane_tracks(context))
+    if not owned:
+        return set()
+    others = [child for child in tracks_of(context.children)
+              if (track := team_pending.track_lane(str(child.get("description") or ""))) and track[2] != context.lane]
+    return named(others) - owned
 
 
 def _lane_refs(context: Context) -> list[str]:
@@ -855,7 +881,8 @@ def _change(context: Context) -> Path | None:
 def pending(context: Context) -> StepResult:
     items = [f"merge {branch} into {context.branch or 'HEAD'}" for branch in track_branches(context)]
     if (change := _change(context)) is not None:
-        items.append(f"archive {change.name}")
+        left = context.found.get("left to other lanes")
+        items.append(f"archive {change.name}" + (" deferred: requirements left to other lanes" if left else ""))
     if context.space is not None and context.team is None:
         try:
             paths = context.repositories or _plan_repositories(
@@ -1186,6 +1213,11 @@ def archive(context: Context) -> StepResult:
         return StepResult("archive", "skipped", "not the SDD layout")
     if _change(context) is None:
         return StepResult("archive", "ok", f"already done: {context.epic} has no open change")
+    if left := context.found.get("left to other lanes"):
+        return StepResult("archive", "skipped", f"deferred: requirements left to other lanes: {', '.join(left)}",
+                          next=f"once their tests are on the branch, gin ship {context.subcommand} of the lane that "
+                               f"ships with none left archives the change; else gin specs archive --change "
+                               f"{context.epic} and commit it")
     code, payload, _ = _specs(context, "archive", "--change", context.epic)
     if code:
         return StepResult("archive", "failed", f"specs archive --change {context.epic}",
