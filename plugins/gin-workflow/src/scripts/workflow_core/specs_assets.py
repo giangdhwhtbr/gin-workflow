@@ -189,8 +189,29 @@ def confirmed_value_errors(root: Path, cfg: Mapping[str, Any]) -> list[str]:
     return errors
 
 
+def _citations(root: Path, cfg: Mapping[str, Any], cap: str, day: str) -> list[str]:
+    """`file:line` of each `Source:` line citing `assets/<day>/` of `cap` in a requirement of its living spec or of
+    an open change's spec delta."""
+    needle = f"`assets/{day}/"
+    paths = [specs.living_files(root, cfg).get(cap)]
+    paths += [specs.change_file(change, "spec-delta") for change in specs.open_changes(root, cfg)]
+    found = []
+    for path in paths:
+        if path is None or not path.is_file():
+            continue
+        for block in specs.parse_blocks(path.read_text(encoding="utf-8"))[0]:
+            if block.cap != cap or specs.is_retired(block):
+                continue
+            found += [f"{specs.shown(root, path)}:{block.start + 1 + offset}"
+                      for offset, line in enumerate(block.text.splitlines())
+                      if line.startswith("Source:") and needle in line]
+    return found
+
+
 def frozen_findings(root: Path, cfg: Mapping[str, Any], base: str, label: str) -> list[str]:
-    """Every path that differs from `base` under a dated folder confirmed on `base`, untracked files included."""
+    """Every path that differs from `base` under a dated folder confirmed on `base`, untracked files included.
+    Removing every file `base` tracks there, and nothing else, withdraws the folder: only a `Source:` line still
+    citing it is reported."""
     prefix = PurePosixPath(cfg["specs"]).as_posix()
     listed = specs._git(root, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", base, "--", prefix)
     if listed.returncode != 0:
@@ -206,6 +227,14 @@ def frozen_findings(root: Path, cfg: Mapping[str, Any], base: str, label: str) -
         changed = specs._git(root, "-c", "core.quotepath=off", "diff", "--name-only", base, "--", folder)
         untracked = specs._git(root, "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard",
                                "--", folder)
+        tracked = specs._git(root, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", base, "--", folder)
+        items = set(changed.stdout.splitlines() + untracked.stdout.splitlines())
+        if items == set(tracked.stdout.splitlines()) and not any((root / item).exists() for item in items):
+            cap = folder.split("/")[-3]
+            findings += [f"{folder}/: assets/{match.group(1)}/ was confirmed on {when} at {label}; "
+                         f"it is removed while {citation} cites it"
+                         for citation in _citations(root, cfg, cap, match.group(1))]
+            continue
         findings += [f"{item}: assets/{match.group(1)}/ was confirmed on {when} at {label}; add a new dated folder"
                      for item in sorted(set(changed.stdout.splitlines() + untracked.stdout.splitlines()))]
     return findings

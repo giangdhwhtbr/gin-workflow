@@ -332,6 +332,34 @@ class TestAssetLint(AssetsCase):
         (self.root / CONFIRMED / "brief.md").unlink()
         self.assertEqual(([f"{CONFIRMED}/brief.md: {suffix}"], []), self.lint())
 
+    def test_removing_a_whole_confirmed_folder_is_a_withdrawal_unless_a_source_line_cites_it(self):
+        sha = self.confirm_on_main()
+        git(self.root, "rm", "-rq", "--cached", CONFIRMED)
+        self.assertEqual(2, len(self.lint()[0]))
+        git(self.root, "clean", "-fdq", "--", CONFIRMED)
+        self.assertEqual(([], []), self.lint())
+        source = "Source: `assets/2026-11-01/brief.md`\n"
+        write(self.root, "docs/specs/orders/spec.md",
+              f"# orders\n\n## Requirements\n\n### REQ-ORDERS-001: List\nThe system SHALL list orders.\n{source}"
+              f"\n## Retired\n\n### REQ-ORDERS-003: Old\nReason: dropped\n{source}")
+        write(self.root, f"{self.cfg['changes']}/2026-11-09-x/02-spec-delta.md",
+              "# Spec Delta\n\n## ADDED\n\n### REQ-BILLING-001: Bill\nThe system SHALL bill.\n" + source +
+              "\n### REQ-ORDERS-002: Ship\nThe system SHALL ship.\n" + source)
+        suffix = f"assets/2026-11-01/ was confirmed on 2026-11-02 at merge-base {sha}; it is removed while"
+        self.assertEqual(([f"{CONFIRMED}/: {suffix} docs/specs/orders/spec.md:7 cites it",
+                           f"{CONFIRMED}/: {suffix} {self.cfg['changes']}/2026-11-09-x/02-spec-delta.md:11 cites it"],
+                          []), self.lint())
+
+    def test_a_removed_folder_with_a_file_left_or_added_is_still_an_edit(self):
+        sha = self.confirm_on_main()
+        suffix = f"assets/2026-11-01/ was confirmed on 2026-11-02 at merge-base {sha}; add a new dated folder"
+        (self.root / CONFIRMED / "description.md").unlink()
+        self.assertEqual(([f"{CONFIRMED}/description.md: {suffix}"], []), self.lint())
+        (self.root / CONFIRMED / "brief.md").unlink()
+        write(self.root, f"{CONFIRMED}/other.png", "png")
+        self.assertEqual(([f"{CONFIRMED}/brief.md: {suffix}", f"{CONFIRMED}/description.md: {suffix}",
+                           f"{CONFIRMED}/other.png: {suffix}"], []), self.lint())
+
     def test_non_ascii_paths_are_reported_plainly(self):
         self.confirm_on_main()
         write(self.root, f"{CONFIRMED}/\u00e9.png", "png")
