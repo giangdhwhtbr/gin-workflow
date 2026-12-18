@@ -350,6 +350,30 @@ class TestAssetLint(AssetsCase):
                            f"{CONFIRMED}/: {suffix} {self.cfg['changes']}/2026-11-09-x/02-spec-delta.md:11 cites it"],
                           []), self.lint())
 
+    def test_a_project_in_a_subfolder_of_the_repository_is_checked(self):
+        outer = Path(self._tmp.name) / "outer"
+        make_repo(outer)
+        sub = outer / "sub"
+        (sub / ".agent-workflow").mkdir(parents=True)
+        (sub / ".agent-workflow/config.yaml").write_text(
+            "schema_version: '2.6'\nartifacts:\n  layout: sdd\n", encoding="utf-8")
+        write(sub, f"{CONFIRMED}/description.md",
+              "# orders: 2026-11-01\n\nKind: new\nPrevious: none\nConfirmed: 2026-11-02\n")
+        write(sub, f"{CONFIRMED}/brief.md", "v1\n")
+        commit_all(outer, "main")
+        git(outer, "switch", "-q", "-c", "feat/x")
+        sha = git(outer, "rev-parse", "HEAD").strip()[:12]
+        write(sub, f"{CONFIRMED}/brief.md", "v2\n")
+        suffix = f"assets/2026-11-01/ was confirmed on 2026-11-02 at merge-base {sha}; add a new dated folder"
+        self.assertEqual(([f"{CONFIRMED}/brief.md: {suffix}"], []), specs_assets.lint(sub, self.cfg, None))
+        git(outer, "rm", "-rqf", f"sub/{CONFIRMED}")
+        self.assertEqual(([], []), specs_assets.lint(sub, self.cfg, None))
+        write(sub, "docs/specs/orders/spec.md", "# orders\n\n## Requirements\n\n### REQ-ORDERS-001: List\n"
+              "The system SHALL list orders.\nSource: `assets/2026-11-01/brief.md`\n")
+        removed = f"assets/2026-11-01/ was confirmed on 2026-11-02 at merge-base {sha}; it is removed while"
+        self.assertEqual(([f"{CONFIRMED}/: {removed} docs/specs/orders/spec.md:7 cites it"], []),
+                         specs_assets.lint(sub, self.cfg, None))
+
     def test_a_removed_folder_with_a_file_left_or_added_is_still_an_edit(self):
         sha = self.confirm_on_main()
         suffix = f"assets/2026-11-01/ was confirmed on 2026-11-02 at merge-base {sha}; add a new dated folder"
