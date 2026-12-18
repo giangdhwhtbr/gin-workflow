@@ -476,6 +476,43 @@ class RecordTests(ReviewLogCase):
         printed = json.loads(out)
         self.assertEqual(("wf-lane", git(lane, "rev-parse", "HEAD").strip()), (printed["workflow_id"], printed["head"]))
 
+    def bead_worktree(self) -> tuple[Path, str]:
+        """The worktree of bead t-1 at its standard placement, one commit ahead of the main checkout."""
+        tree = self.root / ".planning/worktrees/t-1"
+        git(self.root, "worktree", "add", "-q", "-b", "feat/t-1", str(tree))
+        write(tree, "t.txt", "x\n")
+        git(tree, "add", "t.txt")
+        git(tree, "commit", "-q", "-m", "t")
+        return tree, git(tree, "rev-parse", "HEAD").strip()
+
+    def test_a_bead_with_a_worktree_records_the_worktree_head(self):
+        _, head = self.bead_worktree()
+        code, out, err = self.track_with()
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual(head, json.loads(out)["head"])
+        self.assertEqual(head, self.events()[-1].payload["head"])
+
+    def test_an_explicit_worktree_wins_over_the_bead_worktree(self):
+        self.bead_worktree()
+        other = self.root.parent / "other"
+        git(self.root, "worktree", "add", "-q", "-b", "other", str(other))
+        code, out, _ = self.track_with("--worktree", str(other))
+        self.assertEqual(0, code)
+        self.assertEqual(git(other, "rev-parse", "HEAD").strip(), json.loads(out)["head"])
+
+    def test_a_plain_folder_at_the_placement_records_the_repository_head(self):
+        (self.root / ".planning/worktrees/t-1").mkdir(parents=True)
+        code, out, _ = self.track_with()
+        self.assertEqual(0, code)
+        self.assertEqual(self.base, json.loads(out)["head"])
+
+    def test_git_off_path_exits_2(self):
+        self.bead_worktree()
+        with mock.patch.dict("os.environ", {"PATH": ""}):
+            code, out, err = self.track_with()
+        self.assertEqual((2, ""), (code, out))
+        self.assertIn("git rev-parse HEAD failed", err)
+
     def track_with(self, *extra: str):
         return self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved", "--code", "approved",
                            "--actor", ACTOR, *extra)

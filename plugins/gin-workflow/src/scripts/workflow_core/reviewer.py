@@ -18,7 +18,7 @@ from .events import WorkflowEvent, WorkflowEventStore
 from .models import EffectiveConfig, WorkflowCoreError
 from .project import project_settings
 from .team import load_team
-from . import lifecycle_cli, tasks, workspace
+from . import close_guard, lifecycle_cli, tasks, workspace
 
 
 MODES = ("self_check", "independent")
@@ -249,7 +249,7 @@ def record(
             raise ReviewerError("self_check is not allowed in team mode")
         if project_settings(config).review_ledger:
             raise ReviewerError("self_check is not allowed with the review ledger")
-    cwd = worktree or root
+    cwd = worktree or (task_id is not None and close_guard.bead_worktree(root, task_id)) or root
     head = _git_head(cwd)
     epic = _track_epic(root, task_id) if task_id is not None else None
     branch = workspace.branch(cwd) if task_id is None and workflow_id is None else None
