@@ -210,6 +210,7 @@ def _citations(root: Path, cfg: Mapping[str, Any], cap: str, day: str) -> list[s
 
 def frozen_findings(root: Path, cfg: Mapping[str, Any], base: str, label: str) -> list[str]:
     """Every path that differs from `base` under a dated folder confirmed on `base`, untracked files included.
+    Every git call reads and prints paths relative to `root`, which may be a subfolder of the repository.
     Removing every file `base` tracks there, and nothing else, withdraws the folder: only a `Source:` line still
     citing it is reported."""
     prefix = PurePosixPath(cfg["specs"]).as_posix()
@@ -220,11 +221,11 @@ def frozen_findings(root: Path, cfg: Mapping[str, Any], base: str, label: str) -
     findings = []
     for path in listed.stdout.splitlines():
         match = pattern.match(path)
-        when = confirmed_date(specs._git(root, "show", f"{base}:{path}").stdout) if match else None
+        when = confirmed_date(specs._git(root, "show", f"{base}:./{path}").stdout) if match else None
         if not when:
             continue
         folder = path.rsplit("/", 1)[0]
-        changed = specs._git(root, "-c", "core.quotepath=off", "diff", "--name-only", base, "--", folder)
+        changed = specs._git(root, "-c", "core.quotepath=off", "diff", "--name-only", "--relative", base, "--", folder)
         untracked = specs._git(root, "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard",
                                "--", folder)
         tracked = specs._git(root, "-c", "core.quotepath=off", "ls-tree", "-r", "--name-only", base, "--", folder)
