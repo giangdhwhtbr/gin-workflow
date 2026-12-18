@@ -2,6 +2,23 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [3.6.2] - 2026-12-18
+
+### Upgrade notes
+
+- Run `./install.sh` (or `install.ps1` on Windows) again on each machine, because each harness keeps the plugin as it was at install time.
+
+### Fixed
+
+- `gin specs lint` lets a confirmed asset folder be withdrawn. Removing every file of the folder, and nothing else, passes the frozen check; lint then reports only each `Source:` line that still cites the folder, in the capability's living spec or an open change's spec delta. Edits, additions, and partial deletions still need a new dated folder. See [Images and mockups](guides/sdd.md#images-and-mockups). (#65)
+- `gin reviewer record --task-id <bead>` run from the main checkout records the HEAD of `.planning/worktrees/<bead>` when that path is a worktree, instead of the main checkout's HEAD. An explicit `--worktree` still wins.
+- `gin reviewer record` in a child repository's lane worktree of a workspace records that checkout's HEAD instead of the workspace root's. (#61)
+- The `sdd` step of `gin ship check --lane` counts only the lane's own requirements, so the requirements of the change's other lanes no longer fail it. (#63)
+- `gin ship merge` accepts the reflog entry of a deleted feature branch only when its commit contains every `<feature>-t<N>` track branch that still exists. `merge` and `close` name each track branch the proof lacks, and `next:` names `gin worktree cleanup` for one with a worktree before `git branch -D`.
+- `gin ship close` names the stale track worktree in `next:` when the feature branch is gone.
+- A track closed with `gin task close --waive-review` records the waived commit, and the ledger step of `gin ship check` counts that commit as approved. `gin state --format json` shows it as `head` in `review_waivers`. A waiver without a commit keeps its commits judged.
+- Gitea pull requests pass `--body`, `--base=<base>`, and `--no-input` to `gt pr create`, and the login check runs `gt auth status --json host`, which gt 2.0.0 needs. GitLab merge requests pass `--target-branch=<base>` to `glab mr create`.
+
 ## [3.6.1] - 2026-12-11
 
 ### Added
