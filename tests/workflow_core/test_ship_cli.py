@@ -660,8 +660,9 @@ class TestLedgerOff(ShipCheckCase):
 
 
 class TestSddAndQa(ShipCheckCase):
-    def sdd(self, rigor: str) -> None:
-        self.write_config(f"artifacts:\n  layout: sdd\nproject:\n  rigor: {rigor}\n  review_ledger: false\n")
+    def sdd(self, rigor: str, qa_check: str = "") -> None:
+        self.write_config(f"artifacts:\n  layout: sdd\nproject:\n  rigor: {rigor}\n  review_ledger: false\n"
+                          f"{'  qa_check: ' + qa_check + chr(10) if qa_check else ''}")
 
     def test_sdd_missing_req_by_rigor(self):
         self.sdd_change(covered=False)
@@ -709,14 +710,52 @@ class TestSddAndQa(ShipCheckCase):
         self.assertEqual("skipped", step["status"])
         self.assertIn("no QA home", step["detail"])
 
-    def test_qa_exit_1_fails(self):
-        self.sdd_change(covered=True)
-        self.sdd("standard")
+    def stale_cases(self, exit_code: int = 1) -> None:
         fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "check"], "stdout": '{"findings": ["TC-1 stale"]}',
-                                       "exit": 1}])
+                                       "exit": exit_code}])
+
+    def test_qa_exit_1_fails(self):
+        for mode in ("", "block"):
+            with self.subTest(mode=mode):
+                self.sdd_change(covered=True)
+                self.sdd("standard", mode)
+                self.stale_cases()
+                code, payload = self.check_json()
+                self.assertEqual(1, code)
+                step = self.step(payload, "qa")
+                self.assertEqual("failed", step["status"])
+                self.assertIn("TC-1 stale", step["cause"])
+                self.assertEqual("fix the missing or stale cases, then run gin ship check again", step["next"])
+
+    def test_qa_off_skips_without_running_gin_qa(self):
+        for value in ("off", '"off"'):
+            with self.subTest(value=value):
+                self.sdd_change(covered=True)
+                self.sdd("standard", value)
+                self.stale_cases()
+                code, payload = self.check_json()
+                self.assertEqual(0, code, payload)
+                step = self.step(payload, "qa")
+                self.assertEqual(("skipped", "QA check (project.qa_check is off)"), (step["status"], step["detail"]))
+                self.assertEqual([], [c for c in calls(self.bin) if c[:2] == ["gin-qa", "cases"]])
+
+    def test_qa_warn_turns_exit_1_into_warn(self):
+        self.sdd_change(covered=True)
+        self.sdd("standard", "warn")
+        self.stale_cases()
         code, payload = self.check_json()
-        self.assertEqual(1, code)
-        self.assertIn("TC-1 stale", self.step(payload, "qa")["cause"])
+        self.assertEqual(0, code, payload)
+        step = self.step(payload, "qa")
+        self.assertEqual(("warn", "gin-qa cases check"), (step["status"], step["detail"]))
+        self.assertIn("TC-1 stale", step["cause"])
+
+    def test_qa_warn_exit_0_is_ok(self):
+        self.sdd_change(covered=True)
+        self.sdd("standard", "warn")
+        self.stale_cases(0)
+        code, payload = self.check_json()
+        self.assertEqual(0, code, payload)
+        self.assertEqual("ok", self.step(payload, "qa")["status"])
 
     def test_qa_without_the_sdd_layout_is_skipped(self):
         code, payload = self.check_json()

@@ -37,6 +37,7 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `project.review` | chuỗi | Cách review các track: `self_check` hoặc `independent`. |
 | `project.review_ledger` | boolean | True khi review ledger đang bật. |
 | `project.parity_proof` | chuỗi | Parity chưa được chứng minh có chặn `gin ship` hay không: `off`, `warn`, hoặc `block`. |
+| `project.qa_check` | chuỗi | Lần kiểm tra case QA thất bại có chặn `gin ship` hay không: `off`, `warn`, hoặc `block`. |
 | `project.max_cycles` | số nguyên | Số chu kỳ review tối đa của một track. |
 | `project.run_at` | chuỗi | Nơi chạy verification: `track`, `push`, hoặc `host`. |
 | `project.quick_max_files` | số nguyên | Số file tối đa một thay đổi `/quick` được chạm tới. |

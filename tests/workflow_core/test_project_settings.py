@@ -87,6 +87,24 @@ class TestParityProof(unittest.TestCase):
                 validate_portable_config({"schema_version": "2.11", "project": {"parity_proof": value}})
 
 
+class TestQaCheck(unittest.TestCase):
+    def test_qa_check_defaults_to_block(self):
+        self.assertEqual("block", project_settings({}).qa_check)
+        self.assertEqual("block", project_settings({"project": {}}).to_dict()["qa_check"])
+
+    def test_qa_check_accepts_off_warn_block_and_yaml_false(self):
+        for value, expected in (("off", "off"), ("warn", "warn"), ("block", "block"), (False, "off")):
+            with self.subTest(value=value):
+                config = {"schema_version": "2.11", "project": {"qa_check": value}}
+                validate_portable_config(config)
+                self.assertEqual(expected, project_settings(config).qa_check)
+
+    def test_qa_check_rejects_another_value(self):
+        for value in ("strict", True):
+            with self.subTest(value=value), self.assertRaises(ConfigValidationError):
+                validate_portable_config({"schema_version": "2.11", "project": {"qa_check": value}})
+
+
 class TestPresets(unittest.TestCase):
     def test_single_provider_frontend_standard(self):
         assignments = preset_assignments(stage="brownfield", shape="frontend", rigor="standard",

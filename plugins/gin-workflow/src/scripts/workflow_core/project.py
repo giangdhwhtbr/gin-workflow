@@ -42,6 +42,7 @@ class ProjectSettings:
     layout: str = "legacy"
     spec_review: str = "chat"
     parity_proof: str = "off"
+    qa_check: str = "block"
 
     def to_dict(self) -> dict[str, Any]:
         return {name: (list(value) if isinstance(value, tuple) else dict(value) if isinstance(value, Mapping) else value)
@@ -81,6 +82,7 @@ def project_settings(config: Mapping[str, Any]) -> ProjectSettings:
         spec_review=str(_section(config, "artifacts").get("spec_review", "chat")),
         # YAML reads an unquoted `off` as False.
         parity_proof="off" if project.get("parity_proof") is False else str(project.get("parity_proof", "off")),
+        qa_check="off" if project.get("qa_check") is False else str(project.get("qa_check", "block")),
     )
 
 

@@ -641,10 +641,14 @@ def _lane_refs(context: Context) -> list[str]:
 
 
 def qa(context: Context) -> StepResult:
+    mode = str(context.state.get("project", {}).get("qa_check", "block"))
+    if not context.sdd:
+        return StepResult("qa", "skipped", "QA check (not the SDD layout)")
+    if mode == "off":
+        return StepResult("qa", "skipped", "QA check (project.qa_check is off)")
     executable = tool("gin-qa", context.worktree)
-    if not context.sdd or executable is None:
-        why = "not the SDD layout" if not context.sdd else "gin-qa is not on PATH"
-        return StepResult("qa", "skipped", f"QA check ({why})")
+    if executable is None:
+        return StepResult("qa", "skipped", "QA check (gin-qa is not on PATH)")
     try:
         done = subprocess.run([executable, "cases", "check", "--change", context.epic, "--format", "json"],
                               cwd=context.worktree, text=True, capture_output=True, check=False)
@@ -654,7 +658,10 @@ def qa(context: Context) -> StepResult:
         return StepResult("qa", "ok", "acceptance cases are current")
     if done.returncode == 2:
         return StepResult("qa", "skipped", f"QA check (gin-qa exited 2: {(done.stderr or done.stdout).strip()})")
-    return StepResult("qa", "failed", "gin-qa cases check", cause=(done.stdout or done.stderr).strip(),
+    findings = (done.stdout or done.stderr).strip()
+    if mode == "warn":
+        return StepResult("qa", "warn", "gin-qa cases check", cause=findings)
+    return StepResult("qa", "failed", "gin-qa cases check", cause=findings,
                       next="fix the missing or stale cases, then run gin ship check again")
 
 
