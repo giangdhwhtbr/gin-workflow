@@ -281,7 +281,7 @@ File format, extra fields, and end-to-end rules: [customizing templates](customi
 
 ## Ship approval checklist
 
-With `team.approvals.ship` listing a tester role, the tester approves the latest commit of the developer's pull request. The checks depend on the kind of pull request. Under the SDD layout, `/gin:ship` runs `gin-qa cases check` itself and stops on missing or stale cases, so the tester does not repeat it for that gate.
+With `team.approvals.ship` listing a tester role, the tester approves the latest commit of the developer's pull request. The checks depend on the kind of pull request. Under the SDD layout, `/gin:ship` runs `gin-qa cases check` itself and, with `project.qa_check` at its default `block`, stops on missing or stale cases, so the tester does not repeat it for that gate.
 
 ### Contract pull request
 

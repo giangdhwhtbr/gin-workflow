@@ -245,7 +245,7 @@ Các prompt dưới đây được dán nguyên văn nên giữ tiếng Anh.
 
 ## Checklist phê duyệt ship { #ship-approval-checklist }
 
-Khi `team.approvals.ship` liệt kê một role tester, tester duyệt commit mới nhất của pull request của developer. Các mục kiểm tra phụ thuộc loại pull request. Với bố cục SDD, `/gin:ship` tự chạy `gin-qa cases check` và dừng khi có case thiếu hoặc lỗi thời, nên tester không phải lặp lại bước đó cho gate này.
+Khi `team.approvals.ship` liệt kê một role tester, tester duyệt commit mới nhất của pull request của developer. Các mục kiểm tra phụ thuộc loại pull request. Với bố cục SDD, `/gin:ship` tự chạy `gin-qa cases check` và, khi `project.qa_check` ở mặc định `block`, dừng khi có case thiếu hoặc lỗi thời, nên tester không phải lặp lại bước đó cho gate này.
 
 ### Pull request contract
 

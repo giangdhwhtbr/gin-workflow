@@ -15,6 +15,7 @@ project:
   review: independent
   review_ledger: false
   parity_proof: "off"
+  qa_check: block
 
 verify:
   checks:
