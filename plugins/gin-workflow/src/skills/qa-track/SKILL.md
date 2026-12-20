@@ -1,6 +1,7 @@
 ---
 name: qa-track
 description: Use in /execute for a track routed to the `qa` provider role, to write or update gin-qa cases, automated tests, or e2e specs, validate them with gin-qa, and commit them like any track.
+user-invocable: false
 ---
 
 # QA track

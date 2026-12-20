@@ -1,6 +1,7 @@
 ---
 name: setup
 description: Use when a repository needs first-time gin-workflow configuration or explicitly requested setup maintenance.
+disable-model-invocation: true
 ---
 
 # Setup Skill

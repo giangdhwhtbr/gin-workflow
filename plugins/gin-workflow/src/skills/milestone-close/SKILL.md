@@ -1,6 +1,7 @@
 ---
 name: milestone-close
 description: Close a milestone in one guided run. Summarise it, move open epics to the next milestone with reasons, record the result, apply actions.
+disable-model-invocation: true
 ---
 
 # Milestone close

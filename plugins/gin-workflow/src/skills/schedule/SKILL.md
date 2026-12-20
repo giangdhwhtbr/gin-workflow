@@ -2,6 +2,7 @@
 name: schedule
 description: Queue open work an agent can finish alone and run it unattended in this session on Claude Code.
 effort: low
+disable-model-invocation: true
 ---
 
 # Schedule

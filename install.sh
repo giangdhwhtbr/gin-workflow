@@ -551,9 +551,11 @@ rewrite_file() {
   mv "$tmp" "$file"
 }
 
-# Drops the keys only Claude Code reads (skill `effort`, agent `model` and `effort`) from the
-# files this plugin installed, never from a shared directory's other files. $1 build root, $2
-# plugin source, $3 agent file prefix, $4.. renamed skills as "from:to".
+# Drops the keys only Claude Code reads (skill `effort`, `user-invocable` and
+# `disable-model-invocation`; agent `model` and `effort`) from the files this plugin installed,
+# never from a shared directory's other files, and removes the `gin` router skill, which only the
+# Claude Code build keeps. $1 build root, $2 plugin source, $3 agent file prefix, $4.. renamed
+# skills as "from:to".
 strip_claude_only_keys() {
   local root="$1" src="$2" prefix="$3" dir name id file pair
   shift 3
@@ -564,7 +566,11 @@ strip_claude_only_keys() {
     for pair in "$@"; do
       [ "${pair%%:*}" = "$name" ] && id="${pair#*:}"
     done
-    strip_frontmatter_keys "$root/skills/$id/SKILL.md" 'effort'
+    if [ "$name" = "gin" ]; then
+      rm -rf "$root/skills/gin"
+      continue
+    fi
+    strip_frontmatter_keys "$root/skills/$id/SKILL.md" 'effort' 'user-invocable' 'disable-model-invocation'
   done
   for file in "$src/agents"/*.md; do
     [ -e "$file" ] || continue

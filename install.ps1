@@ -322,9 +322,11 @@ function Copy-BundleDirectories {
     }
 }
 
-# Drops the keys only Claude Code reads (skill `effort`, agent `model` and `effort`) from the
-# files this plugin installed, never from a shared directory's other files. The agent prefix is
-# '<plugin>-' for OpenCode; RenamedSkills maps a source skill name to its installed id.
+# Drops the keys only Claude Code reads (skill `effort`, `user-invocable` and
+# `disable-model-invocation`; agent `model` and `effort`) from the files this plugin installed,
+# never from a shared directory's other files, and removes the `gin` router skill, which only the
+# Claude Code build keeps. The agent prefix is '<plugin>-' for OpenCode; RenamedSkills maps a
+# source skill name to its installed id.
 function Remove-ClaudeOnlyKeys {
     param(
         [Parameter(Mandatory)][string]$Root,
@@ -336,8 +338,13 @@ function Remove-ClaudeOnlyKeys {
     $skillsSource = Join-Path $Source 'skills'
     if (Test-Path -LiteralPath $skillsSource -PathType Container) {
         foreach ($skill in Get-ChildItem -LiteralPath $skillsSource -Directory) {
+            if ($skill.Name -eq 'gin') {
+                $routerSkill = Join-Path $Root 'skills/gin'
+                if (Test-Path -LiteralPath $routerSkill) { Remove-Item -LiteralPath $routerSkill -Recurse -Force }
+                continue
+            }
             $id = if ($RenamedSkills.ContainsKey($skill.Name)) { $RenamedSkills[$skill.Name] } else { $skill.Name }
-            $targets += , @((Join-Path $Root "skills/$id/SKILL.md"), 'effort')
+            $targets += , @((Join-Path $Root "skills/$id/SKILL.md"), 'effort|user-invocable|disable-model-invocation')
         }
     }
     $agentsSource = Join-Path $Source 'agents'

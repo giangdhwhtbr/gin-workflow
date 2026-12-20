@@ -1,6 +1,7 @@
 ---
 name: team-setup
 description: Set up or join gin team mode — members, roles, areas, approvals, generated conventions, hooks, and optional shared Beads.
+disable-model-invocation: true
 ---
 
 # Team Setup

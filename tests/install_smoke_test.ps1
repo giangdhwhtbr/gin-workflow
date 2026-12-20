@@ -67,6 +67,7 @@ try {
     $dryRunOutput = Invoke-Installer @{ Platform = 'codex'; DryRun = $true }
     Assert-Contains $dryRunOutput "would install gin launcher version $ReleaseVersion"
     Assert-Exists (Join-Path $Root 'plugins/gin-workflow/dist/codex/.codex-plugin/plugin.json')
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $Root 'plugins/gin-workflow/dist/codex/skills/gin'))) 'Codex bundle kept the gin router skill'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $TestHome '.local/bin/gin.cmd'))) 'Dry-run wrote the launcher shim'
     Assert-True (-not $dryRunOutput.Contains('gin-qa', [StringComparison]::Ordinal)) 'Default install processed gin-qa'
 
@@ -75,6 +76,7 @@ try {
     Assert-Contains $claudeDryRun 'Skipping the gin launcher: the Claude Code plugin runs gin from its bin/'
     Assert-True (-not $claudeDryRun.Contains('would install gin launcher', [StringComparison]::Ordinal)) 'A Claude-only install planned a launcher'
     Assert-Exists (Join-Path $Root 'plugins/gin-workflow/dist/claude-code/workflows/run-tracks.js')
+    Assert-Exists (Join-Path $Root 'plugins/gin-workflow/dist/claude-code/skills/gin/SKILL.md')
 
     $qaDryRun = Invoke-Installer @{ Platform = 'codex'; Plugin = 'gin-qa'; DryRun = $true }
     Assert-Contains $qaDryRun "would install gin-qa launcher version $ReleaseVersion"

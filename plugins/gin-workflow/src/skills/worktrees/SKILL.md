@@ -1,6 +1,7 @@
 ---
 name: worktrees
 description: Use before implementation to detect or create an isolated git worktree and, when tests run per track, verify a clean test baseline.
+user-invocable: false
 ---
 
 # Worktrees

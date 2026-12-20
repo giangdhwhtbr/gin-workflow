@@ -1,6 +1,7 @@
 ---
 name: explain
 description: Write interactive HTML pages explaining an SDD capability or change, or the legacy code of a capability in frozen workspace apps, with a short narrative.
+disable-model-invocation: true
 ---
 
 # Explain

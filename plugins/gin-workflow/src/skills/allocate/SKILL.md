@@ -1,6 +1,7 @@
 ---
 name: allocate
 description: Propose, assign, and create pre-discuss prep tasks (capture, mockup, spike, question) under roadmap epics, for one epic or a milestone.
+disable-model-invocation: true
 ---
 
 # Allocate

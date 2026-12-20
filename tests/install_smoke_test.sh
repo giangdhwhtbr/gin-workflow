@@ -150,6 +150,7 @@ assert_contains "$output_file" "would install gin launcher version $RELEASE_VERS
 assert_contains "$output_file" "would link gin launcher on PATH at"
 assert_not_contains "$output_file" "Skipping the gin launcher"
 
+assert_exists "plugins/gin-workflow/dist/claude-code/skills/gin/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/tech-doc/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/write-doc/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/roadmap/SKILL.md"
@@ -259,6 +260,7 @@ rm -rf "$empty_home"
 
 assert_exists "plugins/gin-workflow/dist/codex/.codex-plugin/plugin.json"
 assert_exists "plugins/gin-workflow/dist/codex/hooks/hooks.json"
+assert_not_exists "plugins/gin-workflow/dist/codex/skills/gin"
 assert_not_exists "plugins/gin-workflow/dist/codex/agents/solution-architect.md"
 assert_exists "plugins/gin-workflow/dist/codex/agents/developer.md"
 assert_not_exists "plugins/gin-workflow/dist/codex/agents/full-stack-developer.md"

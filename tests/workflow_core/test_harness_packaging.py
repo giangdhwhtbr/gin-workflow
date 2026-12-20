@@ -153,6 +153,14 @@ class HarnessPackagingTests(unittest.TestCase):
             with self.subTest(harness=harness):
                 self.assertFalse((self.dist / harness / "workflows").exists())
 
+    def test_the_router_skill_is_only_in_the_claude_code_bundle(self):
+        self.assertEqual(0, self.install.returncode, self.install.stderr)
+        self.assertTrue((self.dist / "claude-code/skills/gin/SKILL.md").is_file())
+        self.assertTrue((self.dist / "claude-code/skills/gin/plan-handover.md").is_file())
+        for harness in ("codex", "antigravity", "opencode", "copilot/gin"):
+            with self.subTest(harness=harness):
+                self.assertFalse((self.dist / harness / "skills/gin").exists())
+
     def test_removed_agents_are_gone_and_unreferenced(self):
         src = ROOT / "plugins/gin-workflow/src"
         for name in ("full-stack-developer", "codebase-mapper"):
@@ -285,6 +293,13 @@ class HarnessPackagingTests(unittest.TestCase):
         self.assertEqual("haiku", researcher.get("model"))
         self.assertEqual("low", researcher.get("effort"))
 
+    def test_claude_code_build_keeps_the_visibility_keys(self):
+        root = self.dist / "claude-code"
+        team = yaml.safe_load((root / "skills/team/SKILL.md").read_text(encoding="utf-8").split("---", 2)[1])
+        setup = yaml.safe_load((root / "skills/setup/SKILL.md").read_text(encoding="utf-8").split("---", 2)[1])
+        self.assertIs(False, team.get("user-invocable"))
+        self.assertIs(True, setup.get("disable-model-invocation"))
+
     def test_other_builds_hold_no_claude_only_keys(self):
         for build in ("codex", "antigravity", "opencode", "copilot/gin"):
             root = self.dist / build
@@ -294,6 +309,8 @@ class HarnessPackagingTests(unittest.TestCase):
             for path in skills:
                 frontmatter = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
                 self.assertNotIn("effort", frontmatter, path)
+                self.assertNotIn("user-invocable", frontmatter, path)
+                self.assertNotIn("disable-model-invocation", frontmatter, path)
             for path in agents:
                 frontmatter = yaml.safe_load(path.read_text(encoding="utf-8").split("---", 2)[1])
                 self.assertNotIn("model", frontmatter, path)

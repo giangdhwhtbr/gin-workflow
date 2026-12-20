@@ -1,6 +1,7 @@
 ---
 name: review-response
 description: Use when receiving review findings, to verify each technically and then fix, dispute, defer, or clarify it.
+user-invocable: false
 ---
 
 # Review Response

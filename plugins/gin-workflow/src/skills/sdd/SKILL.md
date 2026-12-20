@@ -1,6 +1,7 @@
 ---
 name: sdd
 description: Use in a lifecycle stage when `project.layout` is `sdd` — change folders, REQ-IDs, trace, spec review, archive.
+user-invocable: false
 ---
 
 # SDD Layout

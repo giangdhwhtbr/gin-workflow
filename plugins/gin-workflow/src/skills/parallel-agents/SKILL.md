@@ -1,6 +1,7 @@
 ---
 name: parallel-agents
 description: Use when several independent tasks or failures can be worked concurrently — one bounded agent per domain.
+user-invocable: false
 ---
 
 # Parallel Agents

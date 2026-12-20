@@ -1,6 +1,7 @@
 ---
 name: roadmap
 description: Turn the tech-doc set or a product brief into a confirmed roadmap file and dependent Beads epics, optionally under a dated milestone; reconcile both on re-run.
+disable-model-invocation: true
 ---
 
 # Roadmap

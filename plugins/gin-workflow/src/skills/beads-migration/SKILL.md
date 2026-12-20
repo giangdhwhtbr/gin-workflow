@@ -1,6 +1,7 @@
 ---
 name: beads-migration
 description: Move a repository's .beads directory into ~/gin-beads/<repo> and symlink it back.
+disable-model-invocation: true
 ---
 
 # Beads Migration

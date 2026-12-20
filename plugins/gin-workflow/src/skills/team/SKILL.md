@@ -1,6 +1,7 @@
 ---
 name: team
 description: Use in a lifecycle stage when `project.team.enabled` is true — member identity, PR-proven gates, track areas and owners, claims, Beads sync.
+user-invocable: false
 ---
 
 # Team Mode

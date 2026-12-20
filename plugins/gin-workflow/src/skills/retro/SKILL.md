@@ -1,6 +1,7 @@
 ---
 name: retro
 description: Record one member's retro on an open milestone (went well, slowed the work, change next) as a comment for the milestone close.
+disable-model-invocation: true
 ---
 
 # Retro

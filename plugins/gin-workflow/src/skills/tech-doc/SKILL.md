@@ -1,6 +1,7 @@
 ---
 name: tech-doc
 description: On /tech-doc only, write human-readable technical documentation (features, API, stack, integrations, architecture, structure, conventions, testing, concerns) from verified repository evidence.
+disable-model-invocation: true
 ---
 
 # Tech Doc Skill
