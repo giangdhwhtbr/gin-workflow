@@ -17,6 +17,7 @@ Epic `gin-workflow-cost-binding` (2026-11-26, spec `.planning/specs/2026-11-26-c
 - `gin state` is no longer read-only: a call that moves a session to another workflow or folder rewrites `.agent-workflow/runtime/events.jsonl` once, as every append does.
 - Every command run from a Claude Code session inherits the variable, the local pre-push hook included. Tests that read the last event of the log (`test_team_gates.py`, `test_hosts_gitea.py`, `test_hosts_codecommit.py`) failed there and not on CI. `tests/conftest.py` clears the variable for the whole pytest run; a test that needs it sets it with `mock.patch.dict`. A plain `python -m unittest` run does not load the conftest.
 - A tool started inside a Claude Code session, such as a gin-console backend, binds that session to every epic it polls with `gin state --workflow-id`. Such a caller must drop the variable from the environment it gives `gin`.
+- `gin stage <name> --workflow-id <id>` binds too (`stage_brief.py`, `bind=bool(workflow_id)`), while `gin prime --workflow-id <id>` reads with `bind=False`. A caller that takes an id from the user, such as the `gin` router skill, reads it with `gin prime` and `gin task show` first, so an unknown id or a refused track never becomes the folder's last workflow (`gin-workflow-one-entry.2` review F1, 2026-12-20).
 - Bindings are local to a machine, like the transcripts, so a team's cost is per member.
 - An older gin reads a log with the new event: the event schema accepts any non-empty type and readers select the types they know.
 

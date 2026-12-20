@@ -16,12 +16,13 @@ Epic `gin-workflow-stage-brief` (2026-11-30, spec `.planning/specs/2026-11-30-st
 - Tests outside `test_skill_routing.py` and `test_token_budget.py` pin skill wording (`test_role_aware_skills.py`, `test_assignments.py`); grep `tests/` for each phrase before moving it. `test_skill_routing.py::test_execute_excludes_prep_tasks` indexes `execute/SKILL.md` by line number, so a head change shifts it.
 - A brief can be measured without git or `setup init`: a temp directory with an empty `.agent-workflow/generated/effective-config.yaml` and a patched `workflow_core.lifecycle_cli.state_payload` (`_brief_chars` in `test_token_budget.py`). A real team brief renders from a `make_team_repo` repository after `configuration.resolve_effective_config(root, write=True)`.
 - `_src()` picks the CLI lib directory (`~/.local/lib/gin/<version>/`) whenever `templates/` exists there, so every directory `stage_brief` reads must be copied by the launcher blocks of both installers. `references/` was missing at first and `gin stage` crashed after `./install.sh`; the smoke test now runs the installed `gin stage progress`. An unreadable contract or fragment prints `Shared rules unavailable:` or `Mode rules unavailable:` in the brief and still exits 0.
+- Since epic `gin-workflow-one-entry` (2026-12-20) the `gin` router is a tenth stage (`STAGES`, `SECTIONS["gin"] = ("Handoff",)`, `PROJECT_KEYS["gin"] = ("team", "auto_execute")`, team fragment `templates/stage/gin.team.md`). `stage-contract.md` is in no stage chain: `budget.stage_chain` follows only links and `references/` paths, so a contract sentence costs characters in every brief instead. Measured 2026-12-20: execute solo brief 4,430 of 4,500, quick all modes 5,663 of 6,000; the next contract sentence overflows the solo cap.
 - Budget chains after the epic: discuss 7,658, plan 7,851, orchestrate 1,426, execute 6,006, ship 3,557, review 6,661, workflow 1,630, progress 2,763, quick 2,204.
 
 **References**
 - `plugins/gin-workflow/src/scripts/workflow_core/stage_brief.py`, `plugins/gin-workflow/src/templates/stage/`, `docs/reference/cli.md` (`gin stage`)
 - Tests: `tests/workflow_core/test_stage_brief.py`, `test_token_budget.py`, `tests/fixtures/stage_brief/moved.json`
-- Beads: `gin-workflow-stage-brief.3` to `.6`; related [skill-authoring-limits](skill-authoring-limits.md), [state-card](state-card.md)
+- Beads: `gin-workflow-stage-brief.3` to `.6`, `gin-workflow-one-entry.2`, `.3`; related [skill-authoring-limits](skill-authoring-limits.md), [state-card](state-card.md)
 
 **Scope**
 The nine stage skills, their fragments, and any new mode or stage rule.
