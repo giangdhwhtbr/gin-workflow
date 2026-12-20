@@ -53,39 +53,58 @@ Commit `.agent-workflow/config.yaml` to git.
 
 ## Feature workflow
 
-### Discuss
-```text
-/gin:discuss Add an export-to-csv button on the user list
-```
-Claude reads the existing code, asks clarifying questions one at a time, proposes approaches, and writes a specification to `.planning/specs/<date>-<topic>-design.md` (or `docs/changes/` in SDD mode). Confirm the design to pass the `requirement_confirmed` gate.
+Type `/gin` followed by what you want, and Claude takes the request through the stages:
 
-### Plan
 ```text
-/gin:plan export-csv-button
+/gin Add an export-to-csv button on the user list
 ```
-Claude breaks the confirmed spec into tracks in `.planning/plans/`, each with files, interfaces, and test-first steps. Approve the plan to pass the `plan_approved` gate. The plan stage then runs [`gin orchestrate`](reference/cli.md#gin-orchestrate), which creates an epic and the track tasks, creates the track worktrees when `project.worktree` asks for them, and passes the `orchestration_ready` gate.
 
-### Execute
-```text
-/gin:execute
-```
-Claude claims the next ready track, writes a failing test first, implements until the tests pass, and runs an independent review in the review ledger. After approval the track closes. Repeat `/gin:execute` until all tracks are done.
+Claude stops only where a person decides. You make three decisions: confirm the specification, approve the plan, and choose how to ship.
+
+1. Discuss: Claude reads the existing code, asks clarifying questions one at a time, and writes a specification to `.planning/specs/<date>-<topic>-design.md` (or `docs/changes/` in SDD mode). Your confirmation passes the `requirement_confirmed` gate.
+2. Plan: a subagent drafts the tracks in `.planning/plans/` in a fresh context, and Claude shows you the track summary. Your approval passes the `plan_approved` gate, and [`gin orchestrate`](reference/cli.md#gin-orchestrate) then creates the epic and the track tasks.
+3. Execute: Claude runs the ready tracks, each test first and independently reviewed.
+4. Ship: Claude offers four options: merge locally, push and open a pull request, keep the branch, or discard. See [`gin ship`](reference/cli.md#gin-ship) for what each one runs.
+
+By default `/gin` goes on into execution right after orchestration. To stop there and review first, set `project.auto_execute: false` ([configuration](reference/config.md)).
 
 Quality checks do not need a stage: `pre-commit` runs lint and typecheck, `pre-push` runs the tests (plus the build at `standard` and `strict`, and e2e at `strict`), and CI is the backstop (`gin hooks install`, see the [CLI reference](reference/cli.md#gin-hooks)).
 
-### Ship
-```text
-/gin:ship
-```
-Claude offers four options: merge locally, push and open a pull request, keep the branch, or discard. After your approval, `gin ship merge` integrates the work, removes the worktrees, and closes the epic (`shipped`). `gin ship pr` opens the pull request, and `gin ship close` cleans up and closes the epic after it merges. With `verify.run_at: push`, `merge` and `pr` run `gin evidence run`; otherwise the git hooks and CI run the tests. Steps: [`gin ship`](reference/cli.md#gin-ship).
+When `/gin` stops, its last line is `Next: /clear, then /gin`. Clear the session and type `/gin` to go on with a fresh context.
 
 ---
 
-## Shortcuts
+## Use cases
 
-- `/gin:workflow`: detects the current state and runs the next stage.
-- `/gin:quick <change>`: handles a small change (up to 5 files in one module by default) without specs or tasks.
-- `/gin:progress`: shows active, ready, and blocked tasks.
+### A new feature
+
+Type `/gin <request>`, as in the previous section. Claude sizes the request first and picks the path.
+
+### A small change
+
+Type the same `/gin <request>`. When the change is small enough, Claude hands it to `quick`, which implements and verifies it without a spec or tasks (by default up to 5 files in one module). A change that is too large for `quick` goes to discuss instead.
+
+### Continuing after a break
+
+Type `/gin` alone to continue the workflow of the current session, or `/gin <id>` to pick up an epic or workflow by its id. A bead that is not an epic is refused, and the answer names `/gin:execute <id>`.
+
+### A team member at a pull request gate
+
+In team mode, a spec or plan pull request ends the run with its URL. After it merges, type `/gin <url>`. Claude checks the pull request and records the gate. See [team mode](guides/team.md).
+
+---
+
+## Stage commands
+
+Each stage is also a command of its own, and each does one stage and stops.
+
+- `/gin:discuss <request>`: clarify the requirement and write the spec.
+- `/gin:plan <topic>`: turn the confirmed spec into tracks and approve them.
+- `/gin:execute`: run the ready tracks; with a bead id, run that one.
+- `/gin:ship`: merge, open a pull request, keep, or discard.
+- `/gin:quick <change>`: make a small change without a spec or tasks.
+- `/gin:workflow`: read the state and run the next stage.
+- `/gin:progress`: show active, ready, and blocked tasks.
 
 ---
 

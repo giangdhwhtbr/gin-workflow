@@ -54,6 +54,18 @@ Bắt đầu mỗi stage của vòng đời với một context nhỏ và liên 
 
 `/model`, `/clear`, `/compact`, và `/goal` là các lệnh của Claude Code. Hành vi của chúng đến từ Claude Code, không phải từ gin-workflow.
 
+## Chạy một workflow bằng /gin { #running-a-workflow-with-gin }
+
+`/gin` giữ cuộc trao đổi discuss trong session chính của bạn, vì các câu hỏi và câu trả lời là của bạn. Phần việc nặng được chuyển ra khỏi session đó.
+
+- Plan được một subagent soạn trong một context mới. Session của bạn chỉ nhận bản tóm tắt track và hỏi bạn duyệt.
+- Các track chạy trong workflow `gin:run-tracks`, chạy các track bên ngoài session của bạn. Xem mục kế tiếp.
+- Ở mỗi điểm dừng, `/gin` kết thúc bằng `Next: /clear, then /gin`. Chạy `/clear` rồi `/gin` để tiếp tục với context mới. Trạng thái nằm trên đĩa nên không mất gì.
+
+Claude Code hỏi bạn cho phép mỗi lần chạy workflow. Lời nhắc này là bình thường.
+
+Với `project.auto_execute: false`, `/gin` dừng khi orchestration xong, để bạn đọc plan và các track trước khi code thay đổi. Lần `/gin` sau bắt đầu ở execute và chạy nó. Thiết lập này được mô tả ở [cấu hình](../reference/config.md).
+
 ## Chạy execute như một workflow { #running-execute-as-a-workflow }
 
 Trên Claude Code, `/gin:execute` không kèm tham số chạy các track sẵn sàng mà không cần người trong một lần chạy workflow. Claude Code hỏi bạn cho phép lần chạy đó, và lời nhắc này là bình thường. Một lần chạy bị dừng hoặc bị từ chối không được tiếp tục: lần `/gin:execute` kế tiếp bắt đầu lại từ `gin execute prepare` và chọn lại các track đã claim. Các lệnh nằm ở [`gin execute`](../reference/cli.md#gin-execute).

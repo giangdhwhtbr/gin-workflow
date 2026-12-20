@@ -1,6 +1,6 @@
 # Skills reference
 
-Every skill is also a slash command: `/gin:<name>` (Claude Code) or the harness equivalent, `/gin-qa:<name>` for the QA add-on, `/gin-ba:<name>` for the BA add-on. In OpenCode, invoke a skill by id with `@<name>` (for example `@plan`; `learn` is `@gin-learn`, as for the other six generic skills, see [Troubleshooting](troubleshooting.md#opencode-does-not-show-the-gin-skills)); the lifecycle stages still run through the `gin` CLI. In GitHub Copilot CLI the skills register under their plain names (`setup`, `workflow`, `plan`, ...), as `copilot skill list` shows.
+Most skills are slash commands: `/gin:<name>` (Claude Code) or the harness equivalent, `/gin-qa:<name>` for the QA add-on, `/gin-ba:<name>` for the BA add-on. On Claude Code, the supporting skills of a stage are not in the `/` menu, and the setup and one-off skills run only when you type them. Other harnesses are unchanged. In OpenCode, invoke a skill by id with `@<name>` (for example `@plan`; `learn` is `@gin-learn`, as for the other six generic skills, see [Troubleshooting](troubleshooting.md#opencode-does-not-show-the-gin-skills)); the lifecycle stages still run through the `gin` CLI. In GitHub Copilot CLI the skills register under their plain names (`setup`, `workflow`, `plan`, ...), as `copilot skill list` shows.
 
 ## gin: lifecycle stages
 
@@ -28,7 +28,7 @@ Run these in order for a feature. `workflow` picks the next one for you.
 
 ## gin: supporting skills
 
-Stages load these when needed; you can also invoke them directly.
+Stages load these when needed. On Claude Code they are not in the `/` menu, so you do not invoke them yourself. `learn` is the exception and stays in the menu.
 
 | Skill | Purpose |
 |---|---|
@@ -36,12 +36,14 @@ Stages load these when needed; you can also invoke them directly.
 | `review-response` | Handle review findings: verify each, then fix, dispute, defer, or clarify it (in the ledger when it is on) |
 | `worktrees` | Detect or create an isolated git worktree and, with `run_at: track`, check a clean test baseline |
 | `parallel-agents` | Work several independent tasks concurrently, one bounded agent per domain |
-| `learn` | Capture durable decisions and lessons, and reconcile project knowledge at ship |
 | `sdd` | Stage rules for `artifacts.layout: sdd`: change folders, REQ-IDs, trace, spec review, archive ([guide](../guides/sdd.md)) |
 | `qa-track` | Rules for a track routed to the `qa` provider role: the matching gin-qa skill, gin-qa validation, and the commit |
 | `team` | Stage rules for team mode: identity, PR-proven gates, areas and owners, claims, Beads sync ([guide](../guides/team.md)) |
+| `learn` | Capture durable decisions and lessons, and reconcile project knowledge at ship |
 
 ## gin: setup and maintenance
+
+On Claude Code these run only when you type them, and Claude does not start them on its own. The same holds for `schedule` in the entry points table, and for `explain` and `tech-doc` in the documentation table.
 
 | Skill | Purpose |
 |---|---|

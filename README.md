@@ -82,14 +82,11 @@ gin-workflow works alone. Two add-ons install from the same clone:
 ## Quickstart
 
 ```text
-/gin:setup                         once per repository
-/gin:discuss <what you want>       confirm the design → spec
-/gin:plan <feature>                approve the plan → tracks, routes, worktree
-/gin:execute                       one track: test first, review, close
-/gin:ship                          merge, PR, keep, or discard
+/gin:setup                  once per repository
+/gin <what you want>        the request goes through the stages and stops where you decide
 ```
 
-`/gin:workflow` runs whichever stage comes next; `/gin:quick <change>` handles a small change; `/gin:progress` shows status. Codex uses `$gin:<skill>`.
+On Claude Code, `/gin` is the one command you need. The stage commands (`/gin:discuss`, `/gin:plan`, `/gin:execute`, `/gin:ship`, `/gin:quick`, `/gin:progress`) still exist; see [getting started](docs/getting-started.md). Other harnesses have no `/gin` and use the stage commands; Codex writes them as `$gin:<skill>`.
 
 ## Skills
 

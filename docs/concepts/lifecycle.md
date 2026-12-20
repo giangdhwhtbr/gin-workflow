@@ -15,6 +15,8 @@ Before the first stage, a repository needs `/setup` once ([Configuration](../ref
 
 Every `record` needs `--actor <id>`; in team mode the actor comes from `git config user.email`. One stage invocation does one stage and stops; it never starts the next one, except that `plan` runs `gin orchestrate` after you approve the plan. In team mode `/gin:orchestrate` stays a separate stage that runs the same command. `workflow` reads the state and runs the stage that comes next. Each feature uses its own `--workflow-id` (for example the spec's topic slug) so gates from different features do not mix; without one, `default-workflow` is used.
 
+On Claude Code, `/gin` is a router over these stages. It reads the state, invokes one stage after another, and changes no gate or evidence rule. It stops at a decision of yours, at a hold, at a track that needs a person, and in team mode at a pull request gate or at a step that stays with the member. The [Claude Code guide](../guides/claude-workflow.md#running-a-workflow-with-gin) covers its sessions.
+
 In a workspace, each plan track names its `Repo:` and `gin orchestrate` creates the worktree of that child repository under the parent's `.planning/worktrees/` ([workspace guide](../guides/workspace.md)).
 
 `gin state` evaluates the gates and routes to exactly one stage, or holds at `progress` with evidence and remedies when the work is blocked, a capability is disabled, or an approval is missing. It also holds when a gate is `unknown` because the task tracker or the event log cannot be read.

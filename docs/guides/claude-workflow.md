@@ -54,6 +54,18 @@ Start each lifecycle stage with a small, relevant context. A long session carrie
 
 `/model`, `/clear`, `/compact`, and `/goal` are Claude Code commands. Their behavior comes from Claude Code, not from gin-workflow.
 
+## Running a workflow with /gin
+
+`/gin` keeps the discuss conversation in your main session, because the questions and answers are yours. It moves the heavy work out of that session.
+
+- The plan is drafted by a subagent in a fresh context. Your session only receives the track summary and asks for your approval.
+- The tracks run in the `gin:run-tracks` workflow, which runs the tracks outside your session. See the next section.
+- At each stop, `/gin` ends with `Next: /clear, then /gin`. Run `/clear` and then `/gin` to continue with a fresh context. The state is on disk, so nothing is lost.
+
+Claude Code asks you to allow each workflow run. That prompt is expected.
+
+With `project.auto_execute: false`, `/gin` stops once orchestration is done, so you can read the plan and the tracks before any code changes. A later `/gin` then starts at execute and runs it. The setting is described in [configuration](../reference/config.md).
+
 ## Running execute as a workflow
 
 On Claude Code, `/gin:execute` with no argument runs the ready tracks that need no person in one workflow run. Claude Code asks you to allow the run, and that prompt is expected. A stopped or declined run is not resumed: the next `/gin:execute` starts from `gin execute prepare` and selects the claimed tracks again. The commands are in [`gin execute`](../reference/cli.md#gin-execute).

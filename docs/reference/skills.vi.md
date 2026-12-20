@@ -1,6 +1,6 @@
 # Tham chiếu skill
 
-Mỗi skill cũng là một slash command: `/gin:<name>` (Claude Code) hoặc tương đương của harness, `/gin-qa:<name>` cho add-on QA, `/gin-ba:<name>` cho add-on BA. Trong OpenCode, gọi một skill theo id bằng `@<name>` (ví dụ `@plan`; `learn` là `@gin-learn`, như sáu skill chung khác, xem [Xử lý sự cố](troubleshooting.md#opencode-does-not-show-the-gin-skills)); các stage của lifecycle vẫn chạy qua CLI `gin`. Trong GitHub Copilot CLI, các skill được đăng ký dưới tên thuần (`setup`, `workflow`, `plan`, ...), như `copilot skill list` hiển thị.
+Hầu hết skill là slash command: `/gin:<name>` (Claude Code) hoặc tương đương của harness, `/gin-qa:<name>` cho add-on QA, `/gin-ba:<name>` cho add-on BA. Trên Claude Code, các skill hỗ trợ của một stage không có trong menu `/`, còn các skill setup và skill dùng một lần chỉ chạy khi bạn tự gõ. Các harness khác không đổi. Trong OpenCode, gọi một skill theo id bằng `@<name>` (ví dụ `@plan`; `learn` là `@gin-learn`, như sáu skill chung khác, xem [Xử lý sự cố](troubleshooting.md#opencode-does-not-show-the-gin-skills)); các stage của lifecycle vẫn chạy qua CLI `gin`. Trong GitHub Copilot CLI, các skill được đăng ký dưới tên thuần (`setup`, `workflow`, `plan`, ...), như `copilot skill list` hiển thị.
 
 ## gin: các stage của lifecycle { #gin-lifecycle-stages }
 
@@ -28,7 +28,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 
 ## gin: các skill hỗ trợ { #gin-supporting-skills }
 
-Các stage nạp những skill này khi cần; bạn cũng có thể gọi trực tiếp.
+Các stage nạp những skill này khi cần. Trên Claude Code chúng không có trong menu `/`, nên bạn không tự gọi chúng. `learn` là ngoại lệ và vẫn nằm trong menu.
 
 | Skill | Mục đích |
 |---|---|
@@ -36,12 +36,14 @@ Các stage nạp những skill này khi cần; bạn cũng có thể gọi trự
 | `review-response` | Xử lý các phát hiện của review: kiểm chứng từng cái, rồi sửa, phản biện, hoãn hoặc làm rõ (trong ledger khi ledger bật) |
 | `worktrees` | Phát hiện hoặc tạo một git worktree cô lập và, với `run_at: track`, kiểm tra baseline test sạch |
 | `parallel-agents` | Làm nhiều task độc lập đồng thời, mỗi domain một agent có phạm vi rõ |
-| `learn` | Ghi lại các quyết định và bài học lâu dài, và đối chiếu tri thức dự án khi ship |
 | `sdd` | Quy tắc stage cho `artifacts.layout: sdd`: change folder, REQ-ID, trace, spec review, archive ([hướng dẫn](../guides/sdd.md)) |
 | `qa-track` | Quy tắc cho track được route tới provider role `qa`: skill gin-qa phù hợp, kiểm tra bằng gin-qa, và commit |
 | `team` | Quy tắc stage cho chế độ nhóm: danh tính, cổng được chứng minh bằng PR, khu vực và owner, claim, đồng bộ Beads ([hướng dẫn](../guides/team.md)) |
+| `learn` | Ghi lại các quyết định và bài học lâu dài, và đối chiếu tri thức dự án khi ship |
 
 ## gin: setup và bảo trì { #gin-setup-and-maintenance }
+
+Trên Claude Code, các skill này chỉ chạy khi bạn tự gõ, và Claude không tự khởi động chúng. Điều này cũng đúng với `schedule` ở bảng điểm vào, và với `explain` và `tech-doc` ở bảng tài liệu.
 
 | Skill | Mục đích |
 |---|---|
