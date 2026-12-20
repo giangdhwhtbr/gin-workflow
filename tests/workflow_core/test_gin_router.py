@@ -43,6 +43,16 @@ class RouterSkillTests(unittest.TestCase):
         commands = re.findall(r"gin state\b[^`\n]*", text)
         self.assertEqual([], [command for command in commands if "--workflow-id" not in command])
 
+    def test_router_reads_a_one_word_id_before_binding_it(self):
+        # requirements 3 and 4: `gin stage --workflow-id` binds the session, so an unknown id or a refused
+        # track would become the workflow of the next bare `/gin`
+        text = read(ROUTER)
+        bind = text.index("gin stage gin --workflow-id <id>")
+        for read_only in ("gin task show <id> --json", "gin prime --workflow-id <id>"):
+            with self.subTest(command=read_only):
+                self.assertIn(read_only, text)
+                self.assertLess(text.index(read_only), bind)
+
     def test_router_stops_and_hands_off(self):
         # requirements 3, 7, and 11
         self.assert_holds(read(ROUTER), ("`Next: /clear, then /gin`", "`Next: /clear`", "auto_execute=false",

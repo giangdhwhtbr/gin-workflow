@@ -15,13 +15,12 @@ Take one request through the stages: invoke each stage's skill in turn, and stop
 
 ## Arguments
 Check the arguments in this order.
-1. None: continue the workflow of the brief with the loop. When the brief shows `Workflow: none bound`, ask what to build.
+1. None: continue the workflow of the brief with the loop. When the brief shows `Workflow: none bound`, ask what to build; the answer is a new request (item 4).
 2. A pull request URL: the proof of a team gate; the brief's team rules say what to do. Without team rules in the brief, report that the URL is of no use here and stop.
-3. One word: an id. Run `gin stage gin --workflow-id <id>` and `gin task show <id> --json`.
+3. One word: an id. Read it first with `gin task show <id> --json` and `gin prime --workflow-id <id>` (its `Gates:` line). Neither binds the session; `gin stage gin --workflow-id <id>` does, and a bound id becomes the workflow of the next bare `/gin`, so run it only for an id you keep.
    - A bead that is not an epic: refuse it and name `/gin:execute <id>`.
    - No bead and every gate `unmet`: report that no workflow, epic, or bead has the id, start nothing, and stop.
-   - A roadmap epic (label `roadmap`) with `requirement_confirmed` unmet: invoke the `discuss` skill with the id.
-   - Otherwise continue from the state of the new brief with the loop.
+   - Otherwise run `gin stage gin --workflow-id <id>`. A roadmap epic (label `roadmap`) with `requirement_confirmed` unmet: invoke the `discuss` skill with the id. Any other: continue from the state of the new brief with the loop.
 4. More words: a new request.
    1. When the brief shows a workflow that is not complete, name its id in one line, then go on with the new request.
    2. Give the request to `gin:agent-researcher` to estimate the changed files and the source modules they touch (a module's tests and docs count as that module). Then run `gin quick-check --changed-files N --modules M --format json`:
