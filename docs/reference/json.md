@@ -38,6 +38,7 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `project.review_ledger` | boolean | True when the review ledger is on. |
 | `project.parity_proof` | string | Whether an unproven parity stops `gin ship`: `off`, `warn`, or `block`. |
 | `project.qa_check` | string | Whether a failed QA case check stops `gin ship`: `off`, `warn`, or `block`. |
+| `project.auto_execute` | boolean | True when `/gin` starts execution right after orchestration. |
 | `project.max_cycles` | integer | The most review cycles a track gets. |
 | `project.run_at` | string | Where verification runs: `track`, `push`, or `host`. |
 | `project.quick_max_files` | integer | The most files a `/quick` change may touch. |

@@ -105,6 +105,24 @@ class TestQaCheck(unittest.TestCase):
                 validate_portable_config({"schema_version": "2.11", "project": {"qa_check": value}})
 
 
+class TestAutoExecute(unittest.TestCase):
+    def test_auto_execute_defaults_to_true(self):
+        self.assertIs(True, project_settings({}).auto_execute)
+        self.assertIs(True, project_settings({"project": {}}).to_dict()["auto_execute"])
+
+    def test_auto_execute_accepts_true_and_false(self):
+        for value in (True, False):
+            with self.subTest(value=value):
+                config = {"schema_version": "2.11", "project": {"auto_execute": value}}
+                validate_portable_config(config)
+                self.assertIs(value, project_settings(config).auto_execute)
+
+    def test_auto_execute_rejects_a_non_bool(self):
+        for value in ("yes", 1):
+            with self.subTest(value=value), self.assertRaises(ConfigValidationError):
+                validate_portable_config({"schema_version": "2.11", "project": {"auto_execute": value}})
+
+
 class TestPresets(unittest.TestCase):
     def test_single_provider_frontend_standard(self):
         assignments = preset_assignments(stage="brownfield", shape="frontend", rigor="standard",

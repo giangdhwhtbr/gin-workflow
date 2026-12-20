@@ -16,6 +16,7 @@ project:
   review_ledger: false
   parity_proof: "off"
   qa_check: block
+  auto_execute: true
 
 verify:
   checks:
