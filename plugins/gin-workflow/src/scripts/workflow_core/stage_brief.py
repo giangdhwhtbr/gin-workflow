@@ -30,6 +30,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "workflow": ("State and gates", "Handoff"),
     "progress": ("State and gates", "Handoff"),
     "quick": _ALL,
+    "gin": ("Handoff",),
 }
 PROJECT_KEYS: dict[str, tuple[str, ...]] = {
     "discuss": ("max_questions", "layout", "spec_review", "team"),
@@ -41,6 +42,7 @@ PROJECT_KEYS: dict[str, tuple[str, ...]] = {
     "workflow": (),
     "progress": ("layout", "review_ledger", "team"),
     "quick": ("layout", "run_at", "rigor", "quick_max_files", "team"),
+    "gin": ("team", "auto_execute"),
 }
 
 

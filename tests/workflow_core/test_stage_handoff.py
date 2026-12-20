@@ -28,6 +28,11 @@ class StageHandoffTests(unittest.TestCase):
         self.assertIn("once the stage has recorded its gate, if it records one", text)
         self.assertIn("waits for the user's review, confirmation, or answer is not the last message and ends without it", text)
 
+    def test_the_contract_sends_a_stage_back_to_the_router(self):
+        # requirement 7: a stage invoked by `/gin` returns to the router instead of ending with its handoff line
+        self.assertIn("Invoked by the `gin` skill, a stage prints no `Next:` line and returns to it.",
+                      read("references/stage-contract.md"))
+
     def test_every_stage_brief_carries_the_handoff_rule(self):
         for stage, headings in stage_brief.SECTIONS.items():
             with self.subTest(stage=stage):

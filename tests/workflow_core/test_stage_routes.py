@@ -14,7 +14,7 @@ from workflow_core.catalog import DEFAULT_CATALOGS  # noqa: E402
 
 EFFORTS = {
     "orchestrate": "low", "ship": "low", "progress": "low",
-    "execute": "medium", "quick": "medium", "workflow": "medium",
+    "execute": "medium", "quick": "medium", "workflow": "medium", "gin": "medium",
     "discuss": "high", "plan": "high", "review": "high",
 }
 # Model aliases Claude Code accepts: https://code.claude.com/docs/en/model-config

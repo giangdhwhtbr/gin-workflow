@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-STAGES = ("discuss", "plan", "orchestrate", "execute", "ship", "review", "workflow", "progress", "quick")
+STAGES = ("discuss", "plan", "orchestrate", "execute", "ship", "review", "workflow", "progress", "quick", "gin")
 
 _REFERENCE = re.compile(r"(?<![\w.-])((?:\.\./)*references/[\w./-]+\.md)")
 _LINK = re.compile(r"\]\((?:file://)?([^)\s#]+\.md)\)")

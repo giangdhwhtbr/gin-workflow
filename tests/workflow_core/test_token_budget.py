@@ -260,10 +260,10 @@ def _brief_chars(**modes) -> dict[str, int]:
 
 class TestBriefCaps(unittest.TestCase):
     """Caps of the brief `gin stage <name>` prints, set on 2026-12-01 from the measured text: the largest brief rounded
-    up to the next 500 characters, plus 500.
+    up to the next 500 characters, plus 500. Measured on 2026-12-20:
 
-    Solo (harness `claude`): largest 3,797 characters (execute), cap 4,500.
-    Every mode on (team, workspace, SDD, review ledger, harness `claude`): largest 5,408 characters (quick), cap 6,000."""
+    Solo (harness `claude`): largest 4,430 characters (execute), cap 4,500.
+    Every mode on (team, workspace, SDD, review ledger, harness `claude`): largest 5,663 characters (quick), cap 6,000."""
 
     SOLO_CAP = 4_500
     ALL_MODES_CAP = 6_000

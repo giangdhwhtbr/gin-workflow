@@ -78,7 +78,7 @@ Exit codes: 0 when the decision is `route`; 1 when the workflow is held or block
 gin stage <name> [--workflow-id ID] [--repository PATH]
 ```
 
-Prints the brief of one lifecycle stage as text. `<name>` is `discuss`, `plan`, `orchestrate`, `execute`, `ship`, `review`, `workflow`, `progress`, or `quick`. Each stage skill inlines the command as its first line, so the model reads the brief before the skill.
+Prints the brief of one lifecycle stage as text. `<name>` is `discuss`, `plan`, `orchestrate`, `execute`, `ship`, `review`, `workflow`, `progress`, `quick`, or `gin`. The `gin` brief is the router's, with the project values `team` and `auto_execute`. Each stage skill inlines the command as its first line, so the model reads the brief before the skill.
 
 The brief has four parts, in this order:
 

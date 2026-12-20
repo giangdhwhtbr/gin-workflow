@@ -152,6 +152,21 @@ class BriefTests(StageCase):
         self.assertRegex(out, r"(?m)^Project: layout=legacy, worktree=\w+, team=off$")
         self.assertNotIn("\nProject:", self.brief("workflow"))
 
+    def test_the_router_brief_shows_team_and_auto_execute(self):
+        # US-5: the router stops after orchestration when `project.auto_execute` is false
+        self.init()
+        out = self.brief("gin")
+        self.assertRegex(out, r"(?m)^Project: team=off, auto_execute=true$")
+        self.assertEqual(["Handoff"], headings(out, "###"))
+        config = self.root / ".agent-workflow/config.yaml"
+        config.write_text(config.read_text(encoding="utf-8") + "project:\n  auto_execute: false\n", encoding="utf-8")
+        self.assertRegex(self.brief("gin"), r"(?m)^Project: team=off, auto_execute=false$")
+
+    def test_the_router_brief_names_the_bound_workflow(self):
+        # US-3: `/gin` alone continues the workflow its brief shows
+        self.init()
+        self.assertIn("Workflow: wf-1 (flag)\n", self.brief("gin", "--workflow-id", "wf-1"))
+
     def test_the_state_lines_name_workflow_gates_and_harness(self):
         self.init()
         out = self.brief("execute", "--workflow-id", "wf-1")
