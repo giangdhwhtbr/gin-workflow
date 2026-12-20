@@ -11,6 +11,7 @@ from workflow_core.budget import stage_chain
 SRC = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src"
 ROUTER = SRC / "skills/gin/SKILL.md"
 HANDOVER = SRC / "skills/gin/plan-handover.md"
+TEAM = SRC / "templates/stage/gin.team.md"
 RECORD = "gin record plan-approved --evidence <plan-path> --actor <user-id> --workflow-id <id>"
 ORCHESTRATE = "gin orchestrate --plan <path> --workflow-id <id> --actor <id>"
 
@@ -72,6 +73,20 @@ class RouterSkillTests(unittest.TestCase):
         self.assertLessEqual(len(read(ROUTER)), 6_000)
         self.assertLessEqual(len(read(HANDOVER)), 3_000)
         self.assertNotIn(HANDOVER.resolve(), stage_chain(SRC, "gin"))
+
+    def test_team_rules_name_the_gate_commands(self):
+        # requirements 13, 14
+        RouterSkillTests.assert_holds(self, read(TEAM), (
+            "gin team pending --workflow-id <id> --format json",
+            "gin team check --gate <gate> <url> --workflow-id <id>", "/gin <url>", "`team` skill"))
+
+    def test_team_rules_name_the_member_steps(self):
+        # requirement 15
+        RouterSkillTests.assert_holds(self, read(TEAM), (
+            "gin team claim <bead>", "/gin:plan", "/gin:ship", "gin team check-plan <path>"))
+
+    def test_team_rules_stay_small(self):
+        self.assertLessEqual(len(read(TEAM)), 2_200)
 
 
 if __name__ == "__main__":

@@ -360,6 +360,16 @@ class InventoryTests(StageCase):
             with self.subTest(stage=name):
                 self.assertIn("`team` skill", self.brief_with(name, "team"))
 
+    def test_the_router_brief_adds_team_rules_only_in_team_mode(self):
+        # US-6
+        self.init()
+        team = self.brief_with("gin", "team")
+        self.assertIn("## Mode rules: team", team)
+        self.assertIn("gin team pending", team)
+        solo = self.brief("gin")
+        self.assertNotIn("## Mode rules: team", solo)
+        self.assertNotIn("gin team pending", solo)
+
 
 class CallCountTests(StageCase):
     EPIC = "ep-1"
