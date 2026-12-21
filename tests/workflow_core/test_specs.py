@@ -179,6 +179,15 @@ class TestRepositoryCommands(unittest.TestCase):
              "docs/changes/ep-1-lockout/03-design.md:4: `docs/assets/mockup/` is not tracked by git; commit it"],
             specs.lint_change(self.root, self.cfg, change))
 
+    def test_lint_change_ignores_backticked_words_that_name_an_untracked_folder(self):
+        write(self.root, "qa/cases/login.md", "# Login\n")
+        change = make_change(self.root)
+        write(self.root, "docs/changes/ep-1-lockout/04-plan.md",
+              "# Plan\n\n- **Provider role**: `qa`\n- Cases: `qa/cases/login.md`\n")
+        self.assertEqual(
+            ["docs/changes/ep-1-lockout/04-plan.md:4: `qa/cases/login.md` is not tracked by git; commit it"],
+            specs.lint_change(self.root, self.cfg, change))
+
     def test_lint_flags_dated_asset_folder_without_description(self):
         write(self.root, "docs/specs/auth/assets/2026-05-11/legacy/login.png", "png")
         write(self.root, "docs/specs/reports/assets/2026-12-01/filter.png", "png")  # capability without spec.md

@@ -991,6 +991,7 @@ _LINE_SUFFIX = re.compile(r":\d+(?:-\d+)?$")
 def _untracked_citations(root: Path, change: Path) -> list[str]:
     """Repository paths cited in backticks that exist on disk but git does not track, so a clone loses them.
 
+    A token counts as a path only when it holds `/` or `.`, so a bare word such as a provider role `qa` is not one.
     Missing paths (planned files), paths outside the repository, and the change folder itself are skipped."""
     listed = _git(root, "ls-files", "-z", "--others", "--exclude-standard")
     if listed.returncode != 0:
@@ -1001,7 +1002,10 @@ def _untracked_citations(root: Path, change: Path) -> list[str]:
     for doc in sorted(change.rglob("*.md")):
         for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
             for cited in _CITED.findall(line):
-                rel = posixpath.normpath(_LINE_SUFFIX.sub("", cited))
+                path = _LINE_SUFFIX.sub("", cited)
+                if "/" not in path and "." not in path:
+                    continue
+                rel = posixpath.normpath(path)
                 # os.path.exists, not Path.exists: a token too long for a file name is simply not a path.
                 if rel == "." or rel.startswith(("/", "..")) or not os.path.exists(root / rel):
                     continue
