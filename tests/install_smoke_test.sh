@@ -160,14 +160,14 @@ assert_exists "plugins/gin-workflow/dist/claude-code/agents/developer.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/workflows/run-tracks.js"
 assert_not_exists "plugins/gin-workflow/dist/claude-code/agents/full-stack-developer.md"
 assert_not_exists "plugins/gin-workflow/dist/claude-code/agents/codebase-mapper.md"
-assert_exists "plugins/gin-workflow/dist/claude-code/agents/qa-agent.md"
+assert_not_exists "plugins/gin-workflow/dist/claude-code/agents/qa-agent.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/agents/docs-writer.md"
 assert_not_exists "plugins/gin-workflow/dist/claude-code/agents/bead-worker.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/debugging/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/debugging/find-polluter.sh"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/review-response/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/worktrees/SKILL.md"
-assert_exists "plugins/gin-workflow/dist/claude-code/skills/parallel-agents/SKILL.md"
+assert_not_exists "plugins/gin-workflow/dist/claude-code/skills/parallel-agents"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/learn/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/skills/review/SKILL.md"
 assert_exists "plugins/gin-workflow/dist/claude-code/scripts/gin"
@@ -265,7 +265,8 @@ assert_not_exists "plugins/gin-workflow/dist/codex/agents/solution-architect.md"
 assert_exists "plugins/gin-workflow/dist/codex/agents/developer.md"
 assert_not_exists "plugins/gin-workflow/dist/codex/agents/full-stack-developer.md"
 assert_not_exists "plugins/gin-workflow/dist/codex/agents/codebase-mapper.md"
-assert_exists "plugins/gin-workflow/dist/codex/agents/qa-agent.md"
+assert_not_exists "plugins/gin-workflow/dist/codex/agents/qa-agent.md"
+assert_not_exists "plugins/gin-workflow/dist/codex/skills/parallel-agents"
 assert_exists "plugins/gin-workflow/dist/codex/agents/docs-writer.md"
 assert_not_exists "plugins/gin-workflow/dist/codex/agents/bead-worker.md"
 assert_exists "plugins/gin-workflow/dist/codex/skills/review/SKILL.md"
@@ -430,7 +431,7 @@ HOME="$MOCK_HOME" ./install.sh --platform opencode >/dev/null
 assert_exists "$MOCK_HOME/.config/opencode/skills/gin/skills/setup/SKILL.md"
 assert_exists "$MOCK_HOME/.config/opencode/skills/gin/skills/tech-doc/SKILL.md"
 # OpenCode selects a skill by its bare directory id, so gin's generic names get a gin- prefix.
-for skill in learn sdd team worktrees debugging review-response parallel-agents; do
+for skill in learn sdd team worktrees debugging review-response; do
   assert_contains "$MOCK_HOME/.config/opencode/skills/gin/skills/gin-$skill/SKILL.md" "name: gin-$skill"
   assert_not_exists "$MOCK_HOME/.config/opencode/skills/gin/skills/$skill"
 done
@@ -510,12 +511,22 @@ report_project="$MOCK_HOME/report-project"
 mkdir -p "$report_project/.claude/skills/report" "$report_project/.codex/skills/report"
 printf '%s\n' '---' 'name: report' 'description: Report AI usage per bead or epic' '---' > "$report_project/.claude/skills/report/SKILL.md"
 printf '%s\n' '---' 'name: report' 'description: Write an offline HTML report of the test cases' '---' > "$report_project/.codex/skills/report/SKILL.md"
+# parallel-agents and qa-agent were retired: a project install removes gin's copies and keeps a project's own.
+mkdir -p "$report_project/.claude/skills/parallel-agents" "$report_project/.claude/agents" "$report_project/.codex/skills/parallel-agents" "$report_project/.codex/agents"
+printf '%s\n' '---' 'name: parallel-agents' 'description: one bounded agent per domain' '---' > "$report_project/.claude/skills/parallel-agents/SKILL.md"
+printf '%s\n' '---' 'name: qa-agent' 'description: Verifies assigned Beads work against criteria' '---' > "$report_project/.claude/agents/qa-agent.md"
+printf '%s\n' '---' 'name: parallel-agents' 'description: my own skill' '---' > "$report_project/.codex/skills/parallel-agents/SKILL.md"
+printf '%s\n' '---' 'name: qa-agent' 'description: my own agent' '---' > "$report_project/.codex/agents/qa-agent.md"
 HOME="$MOCK_HOME" ./install.sh --platform claude --project "$report_project" >/dev/null
+assert_not_exists "$report_project/.claude/skills/parallel-agents"
+assert_not_exists "$report_project/.claude/agents/qa-agent.md"
 assert_exists "$report_project/.claude/bin/gin"
 assert_contains "$report_project/.claude/hooks/hooks.json" '${CLAUDE_PROJECT_DIR}/.claude/bin/gin'
 assert_not_contains "$report_project/.claude/hooks/hooks.json" 'CLAUDE_PLUGIN_ROOT'
 HOME="$MOCK_HOME" ./install.sh --platform codex --project "$report_project" >/dev/null
 assert_not_exists "$report_project/.claude/skills/report"
+assert_contains "$report_project/.codex/skills/parallel-agents/SKILL.md" "my own skill"
+assert_contains "$report_project/.codex/agents/qa-agent.md" "my own agent"
 assert_contains "$report_project/.codex/skills/report/SKILL.md" "offline HTML report"
 
 HOME="$MOCK_HOME" ./install.sh --platform both --plugin gin-qa >"$output_file" 2>&1

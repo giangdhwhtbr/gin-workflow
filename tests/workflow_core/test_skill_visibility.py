@@ -13,7 +13,7 @@ from workflow_core.budget import STAGES
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "plugins/gin-workflow/src/skills"
 
-HELPERS = ("debugging", "parallel-agents", "worktrees", "review-response", "sdd", "team", "qa-track")
+HELPERS = ("debugging", "worktrees", "review-response", "sdd", "team", "qa-track")
 TYPED_ONLY = (
     "setup",
     "team-setup",

@@ -10,7 +10,7 @@ from workflow_core.budget import STAGES, description_chars, stage_chain, stage_c
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "plugins/gin-workflow/src"
-SHARED_SKILLS = ("learn", "sdd", "team", "worktrees", "debugging", "review-response", "parallel-agents", "qa-track")
+SHARED_SKILLS = ("learn", "sdd", "team", "worktrees", "debugging", "review-response", "qa-track")
 BANNED = ("ContextManifest", "ArtifactRegistry", "ApprovalDecision", "load_effective_config")
 
 

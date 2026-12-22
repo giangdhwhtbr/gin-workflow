@@ -35,7 +35,6 @@ Các stage nạp những skill này khi cần. Trên Claude Code chúng không c
 | `debugging` | Tìm nguyên nhân gốc của lỗi, test thất bại hoặc build thất bại trước khi sửa |
 | `review-response` | Xử lý các phát hiện của review: kiểm chứng từng cái, rồi sửa, phản biện, hoãn hoặc làm rõ (trong ledger khi ledger bật) |
 | `worktrees` | Phát hiện hoặc tạo một git worktree cô lập và, với `run_at: track`, kiểm tra baseline test sạch |
-| `parallel-agents` | Làm nhiều task độc lập đồng thời, mỗi domain một agent có phạm vi rõ |
 | `sdd` | Quy tắc stage cho `artifacts.layout: sdd`: change folder, REQ-ID, trace, spec review, archive ([hướng dẫn](../guides/sdd.md)) |
 | `qa-track` | Quy tắc cho track được route tới provider role `qa`: skill gin-qa phù hợp, kiểm tra bằng gin-qa, và commit |
 | `team` | Quy tắc stage cho chế độ nhóm: danh tính, cổng được chứng minh bằng PR, khu vực và owner, claim, đồng bộ Beads ([hướng dẫn](../guides/team.md)) |

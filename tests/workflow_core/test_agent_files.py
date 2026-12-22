@@ -55,6 +55,10 @@ class AgentFilesTests(unittest.TestCase):
             (agents_dir / "solution-architect.md").exists(),
             "solution-architect.md should not exist under plugins/gin-workflow/src/agents/",
         )
+        self.assertFalse(
+            (agents_dir / "qa-agent.md").exists(),
+            "qa-agent.md should not exist under plugins/gin-workflow/src/agents/",
+        )
 
     def test_source_agents_list_claude_code_tool_names(self):
         agents = sorted(ROOT.glob("plugins/*/src/agents/*.md"))

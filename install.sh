@@ -651,7 +651,7 @@ install_opencode_bundle() {
   local -a renamed=() skipped=()
   local skill pair from to
   if [ "$plugin_name" = gin ]; then
-    for skill in learn sdd team worktrees debugging review-response parallel-agents; do
+    for skill in learn sdd team worktrees debugging review-response; do
       if [ -d "$src/skills/$skill" ]; then
         renamed+=("$skill:gin-$skill")
       fi
@@ -895,6 +895,13 @@ remove_legacy_project_install() {
     for skill in gin-knowledge gin-sdd gin-team gin-worktrees gin-debugging gin-review-response gin-parallel-agents; do
       rm -rf "$root/skills/$skill"
     done
+    # parallel-agents and qa-agent were retired; a text check keeps a project's own files.
+    if [ -f "$root/skills/parallel-agents/SKILL.md" ] && grep -q "one bounded agent per domain" "$root/skills/parallel-agents/SKILL.md"; then
+      rm -rf "$root/skills/parallel-agents"
+    fi
+    if [ -f "$root/agents/qa-agent.md" ] && grep -q "Verifies assigned Beads work" "$root/agents/qa-agent.md"; then
+      rm -f "$root/agents/qa-agent.md"
+    fi
   done
 }
 

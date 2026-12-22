@@ -35,7 +35,6 @@ Stages load these when needed. On Claude Code they are not in the `/` menu, so y
 | `debugging` | Find the root cause of a bug, test failure, or build failure before fixing it |
 | `review-response` | Handle review findings: verify each, then fix, dispute, defer, or clarify it (in the ledger when it is on) |
 | `worktrees` | Detect or create an isolated git worktree and, with `run_at: track`, check a clean test baseline |
-| `parallel-agents` | Work several independent tasks concurrently, one bounded agent per domain |
 | `sdd` | Stage rules for `artifacts.layout: sdd`: change folders, REQ-IDs, trace, spec review, archive ([guide](../guides/sdd.md)) |
 | `qa-track` | Rules for a track routed to the `qa` provider role: the matching gin-qa skill, gin-qa validation, and the commit |
 | `team` | Stage rules for team mode: identity, PR-proven gates, areas and owners, claims, Beads sync ([guide](../guides/team.md)) |

@@ -66,7 +66,7 @@ codex plugin marketplace add giangdhwhtbr/gin-workflow --ref master
 codex plugin add gin@gin-workflow-marketplace
 ```
 
-Antigravity has no git-based install; use the installer above. OpenCode has no plugin marketplace either; the installer writes the skill bundle to `~/.config/opencode/skills/gin`, where OpenCode discovers it automatically. In OpenCode, invoke a skill with `@<skill>` (for example `@setup` or `@workflow`); the lifecycle stages still run through the `gin` CLI. Seven generic skills carry a `gin-` prefix in OpenCode (`@gin-learn`, `@gin-sdd`, `@gin-team`, `@gin-worktrees`, `@gin-debugging`, `@gin-review-response`, `@gin-parallel-agents`), so generic names do not shadow OpenCode's built-ins.
+Antigravity has no git-based install; use the installer above. OpenCode has no plugin marketplace either; the installer writes the skill bundle to `~/.config/opencode/skills/gin`, where OpenCode discovers it automatically. In OpenCode, invoke a skill with `@<skill>` (for example `@setup` or `@workflow`); the lifecycle stages still run through the `gin` CLI. Six generic skills carry a `gin-` prefix in OpenCode (`@gin-learn`, `@gin-sdd`, `@gin-team`, `@gin-worktrees`, `@gin-debugging` and `@gin-review-response`), so generic names do not shadow OpenCode's built-ins.
 
 GitHub Copilot CLI: `--platform copilot` builds `dist/copilot/<plugin>` and registers it with `copilot plugin install`. Copilot loads the skills and the safety hook and can be the main harness; `gin setup` detects it from `.github/agents`. The hook runs through Copilot's `bash` hook type and finds its script only after a local install ([troubleshooting](docs/reference/troubleshooting.md#gin-pathscriptssafety_checkpy-not-found-hook-skipped)).
 
@@ -109,7 +109,7 @@ All skills, including the support skills and the `gin-qa` add-on: [skills refere
 
 The `lean` rule pack's ideas come from [ponytail](https://github.com/dietrichgebert/ponytail) (MIT).
 
-The lifecycle skills (discuss, plan, debugging, worktrees, review response, parallel agents) started as forks of [superpowers](https://github.com/obra/superpowers) (MIT).
+The lifecycle skills (discuss, plan, debugging, worktrees, review response) started as forks of [superpowers](https://github.com/obra/superpowers) (MIT).
 
 The SDD layout (living specs per capability, change folders with spec deltas, archive at ship) takes its model from [OpenSpec](https://github.com/Fission-AI/OpenSpec) (MIT).
 

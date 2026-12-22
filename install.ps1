@@ -395,7 +395,7 @@ function Install-OpenCodeBundle {
     # id would replace another plugin's skill of that name (gin-qa's setup, report).
     $renamed = [ordered]@{}
     if ($PluginName -eq 'gin') {
-        foreach ($skill in @('learn', 'sdd', 'team', 'worktrees', 'debugging', 'review-response', 'parallel-agents')) {
+        foreach ($skill in @('learn', 'sdd', 'team', 'worktrees', 'debugging', 'review-response')) {
             if (Test-Path -LiteralPath (Join-Path $Source "skills/$skill") -PathType Container) {
                 $renamed[$skill] = "gin-$skill"
             }
@@ -982,6 +982,15 @@ function Remove-LegacyProjectInstall {
         $report = Join-Path $root 'skills/report/SKILL.md'
         if ((Test-Path -LiteralPath $report -PathType Leaf) -and [IO.File]::ReadAllText($report).Contains('Report AI usage')) {
             Remove-Item -LiteralPath (Join-Path $root 'skills/report') -Recurse -Force
+        }
+        # parallel-agents and qa-agent were retired; a text check keeps a project's own files.
+        $parallel = Join-Path $root 'skills/parallel-agents/SKILL.md'
+        if ((Test-Path -LiteralPath $parallel -PathType Leaf) -and [IO.File]::ReadAllText($parallel).Contains('one bounded agent per domain')) {
+            Remove-Item -LiteralPath (Join-Path $root 'skills/parallel-agents') -Recurse -Force
+        }
+        $qa = Join-Path $root 'agents/qa-agent.md'
+        if ((Test-Path -LiteralPath $qa -PathType Leaf) -and [IO.File]::ReadAllText($qa).Contains('Verifies assigned Beads work')) {
+            Remove-Item -LiteralPath $qa -Force
         }
     }
 }

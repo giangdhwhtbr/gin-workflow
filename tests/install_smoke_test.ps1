@@ -143,7 +143,20 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $project '.opencode/skills/gin-report') -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $project '.claude/skills/report/SKILL.md'), "---`nname: report`ndescription: Report AI usage per bead or epic`n---`n")
     [IO.File]::WriteAllText((Join-Path $project '.codex/skills/report/SKILL.md'), "---`nname: report`ndescription: Write an offline HTML report of the test cases`n---`n")
+    # parallel-agents and qa-agent were retired: a project install removes gin's copies and keeps a project's own.
+    foreach ($retiredRoot in @('.claude', '.codex')) {
+        New-Item -ItemType Directory -Path (Join-Path $project "$retiredRoot/skills/parallel-agents") -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $project "$retiredRoot/agents") -Force | Out-Null
+    }
+    [IO.File]::WriteAllText((Join-Path $project '.claude/skills/parallel-agents/SKILL.md'), "---`nname: parallel-agents`ndescription: one bounded agent per domain`n---`n")
+    [IO.File]::WriteAllText((Join-Path $project '.claude/agents/qa-agent.md'), "---`nname: qa-agent`ndescription: Verifies assigned Beads work against criteria`n---`n")
+    [IO.File]::WriteAllText((Join-Path $project '.codex/skills/parallel-agents/SKILL.md'), "---`nname: parallel-agents`ndescription: my own skill`n---`n")
+    [IO.File]::WriteAllText((Join-Path $project '.codex/agents/qa-agent.md'), "---`nname: qa-agent`ndescription: my own agent`n---`n")
     Invoke-Installer @{ Platform = 'all'; Project = $project } | Out-Null
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $project '.claude/skills/parallel-agents'))) 'Project install kept gins parallel-agents skill'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $project '.claude/agents/qa-agent.md'))) 'Project install kept gins qa-agent'
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $project '.codex/skills/parallel-agents/SKILL.md'))) 'my own skill'
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $project '.codex/agents/qa-agent.md'))) 'my own agent'
     Assert-Exists (Join-Path $project '.claude/skills/setup/SKILL.md')
     Assert-Exists (Join-Path $project '.agents/skills/setup/SKILL.md')
     Assert-Exists (Join-Path $project '.codex/skills/setup/SKILL.md')
@@ -424,12 +437,14 @@ try {
     Invoke-Installer @{ Platform = 'opencode' } | Out-Null
     Assert-Exists (Join-Path $TestHome '.config/opencode/skills/gin/skills/setup/SKILL.md')
     # OpenCode selects a skill by its bare directory id, so gin's generic names get a gin- prefix.
-    foreach ($skill in @('learn', 'sdd', 'team', 'worktrees', 'debugging', 'review-response', 'parallel-agents')) {
+    foreach ($skill in @('learn', 'sdd', 'team', 'worktrees', 'debugging', 'review-response')) {
         $prefixedSkill = Join-Path $TestHome ".config/opencode/skills/gin/skills/gin-$skill/SKILL.md"
         Assert-Exists $prefixedSkill
         Assert-Contains ([IO.File]::ReadAllText($prefixedSkill)) "name: gin-$skill"
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $TestHome ".config/opencode/skills/gin/skills/$skill"))) "OpenCode install kept skills/$skill"
     }
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $TestHome '.config/opencode/skills/gin/skills/gin-parallel-agents'))) 'OpenCode bundle kept gin-parallel-agents'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $TestHome '.config/opencode/skills/gin/agents/gin-qa-agent.md'))) 'OpenCode bundle kept qa-agent'
     Assert-Exists (Join-Path $TestHome '.config/opencode/skills/gin/agents/gin-developer.md')
     Assert-Exists (Join-Path $TestHome '.config/opencode/agents/gin-developer.md')
     Assert-Exists (Join-Path $TestHome '.config/opencode/skills/gin/references/stage-contract.md')

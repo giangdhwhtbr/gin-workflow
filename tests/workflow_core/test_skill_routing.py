@@ -353,10 +353,8 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("--label prep --all --json", text)
 
     def test_ready_work_excludes_prep_tasks(self):
-        for name in ("progress", "parallel-agents"):
-            text = (SRC / f"skills/{name}/SKILL.md").read_text(encoding="utf-8")
-            with self.subTest(skill=name):
-                self.assertIn("gin task ready --exclude-label prep", text)
+        text = (SRC / "skills/progress/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("gin task ready --exclude-label prep", text)
 
     def test_progress_reports_milestone_approvals_and_qa_state(self):
         text = (SRC / "skills/progress/SKILL.md").read_text(encoding="utf-8")
