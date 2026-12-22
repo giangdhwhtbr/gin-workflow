@@ -6,28 +6,49 @@ user-invocable: false
 
 # SDD Layout
 
-Applies only when `gin state --format json` reports `project.layout: sdd`. Paths come from `artifacts.specs` (default `docs/specs`) and `artifacts.changes` (default `docs/changes`). Every `state`/`record` call for a change passes `--workflow-id <epic>`. Commands are `gin specs <command>`; exit 1: findings to fix, exit 2: wrong usage or layout. `specs export <cap>` (or `--all`) writes the living specs to one SRS HTML file.
+A change's requirements carry REQ-IDs, are confirmed in spec review, trace to tests, and reach the living specs at ship.
+
+Applies only when `gin state --format json` reports `project.layout: sdd`. `<specs>` is `artifacts.specs` (default `docs/specs`), `<changes>` is `artifacts.changes` (default `docs/changes`). Pass `--workflow-id <epic>` to every `state` and `record` call for a change. `specs` commands run as `gin specs <command>`; exit 1: findings to fix, exit 2: wrong usage or layout. `specs export <cap>` (or `--all`) writes the living specs to one SRS HTML file.
 
 ## discuss
-1. In the confirmed design, present a *Capabilities affected* table: per requirement group, the capability (an existing folder under `artifacts.specs`, or `(new)`), what goes there, its assets as `<specs>/<cap>/assets/<YYYY-MM-DD>/<file>`. Sources, in order: the epic's `Capabilities:` line, `<specs>/README.md`, tech-doc `02-FEATURES.md`; ask only if none exist. Rule: a feature's requirements, its UI included, go to the feature's capability; `ui` holds only design system, layout, navigation, and shared components; a rule in `<specs>/README.md` overrides this. Normalize names to `[a-z][a-z0-9-]*`; when a `(new)` name nearly matches an existing capability, use it and say so. Changing a capability after `specs next-id` means renumbering.
-2. After the user confirms the design: `gin task create --type epic --title "<title>" --labels kind:<kind>` (a roadmap epic is reused) → `specs new <slug> --epic <epic> --kind <kind>` creates `<changes>/<epic>-<slug>/`.
-3. Write `01-proposal.md`, `02-spec-delta.md`, `03-design.md` there. `01-proposal.md` lists `## User Stories` from `specs template user-story.md`, each with `REQ:`. `## Capabilities Affected` lists each capability with its REQ-IDs and asset paths; each batch of inputs gets a new dated folder: `specs assets add <cap> <files...> [--date <YYYY-MM-DD>]` copies the files, writes `description.md`; `--legacy` puts screenshots of an existing feature under `legacy/`; keep originals unless the user asks. Never edit an older dated folder; lint reports it. Before writing requirements, read each dated folder's `description.md` and any `mockup/index.html` in the affected capabilities: cite only a folder whose `description.md` reads `Confirmed: <date>`; ask the user to confirm or leave out one with `Confirmed: no` or no such line; turn its `## Open questions` into questions or listed assumptions; a requirement taken from an input gets a `Source:` line after its statement, with backticked paths (`#<screen-id>` for a mockup screen). Unless the kind is `technical`: each feature gets an activity diagram `<specs>/<cap>/diagrams/<feature>-activity.md` from `specs template activity.md`; an entity with three or more states or a conditional transition gets `<entity>-state.md` from `specs template state.md`; a feature where an actor uses the system, or one the user asks for, gets a use case `<specs>/<cap>/use-cases/<slug>.md` from `specs template use-case.md`, its `Requirements:` naming the REQ-IDs it covers. One with an alternative or exception flow gets an activity diagram naming it on `Use case: <slug>`, in lanes, with a label on each decision branch. Cite diagrams in `03-design.md` `## Data Flow`; list diagrams and use cases in `## Capabilities Affected` and link each from `## Diagrams` or `## Use Cases` of an existing `spec.md`. New IDs come from `specs next-id <cap>`; write `MODIFIED`, `REMOVED`, `RETIRED` blocks as the `02-spec-delta.md` comment says. A dropped requirement that no living spec holds moves to `## RETIRED` with `Reason:`; never renumber to close a gap. Old gaps: `specs gaps <cap> --into <change>`, then write the empty reasons. An architecture decision gets `docs/adr/NNNN-<slug>.md` from `specs template adr.md`.
-4. `specs lint --change <epic> --against <base>` must exit 0; a taken ID: `specs renumber`. An untracked cited file (ADR, mockup, asset folder): commit it with the change folder, lint again.
-5. `project.spec_review`:
-   - `chat`: the user confirms → `gin record requirement-confirmed --workflow-id <epic> --evidence <change folder> --actor <id>`.
-   - `pr`: commit only the change folder and the files it cites on branch `spec/<epic>-<slug>` and push; get approval (stage-contract Approvals), then open the PR (team mode: `team.host` command from the `team` skill's references/hosts.md; else `gh pr create --fill`); return `awaiting_spec_review` without recording. Later, `specs status --change <epic>`: `merged` → record `requirement-confirmed` with evidence `<pr url>` (no team mode: `<pr url> <merge commit>`); `open` → report and stop; `closed` or `none` → ask the user. Implementation branches from the updated base.
+1. The confirmed design has a *Capabilities affected* table: per requirement group, the capability (a folder under `<specs>`, or `(new)`), what goes there, and its assets as `<specs>/<cap>/assets/<YYYY-MM-DD>/<file>`.
+   - Sources, in order: the epic's `Capabilities:` line, `<specs>/README.md`, tech-doc `02-FEATURES.md`; ask only if none exist.
+   - A feature's requirements, its UI included, go to the feature's capability; `ui` holds only design system, layout, navigation, and shared components. A rule in `<specs>/README.md` wins.
+   - Names match `[a-z][a-z0-9-]*`. When a `(new)` name nearly matches an existing capability, use that one and say so.
+   - Changing a capability after `specs next-id` means renumbering.
+2. After the user confirms the design: `gin task create --type epic --title "<title>" --labels kind:<kind>` (reuse a roadmap epic), then `specs new <slug> --epic <epic> --kind <kind>` creates `<changes>/<epic>-<slug>/`.
+3. Write `01-proposal.md`, `02-spec-delta.md`, `03-design.md` there.
+   - `01-proposal.md`: `## User Stories` from `specs template user-story.md`, each with `REQ:`; `## Capabilities Affected` with each capability's REQ-IDs, asset paths, diagrams, and use cases.
+   - Inputs: `specs assets add <cap> <files...> [--date <YYYY-MM-DD>]` copies each batch to a new dated folder and writes `description.md`; `--legacy` puts screenshots of an existing feature under `legacy/`. Keep the originals unless the user asks. Never edit an older dated folder; lint reports it.
+   - Before writing requirements, read every `description.md` and `mockup/index.html` of the affected capabilities. Cite only a folder with `Confirmed: <date>`; with `Confirmed: no` or no such line, ask the user to confirm it or leave it out. Its `## Open questions` become questions or listed assumptions.
+   - A requirement from an input gets a `Source:` line after its statement, with backticked paths (`#<screen-id>` for a mockup screen).
+   - New IDs come from `specs next-id <cap>`. Write `MODIFIED`, `REMOVED`, and `RETIRED` blocks as the comment in `02-spec-delta.md` says. A dropped requirement that no living spec holds moves to `## RETIRED` with `Reason:`; never renumber to close a gap. Old gaps: `specs gaps <cap> --into <change>`, then write the empty reasons.
+   - An architecture decision gets `docs/adr/NNNN-<slug>.md` from `specs template adr.md`.
+
+   Unless the kind is `technical`:
+   - Each feature gets `<specs>/<cap>/diagrams/<feature>-activity.md` from `specs template activity.md`.
+   - An entity with three or more states or a conditional transition gets `<entity>-state.md` from `specs template state.md`.
+   - A feature an actor uses, or one the user asks for, gets `<specs>/<cap>/use-cases/<slug>.md` from `specs template use-case.md`; its `Requirements:` names the REQ-IDs it covers. One with an alternative or exception flow gets an activity diagram with `Use case: <slug>`, lanes, and a label on each decision branch.
+   - Cite diagrams in `03-design.md` `## Data Flow`. Link diagrams and use cases from `## Diagrams` and `## Use Cases` of an existing `spec.md`.
+4. `specs lint --change <epic> --against <base>` must exit 0. A taken ID: `specs renumber`. An untracked cited file (ADR, mockup, asset folder): commit it with the change folder, lint again.
+5. Review per `project.spec_review`:
+   - `chat`: the user confirms, then `gin record requirement-confirmed --workflow-id <epic> --evidence <change folder> --actor <id>`.
+   - `pr`: commit only the change folder and the files it cites on `spec/<epic>-<slug>` and push. Ask the user for explicit approval, open the PR (`references/hosts.md` of the `team` skill), and give its link in the handoff. Return `awaiting_spec_review` without recording. Later, `specs status --change <epic>`:
+     - `merged`: record `requirement-confirmed` with evidence `<pr url>` (no team mode: `<pr url> <merge commit>`). Implementation branches from the updated base.
+     - `open`: report and stop.
+     - `closed` or `none`: ask the user.
 
 ## plan
-Write `<change>/04-plan.md`. Each track's Metadata adds `Requirements: REQ-…`; every `ADDED`/`MODIFIED` REQ in the delta is in at least one track. Record `plan-approved`.
+Write `<change>/04-plan.md`. Each track's Metadata adds `Requirements: REQ-…`; every `ADDED` or `MODIFIED` REQ of the delta is in at least one track. Record `plan-approved`.
 
 ## orchestrate
-`gin orchestrate` gives each track bead `--spec-id <epic>-<slug>` and the labels `req:<REQ-ID>` from its `Requirements:`.
+`gin orchestrate` sets `--spec-id <epic>-<slug>` and the `req:<REQ-ID>` labels of each track bead from its `Requirements:`.
 
 ## execute and review
-New or changed tests carry the REQ-ID in their name or a comment (`# REQ-AUTH-003`). The reviewer checks that each scenario of the track's REQs has a test and treats missing or stale acceptance-coverage rows of the `qa-track` skill (Review coverage) as missing tests.
+New or changed tests carry the REQ-ID in their name or a comment (`# REQ-AUTH-003`). The reviewer checks that each scenario of the track's REQs has a test, and counts missing or stale rows of the `qa-track` skill (Review coverage) as missing tests.
 
 ## ship
-`gin ship check` lints and traces the change. A `missing` REQ warns under `easy` rigor and fails under `standard` and `strict`. `gin ship merge` and `gin ship pr` archive the change and commit the archive on the feature branch; `gin ship keep` leaves it unarchived.
+`gin ship check` lints and traces the change; a `missing` REQ warns under `easy` rigor and fails under `standard` and `strict`. `gin ship merge` and `gin ship pr` commit the archived change on the feature branch; `gin ship keep` leaves it unarchived.
 
 ## quick
-Never creates a change folder. If the change alters behavior a living-spec REQ describes, stop and recommend the full lifecycle.
+Never creates a change folder. A change to behavior a living-spec REQ describes: stop and recommend the full lifecycle.

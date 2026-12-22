@@ -146,6 +146,15 @@ class TestBudgetLimits(unittest.TestCase):
             with self.subTest(heading=heading):
                 self.assertIn(heading, guide)
 
+    def test_on_demand_skills_do_not_cite_the_stage_contract(self):
+        # these skills do not print the contract, so each states the approval rule it needs
+        for skill in ("migrate-specs", "worktrees", "sdd", "team"):
+            text = (SRC / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            with self.subTest(skill=skill):
+                self.assertNotIn("stage-contract", text)
+                if skill != "worktrees":
+                    self.assertIn("explicit approval", text)
+
     def test_team_guidance_loads_on_demand(self):
         team_skill = (SRC / "skills/team/SKILL.md").resolve()
         lanes = (SRC / "skills/team/references/lanes.md").resolve()
