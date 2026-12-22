@@ -249,7 +249,6 @@ class SkillRoutingTests(unittest.TestCase):
         for status in ("done", "needs_clarification", "failed", "blocked"):
             with self.subTest(status=status):
                 self.assertIn(status, contract)
-                self.assertIn(status, policy)
         self.assertIn("`question`", contract)
         for old in ("completed", "cancelled"):
             with self.subTest(old=old):
@@ -375,7 +374,7 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertNotIn("gin-qa", text)
 
     def test_qa_track_defines_qa_state(self):
-        text = (SRC / "skills/qa-track/SKILL.md").read_text(encoding="utf-8")
+        text = read("skills/qa-track/session.md")
         for needle in (
             "## QA state",
             "gin-qa cases plan --change <epic> --format json",
@@ -383,6 +382,15 @@ class SkillRoutingTests(unittest.TestCase):
         ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
+
+    def test_qa_track_names_its_session_sections(self):
+        worker, session = read("skills/qa-track/SKILL.md"), read("skills/qa-track/session.md")
+        pointer = line_with(worker, "`session.md`")
+        for section in ("Ship check", "Review coverage", "QA state", "Covering cases"):
+            with self.subTest(section=section):
+                self.assertIn(section, pointer)
+                self.assertNotIn(f"## {section}", worker)
+                self.assertIn(f"## {section}", session.splitlines())
 
     def test_roadmap_cadence_points_to_allocate(self):
         text = (SRC / "skills/roadmap/references/way-of-working.md").read_text(encoding="utf-8")
@@ -401,6 +409,7 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("write no comment except `[gin learn]`", read("skills/discuss/SKILL.md"))
         plan = next(l for l in read("skills/plan/SKILL.md").splitlines() if l.startswith("1. Require"))
         self.assertIn("other than `[gin learn]`", plan)
+        self.assertTrue(line_with(learn, "`gin execute close` posts", "unattended workflow run", "dispatching session"))
         self.assertIn("as `[gin learn]` per `learn`", read("skills/execute/SKILL.md"))
         self.assertIn("`Learnings`", read("agents/developer.md"))
         contract = read("skills/execute/references/result-contract.md")
@@ -480,8 +489,14 @@ class ScheduledRunTests(unittest.TestCase):
 
     def test_schedule_skill_prints_the_goal_verbatim(self):
         text = read("skills/schedule/SKILL.md")
-        at = [text.index(n) for n in ("gin schedule list", "gin schedule add", "gin schedule goal", "autoContinueAtUsageLimit")]
+        at = [text.index(n) for n in ("gin schedule list", "gin schedule add", "autoContinueAtUsageLimit", "gin schedule goal")]
         self.assertEqual(at, sorted(at))
+
+    def test_schedule_invokes_the_execute_skill(self):
+        text = read("skills/schedule/SKILL.md")
+        self.assertTrue(line_with(text, "gin schedule show --format json",
+                                  "invoke the `execute` skill with `--scheduled <workflow_id>`"))
+        self.assertNotIn("run `/gin:execute", text)
 
 
 class LeanLifecycleSkillTests(unittest.TestCase):
@@ -593,13 +608,13 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertTrue(line_with(schema, "**Reads**", "workspace only", "never edits"))
         self.assertTrue(line_with(read("templates/stage/plan.workspace.md"), "In a workspace", "`Reads:"))
         worktrees = read("skills/worktrees/SKILL.md")
-        workspace = worktrees[worktrees.index("## 3. Workspace"):]
+        workspace = worktrees[worktrees.index("## 4. Workspace"):]
         for needle in ("`Reads:", "`gin workspace status --json`", "`gin workspace clone <path>`",
                        "`checkout`", "`branch`", "`commit`", "`present`", "read-only", "Never switch or pull",
                        "In a workspace, a track with `Reads:`"):
             self.assertIn(needle, workspace)
         self.assertTrue(line_with(read("skills/execute/SKILL.md"), "bounded context", "`Reads:` checkouts"))
-        self.assertIn("`Reads:` checkouts", read("skills/execute/references/delegation-policy.md"))
+        self.assertNotIn("`Reads:` checkouts", read("skills/execute/references/delegation-policy.md"))
         self.assertTrue(line_with(read("agents/developer.md"), "`Reads:`", "read-only"))
 
     def test_tracks_push_only_in_team_mode(self):
@@ -622,9 +637,17 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("Without the ledger, answer each in your report", read("skills/review-response/SKILL.md"))
 
     def test_tracks_commit_in_their_worktrees(self):
-        self.assertTrue(line_with(read("skills/worktrees/SKILL.md"),
-                                  "Commit in this worktree only (push only in team mode, stage-contract Git)"))
-        self.assertNotIn("Commit and push in this worktree only", read("skills/worktrees/SKILL.md"))
+        text = read("skills/worktrees/SKILL.md")
+        self.assertIn("Commit in this worktree only, and push only in team mode.", text)
+        self.assertNotIn("Commit and push in this worktree only", text)
+
+    def test_worktrees_states_the_approval_rule_itself(self):
+        text = read("skills/worktrees/SKILL.md")
+        self.assertNotIn("stage-contract", text)
+        self.assertTrue(line_with(text, "Skipping it needs the user's approval", "recorded in the bead notes"))
+        self.assertTrue(line_with(text, "Work in place only with the user's approval", "recorded in the bead notes"))
+        self.assertIn("`gin reviewer`", text)
+        self.assertNotIn("`gin review`", text)
 
     def test_ship_skill_calls_the_cli(self):
         ship = read("skills/ship/SKILL.md")
@@ -790,7 +813,7 @@ class LeanLifecycleSkillTests(unittest.TestCase):
                        "`references/hosts.md` in the `team` skill", "gin team sync"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, team)
-        qa = (SRC / "skills/qa-track/SKILL.md").read_text(encoding="utf-8")
+        qa = read("skills/qa-track/session.md")
         self.assertIn("## Covering cases", qa)
         self.assertIn("gin-qa cases export --format json", qa)
         self.assertIn("`capability`", qa)
@@ -822,10 +845,14 @@ class LeanPlanSkillTests(unittest.TestCase):
         track = schema.split("### Track 1", 1)[1].split("### Track 2", 1)[0]
         self.assertNotIn("```", track)
 
-    def test_execute_and_developer_follow_steps_or_derive_them(self):
-        for rel in ("skills/execute/SKILL.md", "agents/developer.md"):
-            text = read(rel)
-            with self.subTest(file=rel):
-                self.assertTrue(line_with(text, "`Steps`", "`Interfaces`", "`Tests`"))
-                self.assertNotIn("Follow the plan steps exactly", text)
-        self.assertIn("Test first: write the failing test", read("agents/developer.md"))
+    def test_the_developer_follows_steps_or_derives_them(self):
+        text = read("agents/developer.md")
+        self.assertTrue(line_with(text, "`Steps`", "`Interfaces`", "`Tests`"))
+        self.assertNotIn("Follow the plan steps exactly", text)
+        self.assertIn("Test first: write the failing test", text)
+
+    def test_execute_leaves_the_worker_rules_to_the_developer_agent(self):
+        execute = read("skills/execute/SKILL.md")
+        self.assertTrue(line_with(execute, "`agents/developer.md`", "mode rules have you implement", "follow it yourself"))
+        self.assertNotIn("`Interfaces`", execute)
+        self.assertNotIn("references/shape-", execute)

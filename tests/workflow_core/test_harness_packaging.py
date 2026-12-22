@@ -30,6 +30,7 @@ REQUIRED_ARTIFACTS = (
     "skills/execute/SKILL.md",
     "skills/execute/references/delegation-policy.md",
     "skills/execute/references/result-contract.md",
+    "skills/qa-track/session.md",
     "skills/tech-doc/references/jvm-routes.md",
     "skills/tech-doc/references/webview-shells.md",
     "skills/tech-doc/references/jvm-data.md",

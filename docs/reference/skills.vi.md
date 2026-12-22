@@ -32,11 +32,11 @@ Các stage nạp những skill này khi cần. Trên Claude Code chúng không c
 
 | Skill | Mục đích |
 |---|---|
-| `debugging` | Tìm nguyên nhân gốc của lỗi, test thất bại hoặc build thất bại trước khi sửa |
+| `debugging` | Tìm nguyên nhân gốc của lỗi, test thất bại hoặc build thất bại gặp trong một stage hoặc track trước khi sửa |
 | `review-response` | Xử lý các phát hiện của review: kiểm chứng từng cái, rồi sửa, phản biện, hoãn hoặc làm rõ (trong ledger khi ledger bật) |
 | `worktrees` | Phát hiện hoặc tạo một git worktree cô lập và, với `run_at: track`, kiểm tra baseline test sạch |
 | `sdd` | Quy tắc stage cho `artifacts.layout: sdd`: change folder, REQ-ID, trace, spec review, archive ([hướng dẫn](../guides/sdd.md)) |
-| `qa-track` | Quy tắc cho track được route tới provider role `qa`: skill gin-qa phù hợp, kiểm tra bằng gin-qa, và commit |
+| `qa-track` | Quy tắc cho track được route tới provider role `qa`: skill gin-qa phù hợp, kiểm tra bằng gin-qa, và commit. File `session.md` của skill giữ các kiểm tra QA mà ship, review, `progress` và `quick` đọc |
 | `team` | Quy tắc stage cho chế độ nhóm: danh tính, cổng được chứng minh bằng PR, khu vực và owner, claim, đồng bộ Beads ([hướng dẫn](../guides/team.md)) |
 | `learn` | Ghi lại các quyết định và bài học lâu dài, và đối chiếu tri thức dự án khi ship |
 

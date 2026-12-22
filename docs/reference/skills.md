@@ -32,11 +32,11 @@ Stages load these when needed. On Claude Code they are not in the `/` menu, so y
 
 | Skill | Purpose |
 |---|---|
-| `debugging` | Find the root cause of a bug, test failure, or build failure before fixing it |
+| `debugging` | Find the root cause of a bug, test failure, or build failure met in a stage or track before fixing it |
 | `review-response` | Handle review findings: verify each, then fix, dispute, defer, or clarify it (in the ledger when it is on) |
 | `worktrees` | Detect or create an isolated git worktree and, with `run_at: track`, check a clean test baseline |
 | `sdd` | Stage rules for `artifacts.layout: sdd`: change folders, REQ-IDs, trace, spec review, archive ([guide](../guides/sdd.md)) |
-| `qa-track` | Rules for a track routed to the `qa` provider role: the matching gin-qa skill, gin-qa validation, and the commit |
+| `qa-track` | Rules for a track routed to the `qa` provider role: the matching gin-qa skill, gin-qa validation, and the commit. Its `session.md` holds the QA checks that ship, review, `progress`, and `quick` read |
 | `team` | Stage rules for team mode: identity, PR-proven gates, areas and owners, claims, Beads sync ([guide](../guides/team.md)) |
 | `learn` | Capture durable decisions and lessons, and reconcile project knowledge at ship |
 

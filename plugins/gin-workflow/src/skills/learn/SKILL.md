@@ -5,15 +5,15 @@ description: Use to capture durable decisions, constraints, and lessons during w
 
 # Knowledge
 
-Knowledge lives in `.planning/knowledge/` (the configured `artifacts.knowledge`) as small Markdown records. Short facts that every session needs go in `gin task remember "<fact>"`. Knowledge is looked up on demand and never copied wholesale into a stage's context.
+What a later session needs is recorded once, with evidence, as small Markdown records in `.planning/knowledge/` (the configured `artifacts.knowledge`). Look it up on demand; never copy it wholesale into a stage's context. Short facts that every session needs go in `gin task remember "<fact>"`.
 
 ## Capture (any stage)
-1. Capture only reusable knowledge: compatibility constraints, environment limits, architectural decisions, counterintuitive APIs, and debugging lessons that will recur. Do not capture routine steps, transient worker state, private reasoning, or self-assessment.
+1. Capture only reusable knowledge: compatibility constraints, environment limits, architectural decisions, counterintuitive APIs, and debugging lessons that will recur. Leave out routine steps, transient worker state, private reasoning, and self-assessment.
 2. One line per fact: `[gin learn] <stage> <track-id|->: <fact>. Evidence: <file:line | command | bead>`. `<stage>` is `discuss`, `plan`, `orchestrate`, `execute`, `review`, `ship`; `-` means no track.
 3. With the Beads backend and a bead for the workflow (a roadmap epic, an SDD epic, a standalone bead, or the epic orchestrate created), run `gin task comment <bead> "<line>"`; a track's learning goes on its epic. In team mode run `gin team sync` after posting. A failed comment never blocks the stage: put the line under `## Learnings` of the spec; without a spec (a standalone bead), put it in the handoff and post it once the tracker works again.
 4. With no bead yet (discuss or plan of an ad-hoc workflow), append the line under `## Learnings` at the end of the spec or plan.
 5. With the markdown backend (no comments), write or update the record directly as in Reconcile, and mention it in the bead notes (`gin task update <id> --notes`).
-6. Workers never post: the dispatching session posts each `Learnings` item of `gin:developer` and each `knowledge_candidates` entry (`fact`, `evidence`) of an orchestrated worker as `[gin learn] execute <track-id>:`.
+6. Workers never post. Their learnings are the `Learnings` items of `gin:developer` or the `knowledge_candidates` entries (`fact`, `evidence`), posted as `[gin learn] execute <track-id>:`. `gin execute close` posts those of an unattended workflow run; in the session path the dispatching session posts them.
 
 ## Reconcile (ship, before the options)
 1. In team mode run `gin team sync`. Collect every `[gin learn]` comment of the epic (`gin task comments <epic> --json`) and the `## Learnings` lines of the spec and plan; with none, say so in one sentence.

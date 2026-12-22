@@ -97,8 +97,8 @@ class TestPackaging(unittest.TestCase):
             self.assertIn("person", line)
 
     def test_core_never_refers_to_gin_qa(self):
-        # The `qa-track` skill is the core file that exists to drive gin-qa (gin-workflow-qa-lifecycle R2).
-        allowed = {CORE / "skills/qa-track/SKILL.md",
+        # The `qa-track` skill and its session page exist to drive gin-qa (gin-workflow-qa-lifecycle R2).
+        allowed = {CORE / "skills/qa-track/SKILL.md", CORE / "skills/qa-track/session.md",
                    # The companion version probe of gin version and gin setup doctor (gin-workflow-b7ip R8, R11).
                    CORE / "scripts/workflow_core/version_pin.py",
                    # `gin specs trace --all` joins the cases of gin-qa when it is installed (gin-workflow-ch2v R3).

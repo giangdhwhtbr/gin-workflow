@@ -1,6 +1,6 @@
 # Worker Result Contract
 
-A worker result is accepted only when it contains every required field:
+A worker result is accepted only with every required field. A missing field, an invalid type, an unsupported status, or a mismatched task identity fails with `invalid_result_contract`.
 
 - `status`: `done`, `needs_clarification`, `failed`, or `blocked`
 - `task_id`: exactly the dispatched task identity
@@ -14,7 +14,7 @@ A worker result is accepted only when it contains every required field:
 - `blockers`: list of strings
 - `self_check`: `recorded` only when `gin reviewer record` exited 0, else `skipped`
 
-`knowledge_candidates` is an optional list of mappings, normalized to an empty list when omitted; execute posts the `fact` and `evidence` of each entry as `[gin learn]` and reports an entry without `fact` instead of posting it.
+`knowledge_candidates` is an optional list of mappings, an empty list when omitted. The `fact` and `evidence` of each entry are posted per the `learn` skill; an entry without `fact` is reported instead.
 
 Reviewer result, one per review:
 
@@ -25,5 +25,3 @@ Reviewer result, one per review:
 - `recorded`: true only when `gin reviewer record` exited 0
 
 The workflow checks both results against these schemas; the in-session loop reads the same fields from the hand-off.
-
-Missing fields, invalid field types, unsupported status, or a mismatched task identity fail with `invalid_result_contract`.

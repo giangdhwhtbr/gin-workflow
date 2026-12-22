@@ -229,13 +229,15 @@ class TestBudgetLimits(unittest.TestCase):
         self.assertIn("`qa-track`", text)
         self.assertIn("skipped", text)
         self.assertNotIn(qa_skill, stage_chain(SRC, "ship"))
-        self.assertIn("gin-qa cases check --change <epic>", qa_skill.read_text(encoding="utf-8"))
+        session = (SRC / "skills/qa-track/session.md").resolve()
+        self.assertNotIn(session, stage_chain(SRC, "ship"))
+        self.assertIn("gin-qa cases check --change <epic> --format json", session.read_text(encoding="utf-8"))
 
     def test_sdd_reviewer_reads_gin_qa_plan(self):
-        qa_skill = (SRC / "skills/qa-track/SKILL.md").resolve()
+        session = SRC / "skills/qa-track/session.md"
         text = (SRC / "skills/sdd/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("`qa-track`", text)
-        self.assertIn("gin-qa cases plan --change <epic>", qa_skill.read_text(encoding="utf-8"))
+        self.assertIn("gin-qa cases plan --change <epic>", session.read_text(encoding="utf-8"))
 
 
 def _brief_chars(**modes) -> dict[str, int]:
