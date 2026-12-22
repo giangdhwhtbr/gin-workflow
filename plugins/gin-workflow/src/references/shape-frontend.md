@@ -1,6 +1,6 @@
 # Shape: Frontend
 
-Apply on top of the `execute` or `quick` rules when the change touches UI code.
+Follow these next to the `gin rules` output when the change touches UI code.
 
 - **Components:** one responsibility per component; keep data fetching, state, and presentation separable; follow the existing folder and naming pattern.
 - **State ownership:** keep state local first and lift it only when it is shared; server state goes through the project's existing data layer (query client, store, loader), not ad hoc fetches.

@@ -45,6 +45,29 @@ class AgentFilesTests(unittest.TestCase):
             expected = ["model: haiku"] if agent_file.name == "agent-researcher.md" else []
             self.assertEqual(expected, models, agent_file)
 
+    def test_agents_do_not_read_a_stage_skill(self):
+        from workflow_core.budget import STAGES
+
+        stage_skill = re.compile(rf"`(?:{'|'.join(STAGES)})` skill|skills/(?:{'|'.join(STAGES)})/SKILL\.md")
+        for path in sorted(ROOT.glob("plugins/*/src/agents/*.md")):
+            with self.subTest(agent=path.relative_to(ROOT).as_posix()):
+                self.assertIsNone(stage_skill.search(path.read_text(encoding="utf-8")))
+
+    def test_the_reviewer_holds_the_severity_rule(self):
+        reviewer = ROOT / "plugins/gin-workflow/src/agents/code-reviewer.md"
+        blocking_cases = ("wrong behaviour", "acceptance criterion or requirement", "security defect", "data loss")
+        rule = [line for line in reviewer.read_text(encoding="utf-8").splitlines()
+                if all(case in line for case in blocking_cases)]
+        self.assertEqual(1, len(rule))
+        for severity in ("`CRITICAL`", "`IMPORTANT`", "`MINOR`", "`SUGGESTION`"):
+            with self.subTest(severity=severity):
+                self.assertIn(severity, rule[0])
+        for path in sorted(ROOT.glob("plugins/*/src/**/*.md")):
+            if path != reviewer:
+                with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                    text = path.read_text(encoding="utf-8")
+                    self.assertFalse(all(case in text for case in ("wrong behaviour", "data loss")))
+
     def test_deleted_agents_do_not_exist(self):
         agents_dir = ROOT / "plugins/gin-workflow/src/agents"
         self.assertFalse(

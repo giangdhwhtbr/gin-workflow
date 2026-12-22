@@ -59,8 +59,8 @@ class TestRulePacks(unittest.TestCase):
         default, _ = select_packs(PACKS, [], {}, ["src/Order.java"])
         self.assertNotIn("glossary", [pack.id for pack in default])
 
-    def test_review_skill_grades_lean_findings(self):
-        text = (ROOT / "plugins/gin-workflow/src/skills/review/SKILL.md").read_text(encoding="utf-8")
+    def test_reviewer_grades_lean_findings(self):
+        text = (ROOT / "plugins/gin-workflow/src/agents/code-reviewer.md").read_text(encoding="utf-8")
         for phrase in ("`lean`", "`IMPORTANT`", "`MINOR`", "`simplified:`"):
             self.assertIn(phrase, text)
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -79,7 +79,7 @@ class TestRulePacks(unittest.TestCase):
         style = (src / "references/docs-style.md").read_text(encoding="utf-8")
         for heading in ("## Truth", "## Sentences and headings", "## Banned constructions", "## Runbooks", "## Reviewing docs"):
             self.assertIn(heading, style)
-        for relative in ("skills/tech-doc/SKILL.md", "agents/docs-writer.md", "skills/review/SKILL.md"):
+        for relative in ("skills/tech-doc/SKILL.md", "agents/docs-writer.md", "agents/code-reviewer.md"):
             with self.subTest(path=relative):
                 self.assertIn("references/docs-style.md", (src / relative).read_text(encoding="utf-8"))
         tech_doc = (src / "skills/tech-doc/SKILL.md").read_text(encoding="utf-8")

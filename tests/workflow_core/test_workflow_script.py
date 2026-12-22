@@ -198,6 +198,15 @@ class BehaviourTests(unittest.TestCase):
         self.assertIn("--mode self_check --spec approved --code approved --actor developer:claude:t.1",
                       out["calls"][0]["prompt"])
 
+    def test_the_self_check_prompt_names_no_skill(self):
+        out = run([track(mode="self_check", reason="docs_only", files=("docs/a.md",))],
+                  {"t.1 develop": [dev(changed=("docs/a.md",), self_check="recorded")]})
+        line = next(l for l in out["calls"][0]["prompt"].splitlines() if "--mode self_check" in l)
+        self.assertNotIn("skill", line)
+        for needle in ("re-read the diff", "debug leftovers", "secrets", "test coverage", "fix what you find"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, line)
+
     def test_self_check_with_a_file_outside_the_plan_runs_the_reviewer(self):
         cases = {"recorded outside the plan": dev(changed=("docs/a.md", "b.py"), self_check="recorded"),
                  "skipped": dev(changed=("docs/a.md", "b.py"), self_check="skipped")}

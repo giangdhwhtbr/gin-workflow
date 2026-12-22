@@ -82,7 +82,7 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("transition-requested --to changes-requested --actor-role reviewer", ledger)
         self.assertIn("`reject` only invalidates an existing approval", ledger)
         self.assertIn("never in shell variables", ledger)
-        self.assertIn("never stop a process you did not start", review)
+        self.assertIn("never stop a process you did not start", read("agents/code-reviewer.md"))
         self.assertIn("same-role fallback at that model and effort or higher", receiving)
         self.assertIn("must not close", receiving)
         self.assertIn("gin routes dispatch --workflow-id", execute)
@@ -237,7 +237,7 @@ class SkillRoutingTests(unittest.TestCase):
     def test_developer_agent_reports_normalized_status(self):
         text = (SRC / "agents/developer.md").read_text(encoding="utf-8")
         self.assertNotIn("routes dispatch", text)
-        self.assertIn("section 2 (Implement)", text)
+        self.assertIn("Rules never widen the scope", text)
         for status in ("done", "needs_clarification", "failed", "blocked"):
             with self.subTest(status=status):
                 self.assertIn(status, text)
@@ -493,7 +493,8 @@ class LeanLifecycleSkillTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertNotIn(command, review)
         self.assertTrue(line_with(review, "`ledger.md`", "`review_ledger=true`", "review-ledger.py", ".planning/reviews/"))
-        self.assertTrue(line_with(review, "`project.review: self_check`", "secrets"))
+        self.assertTrue(line_with(review, "`project.review: self_check`", "secrets", "--mode self_check"))
+        self.assertTrue(line_with(review, "Never skip", "`self_check`"))
         self.assertTrue(line_with(review, "`project.max_cycles`", "ask the user"))
         self.assertIn("Never manufacture approval", review)
 
@@ -518,8 +519,10 @@ class LeanLifecycleSkillTests(unittest.TestCase):
     def test_review_tests_follow_run_at(self):
         review = read("skills/review/SKILL.md")
         self.assertTrue(line_with(review, "`project.run_at: track`", "gin evidence run"))
-        self.assertTrue(line_with(review, "`project.run_at: track`", "gin evidence check"))
         self.assertTrue(line_with(review, "`push` or `host`", "tests of the changed code"))
+        reviewer = read("agents/code-reviewer.md")
+        self.assertTrue(line_with(reviewer, "`project.run_at: track`", "gin evidence check"))
+        self.assertTrue(line_with(reviewer, "`push` or `host`", "tests of the changed code"))
 
     def test_review_response_and_reviewer_use_the_ledger_only_when_on(self):
         for rel in ("skills/review-response/SKILL.md", "agents/code-reviewer.md"):
@@ -535,11 +538,9 @@ class LeanLifecycleSkillTests(unittest.TestCase):
                                   "security defect", "data loss", "Everything else is a note"))
 
     def test_reviewer_report_starts_with_two_verdict_lines(self):
-        for rel in ("agents/code-reviewer.md", "skills/review/SKILL.md"):
-            with self.subTest(path=rel):
-                text = read(rel)
-                self.assertIn("`spec: approved|changes requested`", text)
-                self.assertIn("`code: approved|changes requested`", text)
+        text = read("agents/code-reviewer.md")
+        self.assertIn("`spec: approved|changes requested`", text)
+        self.assertIn("`code: approved|changes requested`", text)
         self.assertTrue(line_with(read("agents/code-reviewer.md"), "With notes only", "both say `approved`"))
 
     def test_notes_never_start_a_cycle(self):

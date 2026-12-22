@@ -1,6 +1,6 @@
 # Shape: Backend
 
-Apply on top of the `execute` or `quick` rules when the change touches server, API, or data code.
+Follow these next to the `gin rules` output when the change touches server, API, or data code.
 
 - **Contracts:** explicit types or schemas at every boundary (request, response, message, persisted record); change a public contract only when the plan says so.
 - **Validation:** validate and normalize input at the edge; trust nothing that crosses a boundary.

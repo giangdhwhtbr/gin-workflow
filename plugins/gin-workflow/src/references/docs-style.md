@@ -40,6 +40,6 @@ How gin-workflow writes and reviews Markdown. The `docs` rule pack is the checkl
 ## Reviewing docs
 
 - Check each claim against the code, not only the diff, and cite `file:line`.
-- A claim the code contradicts, a practice written as tool behavior, a fact restated instead of linked, copied plan wording, or a missing required section: `IMPORTANT` or higher.
-- A style rule: `MINOR`, unless it changes the meaning.
+- A claim the code contradicts, a practice written as tool behavior, a fact restated instead of linked, copied plan wording, a missing required section, or a style rule that changes the meaning: `IMPORTANT` or higher only in the four blocking cases of the `code-reviewer` agent, otherwise `MINOR`.
+- Any other style rule: `MINOR`.
 - Do not flag quoted material, code blocks, an example that shows a banned phrase, or a section a template requires.

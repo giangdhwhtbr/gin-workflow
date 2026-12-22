@@ -66,7 +66,7 @@ function developerPrompt(track, extra) {
 
 function selfCheckLines(track) {
   if (track.review.mode !== 'self_check') return ['Set `self_check` to `skipped`.']
-  return [`When every changed file is in the write boundary, do the self check of the \`review\` skill, run \`gin reviewer record --task-id ${track.id} --mode self_check --spec approved --code approved --actor ${track.developer.actor}\`, and set \`self_check\` to \`recorded\` when it exits 0. Otherwise record nothing and set \`self_check\` to \`skipped\`.`]
+  return [`When every changed file is in the write boundary, re-read the diff for debug leftovers, secrets, and test coverage, and fix what you find. Then run \`gin reviewer record --task-id ${track.id} --mode self_check --spec approved --code approved --actor ${track.developer.actor}\`, and set \`self_check\` to \`recorded\` when it exits 0. Otherwise record nothing and set \`self_check\` to \`skipped\`.`]
 }
 
 function fixLines(findings) {
