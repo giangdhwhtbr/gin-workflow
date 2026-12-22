@@ -251,6 +251,8 @@ class PayloadTests(unittest.TestCase):
             "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "spilled_points": 0,
                          "spilled_epics": [], "say_do": None, "days_per_point": None,
                          "planned_days_per_point": None, "accuracy": None},
+            "completion_percent": 0, "estimate_accuracy": None, "capacity_used": None,
+            "capacity": {"days": 35, "estimate_days": 5},
             "moved_out": [],
             "epics": [{"id": "A", "title": "Alpha", "status": "open", "estimate_days": 5, "remaining_days": 5, "assumed_days": None,
                        "points": None, "points_reason": None, "estimate_source": "days", "actual_days": None,
@@ -1018,6 +1020,52 @@ class SpilloverTests(unittest.TestCase):
         today = D("2026-11-02")
         self.assertEqual(["A"], [e["id"] for e in milestone.scope_on("m2", beads, today, today)])
         self.assertEqual([], milestone.scope_on("m1", beads, today, today))
+
+
+class TotalsTests(unittest.TestCase):
+    def totals(self, *epics, **meta):
+        beads = world(milestone_bead(**meta), *epics)
+        return milestone.totals(beads["m1"], beads, TODAY)
+
+    def done(self, id, minutes, started, closed, **extra):
+        return bead(id, status="closed", parent="m1", minutes=minutes, started_at=started, closed_at=closed, **extra)
+
+    def test_capacity_counts_monday_to_friday_with_both_ends(self):
+        result = self.totals(start="2026-11-02", end="2026-11-13", lanes=2)
+        self.assertEqual(20, result["capacity"]["days"])
+
+    def test_capacity_ignores_away_days(self):
+        result = self.totals(start="2026-11-02", end="2026-11-06", away={"a@x.io": ["2026-11-03"]})
+        self.assertEqual(5, result["capacity"]["days"])
+
+    def test_estimate_accuracy_leaves_out_epics_with_points(self):
+        pointed = self.done("p", None, "2026-11-02", "2026-11-02")
+        pointed["metadata"] = {"points": 5}
+        plain = self.done("e", days(2), "2026-11-02", "2026-11-04")
+        self.assertEqual(0.67, self.totals(pointed, plain)["estimate_accuracy"])
+
+    def test_estimate_accuracy_is_null_without_a_measured_epic(self):
+        open_epic = bead("o", parent="m1", minutes=days(2))
+        self.assertIsNone(self.totals(open_epic)["estimate_accuracy"])
+
+    def test_capacity_used_counts_closed_epics_only(self):
+        closed = self.done("c", days(2), "2026-11-02", "2026-11-03")
+        open_epic = bead("o", parent="m1", minutes=days(3))
+        result = self.totals(closed, open_epic, start="2026-11-02", end="2026-11-06")
+        self.assertEqual(0.4, result["capacity_used"])
+        self.assertEqual(5, result["capacity"]["estimate_days"])
+
+    def test_capacity_used_is_null_without_estimates_or_working_days(self):
+        self.assertIsNone(self.totals(bead("o", parent="m1", minutes=days(1)))["capacity_used"])
+        closed = self.done("c", days(1), "2026-11-02", "2026-11-02")
+        self.assertIsNone(self.totals(closed, start="2026-11-07", end="2026-11-08")["capacity_used"])
+        self.assertEqual(0, self.totals(start="2026-11-07", end="2026-11-08")["capacity"]["days"])
+        self.assertEqual(0, self.totals()["capacity"]["estimate_days"])
+
+    def test_completion_percent(self):
+        epics = [self.done("c", None, "2026-11-02", "2026-11-02"), bead("a", parent="m1"), bead("b", parent="m1")]
+        self.assertEqual(33, self.totals(*epics)["completion_percent"])
+        self.assertIsNone(self.totals()["completion_percent"])
 
 
 if __name__ == "__main__":

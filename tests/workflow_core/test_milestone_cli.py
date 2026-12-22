@@ -129,6 +129,16 @@ class MilestoneCliTests(unittest.TestCase):
         self.epic("t-b", "B", "t-m1", "--estimate", "960")
         self.bd("dep", "add", "t-b", "t-a")
 
+    def test_show_json_carries_the_totals(self):
+        self.seed()
+        code, out, err = self.run_cli("show", "t-m1", "--json")
+        self.assertEqual(0, code, err)
+        payload = json.loads(out)
+        self.assertEqual(0, payload["completion_percent"])
+        self.assertIsNone(payload["estimate_accuracy"])
+        self.assertIsNone(payload["capacity_used"])
+        self.assertEqual({"days": 3, "estimate_days": 5}, payload["capacity"])
+
     def test_req_011_show_exact_payload(self):
         self.seed()
         code, out, err = self.run_cli("show", "t-m1", "--json")
@@ -142,6 +152,8 @@ class MilestoneCliTests(unittest.TestCase):
             "velocity": {"committed_points": None, "completed_points": 0, "added_points": 0, "spilled_points": 0,
                          "spilled_epics": [], "say_do": None, "days_per_point": None,
                          "planned_days_per_point": None, "accuracy": None},
+            "completion_percent": 0, "estimate_accuracy": None, "capacity_used": None,
+            "capacity": {"days": 3, "estimate_days": 5},
             "moved_out": [],
             "epics": [
                 {"id": "t-a", "title": "A", "status": "open", "estimate_days": 3, "remaining_days": 3,

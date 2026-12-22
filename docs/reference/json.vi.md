@@ -187,6 +187,12 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `velocity.days_per_point` | số hoặc null | Số ngày làm việc đo được trên mỗi point của các epic đã đóng; null khi chưa đo được. |
 | `velocity.planned_days_per_point` | số hoặc null | Số ngày trên mỗi point ghi lúc kick-off; null khi không có. |
 | `velocity.accuracy` | số hoặc null | Số ngày trên mỗi point theo kế hoạch chia số đo được; null khi thiếu một trong hai. |
+| `completion_percent` | số nguyên hoặc null | Số epic đã đóng chia tổng số epic của milestone, tính theo phần trăm nguyên; null khi không có epic. |
+| `estimate_accuracy` | số hoặc null | Số ngày ước tính chia số ngày làm việc thực tế của các epic đã đóng không có point mà có cả hai, làm tròn 2 chữ số; null khi không có epic như vậy. |
+| `capacity_used` | số hoặc null | Tổng ước tính của các epic đã đóng chia `capacity.days`, làm tròn 2 chữ số; null khi không epic đã đóng nào có ước tính hoặc `capacity.days` bằng 0. |
+| `capacity` | object | Năng lực làm việc của milestone. |
+| `capacity.days` | số nguyên | `lanes` nhân số ngày làm việc, thứ Hai đến thứ Sáu, từ `start` đến `end`, tính cả hai đầu; không trừ ngày `away`. |
+| `capacity.estimate_days` | số nguyên | Tổng ước tính của mọi epic của milestone có ước tính; 0 khi không có. |
 | `finish` | chuỗi (ngày) hoặc null | Ngày epic cuối kết thúc; null khi chưa xếp epic nào. |
 | `overflow_days` | số nguyên | Số ngày làm việc quá `end`. |
 | `moved_out` | mảng đối tượng | Các epic đã chuyển ra sau kick-off, theo id. |

@@ -187,6 +187,12 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `velocity.days_per_point` | number or null | Measured working days per point of the closed epics; null when none is measured. |
 | `velocity.planned_days_per_point` | number or null | The days per point recorded at kick-off; null when none. |
 | `velocity.accuracy` | number or null | Planned over measured days per point; null when either is missing. |
+| `completion_percent` | integer or null | Closed epics over all epics of the milestone, as a whole percent; null without epics. |
+| `estimate_accuracy` | number or null | Estimated over actual working days of the closed epics without points that have both, rounded to 2 places; null without such an epic. |
+| `capacity_used` | number or null | Estimates of the closed epics over `capacity.days`, rounded to 2 places; null when no closed epic has an estimate or `capacity.days` is 0. |
+| `capacity` | object | The working capacity of the milestone. |
+| `capacity.days` | integer | `lanes` times the working days, Monday to Friday, from `start` to `end`, both included; `away` days are not subtracted. |
+| `capacity.estimate_days` | integer | The sum of the estimates of all epics of the milestone that have one; 0 without any. |
 | `finish` | string (date) or null | When the last epic ends; null without a placed epic. |
 | `overflow_days` | integer | Working days past `end`. |
 | `moved_out` | array of objects | Epics moved out after kick-off, by id. |

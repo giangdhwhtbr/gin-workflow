@@ -560,6 +560,25 @@ def velocity(milestone: Mapping[str, Any], beads: Beads, today: date) -> dict[st
             "accuracy": round(planned / pace, 2) if planned and pace else None}
 
 
+def totals(milestone: Mapping[str, Any], beads: Beads, today: date, default_lanes: int = 1,
+           pace: Pace = DEFAULT_PACE) -> dict[str, Any]:
+    """Completion, estimate accuracy, and capacity of one milestone, over its epics."""
+    epics = epics_of(milestone["id"], beads)
+    closed = [epic for epic in epics if epic.get("status") == "closed"]
+    measured = [(est, days) for epic in closed if points_of(epic) is None
+                and (est := epic_days(epic, pace)) is not None and (days := actual_days(epic, today)) is not None]
+    begin, end = period(milestone)
+    capacity_days = _workdays_before(begin, end + timedelta(days=1)) * lanes_of(milestone, default_lanes)
+    closed_estimates = [est for epic in closed if (est := epic_days(epic, pace)) is not None]
+    return {"completion_percent": round(100 * len(closed) / len(epics)) if epics else None,
+            "estimate_accuracy": (round(sum(e for e, _ in measured) / sum(d for _, d in measured), 2)
+                                  if measured else None),
+            "capacity_used": (round(sum(closed_estimates) / capacity_days, 2)
+                              if closed_estimates and capacity_days else None),
+            "capacity": {"days": capacity_days,
+                         "estimate_days": sum(est for epic in epics if (est := epic_days(epic, pace)) is not None)}}
+
+
 def show_payload(milestone: Mapping[str, Any], beads: Beads, start: date | None, today: date,
                  default_lanes: int = 1, confirmed: frozenset[str] | None = None,
                  deadline: date | None = None, builders: Sequence[str] = (),
@@ -575,6 +594,7 @@ def show_payload(milestone: Mapping[str, Any], beads: Beads, start: date | None,
             "integration": i.isoformat() if (i := _integration(milestone)) else None,
             "deadline": deadline.isoformat() if deadline else None,
             "days_per_point": pace.as_json(), "velocity": velocity(milestone, beads, today),
+            **totals(milestone, beads, today, default_lanes, pace),
             "moved_out": [{"id": epic["id"], "title": epic.get("title", ""), "status": epic.get("status"),
                            "points": points_of(epic), "moved_out_to": to}
                           for epic, to in moved_out(milestone, beads)],
