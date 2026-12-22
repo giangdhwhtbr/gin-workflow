@@ -93,14 +93,15 @@ execution_strategy:
 Tracks 5 to 11 follow this procedure. The developer and the reviewer both read it, with the sections "Readers", "Audit criteria", "Decisions on text that disagrees", and "Tests that pin text" of the spec.
 
 1. Write the inventory `.planning/reviews/gin-workflow-skill-audit/<file named by the track>` before changing any text, and commit it. One row per rule, in a table with the columns `#`, `Rule`, `Source` (`file:line` at the commit the track starts from), `Guard` (a CLI test, a text test, or `none`), and `Result` (empty). A rule is any sentence that changes what the reader does: a condition, an exception, a command, a flag, an order, a value, a stop.
-2. Rewrite the files to the six criteria. Fill `Result` for each row with one of: `kept: <file:line>`; `cli: <test name>`, only when that test fails without the behaviour; `decision: <row of the decisions table>`.
+2. Rewrite the files to the six criteria, each in the fewest words that still hold its rules. Adding an outcome line is not a rewrite: a file ends shorter than at the start commit, or the inventory says why it could not. Fill `Result` for each row with one of: `kept: <file:line>`; `cli: <test name>`, only when that test fails without the behaviour; `decision: <row of the decisions table>`.
 3. A rule worth dropping that fits none of the three stops the track: report `needs_clarification` with the rule and its source. Never drop it silently, and never add a rule.
 4. Check every command, flag, path, skill name, and config key left in the text against `--help` output or a grep (criterion 6). Run the tests that read plugin text, about 12 seconds, and the other test files the track lists:
    `python3 -m pytest -n auto -q tests/test_no_direct_bd.py tests/gin_qa/test_packaging.py tests/gin_ba/test_ba_packaging.py tests/workflow_core/test_{token_budget,skill_routing,skill_visibility,agent_files,harness_packaging,stage_brief,stage_handoff,stage_routes,gin_router,epic_comments,role_aware_skills,rule_packs,reviewer,workflow_script,assignments,agents_block,config_examples,docs_coverage,no_verify_stage,tech_doc_skill,write_doc_skill,rename_sweep,snapshot,retired_extension_sweep,retired_usage_sweep}.py`
+   When a line of `tests/install_smoke_test.sh` pins wording the track changes, update that line and run the script; it is not part of pytest.
    The whole suite takes about 19 minutes on this machine, longer than one command may run, so an agent does not start it. The dispatching session runs it before it closes the track.
 5. Update a test that pins changed wording as "Tests that pin text" says. A test that goes is named in the inventory with the CLI test that covers it.
 6. Commit the rewrite, its tests, and the filled inventory as one commit, so it reverts alone.
-7. The reviewer reads the old text with `git show <base>:<file>`, confirms the result of each row in the tree, and looks for rules of the old text that have no row. A wrong, empty, or missing row is a blocking finding. The report carries the note `inventory: <n> of <n> rows confirmed`; approval needs that note.
+7. The reviewer reads the old text with `git show <base>:<file>`, confirms the result of each row in the tree, and looks for rules of the old text that have no row. A wrong, empty, or missing row is a blocking finding, and so is a file that grew or stayed the same without a reason in the inventory, or a passage that several files of the group still repeat. The report carries the note `inventory: <n> of <n> rows confirmed`; approval needs that note.
 
 ## Tasks
 ### Track 1: Prime card cuts memories, and the baseline
@@ -352,6 +353,7 @@ Tracks 5 to 11 follow this procedure. The developer and the reviewer both read i
   - Test `tests/workflow_core/test_stage_handoff.py`
   - Test `tests/workflow_core/test_assignments.py`
   - Test `tests/workflow_core/test_harness_packaging.py`
+  - Test `tests/install_smoke_test.sh:183-203` (line 199 pins the old `/discuss <epic-id>`)
 - **Provider role**: `backend`
 - **Model:** `opus`
 - **Effort:** `medium`
@@ -391,6 +393,7 @@ Tracks 5 to 11 follow this procedure. The developer and the reviewer both read i
   - Test `tests/workflow_core/test_config_examples.py`
   - Test `tests/workflow_core/test_stage_handoff.py`
   - Test `tests/workflow_core/test_harness_packaging.py`
+  - Test `tests/install_smoke_test.sh:183-203` (only a line that pins changed wording)
 - **Provider role**: `backend`
 - **Model:** `opus`
 - **Effort:** `medium`
@@ -427,6 +430,7 @@ Tracks 5 to 11 follow this procedure. The developer and the reviewer both read i
   - Test `tests/workflow_core/test_agents_block.py`
   - Test `tests/workflow_core/test_harness_packaging.py`
   - Test `tests/workflow_core/test_milestone_cli.py`
+  - Test `tests/install_smoke_test.sh:183-203` (only a line that pins changed wording)
 - **Provider role**: `backend`
 - **Model:** `opus`
 - **Effort:** `medium`
@@ -465,6 +469,7 @@ Tracks 5 to 11 follow this procedure. The developer and the reviewer both read i
   - Test `tests/workflow_core/test_rule_packs.py`
   - Test `tests/workflow_core/test_agents_block.py`
   - Test `tests/workflow_core/test_harness_packaging.py`
+  - Test `tests/install_smoke_test.sh:183-203` (only a line that pins changed wording)
 - **Provider role**: `backend`
 - **Model:** `sonnet`
 - **Effort:** `medium`
@@ -509,7 +514,9 @@ Tracks 5 to 11 follow this procedure. The developer and the reviewer both read i
 - **Estimated complexity**: medium
 - **Decisions**:
   - Follow `## Rewrite procedure` of `.planning/plans/2026-12-22-skill-audit.md`.
-  - `e2e-tester.md` is a worker file: its steps and commands stay concrete.
+  - The first pass (commit `2784452e`) added an outcome line to each gin-qa skill and changed nothing else, so every gin-qa skill grew and gin-ba did not change. Its outcome lines and `/gin:setup` stay. The second pass applies criteria 2, 3, and 5 to all thirteen files and starts from the inventory `11-addons.md`, whose rows get new results.
+  - The precondition that setup has run has one home, the CLI: outside a set up project every `gin-qa` command prints `gin setup is required` and exits 2. The five skills that spell out `effective-config.yaml` say it in one short sentence: when a command says that, tell the user to run `/gin:setup` and stop. What to install when `gin-qa` is not on `PATH` stays.
+  - `e2e-tester.md` is a worker file: its steps and commands stay concrete. It and `explore-case.md` repeat each other for a session without subagents; that repeat stays only where the reader of one file does not have the other.
   - gin's own commands carry their prefix here too: `/setup` becomes `/gin:setup`.
   - The HTML contract in `mockup-html.md` and the field list in `legacy-description.md` stay complete, because `sdd` reads their output.
 - **Interfaces**: none.
