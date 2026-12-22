@@ -13,6 +13,7 @@ Epics `gin-workflow-legacy-inventory`, `gin-workflow-sprint-retro`, and `gin-wor
 - Before planning a new skill, measure: `cd plugins/gin-workflow/src/scripts && python3 -c "from pathlib import Path; from workflow_core.budget import description_chars; print(description_chars(Path('..')))"`.
 
 **Consequences**
+- The writing criteria and the rewrite procedure are in [skill-text-audit](skill-text-audit.md).
 - A plan that quotes exact skill text should check its description for `: ` and its length against the remaining budget.
 - Large rule additions to a capped skill move text into references, which the reviewer must check for lost rules.
 
