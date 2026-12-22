@@ -10,11 +10,11 @@
 
 | Kind of work | Model | Effort |
 |---|---|---|
-| Mechanical edits, documentation, boilerplate | weakest | `low` |
-| Bounded implementation with a clear spec | middle | `medium` |
+| Mechanical edits, documentation, boilerplate, locating code | weakest | `low` |
+| Bounded implementation with a clear spec, cross-module checks | middle | `medium` |
 | Cross-module change, security, migration, concurrency | strongest | `high` |
 
-Unclear requirements never raise the model or effort.
+Unclear requirements never raise the model or effort. Research returns `file:line` evidence.
 
 ## Requirement Analysis
 - Problem statement: ...

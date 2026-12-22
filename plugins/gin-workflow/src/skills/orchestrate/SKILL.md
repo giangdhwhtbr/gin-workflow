@@ -15,11 +15,11 @@ One command turns the approved plan into Beads tracks, routes, dependencies, wor
 
 ## Steps
 
-1. Ask for approval before production-impacting parallel work, a change of execution strategy, and skipping a worktree `project.worktree` asks for. Record each in the epic's notes (the brief's Approvals) once the epic exists.
+1. Ask for approval before production-impacting parallel work, a change of execution strategy, and skipping a worktree `project.worktree` asks for. Once the epic exists, record each in its notes (the brief's Approvals).
 2. Run `gin orchestrate --plan <path> --workflow-id <id> --actor <id>`, with `--no-worktrees` when the skip was approved.
 3. Exit 1: show every diagnostic, fix what the configuration or the plan allows without changing scope, and rerun. Never create beads by hand. Exit 2: report the cause and stop.
 
 ## Exit
 
 Return `orchestration_ready`. Do not begin execution.
-Show verbatim the `gin goal --workflow-id <workflow>` text the command printed and, unless the `gin` skill invoked this stage, end with its `Next: /clear, then /gin:execute <id-1> <id-2>` line.
+Show the printed `gin goal --workflow-id <workflow>` text verbatim and, unless the `gin` skill invoked this stage, end with its `Next: /clear, then /gin:execute <id-1> <id-2>` line.

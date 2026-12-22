@@ -6,13 +6,13 @@ A `decision` names a row of the decisions table of the spec, or a decision of tr
 
 Corrections by criterion 6: `specs template user-story.md` is `gin specs template user-story.md`, and `team check-plan` in `plan-schema.md` is `gin team check-plan`.
 
-Repeats that went by criterion 3: `quick` said twice that it makes no plan, bead, or gate. Step 6 of `quick` points to step 2 for the `escalate` stop. The introduction of `ship` listed the order that its numbered steps already give. The example "as the gin-workflow repository is" left step 7 of `ship`; the condition stays.
+Repeats that went by criterion 3: `quick` said twice that it makes no plan, bead, or gate. Step 6 of `quick` points to step 2 for the `escalate` stop. The introduction of `ship` listed the order that its numbered steps already give. The example "as the gin-workflow repository is" left step 7 of `ship`; the condition stays. The researcher routes, which `discuss` step 1 and `plan` step 6 both spelled out, have one home, the Route Rubric of `plan-schema.md`; both skills point to it.
 
 No test was removed. `test_roadmap_epic_reads_comments_in_time_order` reads the whole "Roadmap epic" block, and `test_step_one_reads_comments_newer_than_the_spec`, `test_plan_resolves_open_questions_first`, and `test_learn_comments_from_every_stage` read the whole step 1 of `plan`, because both passages are lists now. New tests: `test_a_stage_leaves_the_next_line_to_the_router`, `test_discuss_names_the_quick_exception`, and `test_ship_skill_points_to_the_ship_check_section`.
 
 `tests/install_smoke_test.sh:199` pinned the bare `/discuss <epic-id>`, which row 6 changes. It now pins `/gin:discuss <epic-id>`, and the script passes.
 
-No stage chain grew over its baseline in `measurement.md`; the chain of `plan` equals it. `skills/plan/SKILL.md` itself grew from 4,375 to 4,467 characters, because its exit names the router exception and `gin orchestrate`, and step 1 is a list. `plan-schema.md` shrank by the same amount.
+No stage chain grew over its baseline in `measurement.md`, and every file of the group is shorter than at the base commit.
 
 ## skills/discuss/SKILL.md
 
@@ -42,7 +42,7 @@ No stage chain grew over its baseline in `measurement.md`; the chain of `plan` e
 | 22 | The gate applies to every request, however simple | `skills/discuss/SKILL.md:18` | none | decision: `discuss` skill, line 18; now `skills/discuss/SKILL.md:25` |
 | 23 | A simple design can be a few sentences, but it is still presented and confirmed | `skills/discuss/SKILL.md:18` | none | kept: `skills/discuss/SKILL.md:25` |
 | 24 | Step 1: send code lookups and behavior checks to `gin:agent-researcher` as the brief's mode rules say | `skills/discuss/SKILL.md:22` | `test_discuss_and_plan_delegate_exploration_to_researcher` | kept: `skills/discuss/SKILL.md:29` |
-| 25 | Step 1: weakest model at `low` to locate code, middle model at `medium` for cross-module checks, returning `file:line` evidence | `skills/discuss/SKILL.md:22` | none | kept: `skills/discuss/SKILL.md:29` |
+| 25 | Step 1: weakest model at `low` to locate code, middle model at `medium` for cross-module checks, returning `file:line` evidence | `skills/discuss/SKILL.md:22` | none | kept: `skills/plan/plan-schema.md:13`, `skills/plan/plan-schema.md:14`, `skills/plan/plan-schema.md:17`; pointer in `skills/discuss/SKILL.md:29` |
 | 26 | Step 1: the main session reads only the lines needed to confirm claims before writing them | `skills/discuss/SKILL.md:22` | none | kept: `skills/discuss/SKILL.md:29` |
 | 27 | Step 1: several independent subsystems: say so first, help decompose into sub-projects with their own spec, plan, and implementation, and discuss only the first | `skills/discuss/SKILL.md:22` | none | kept: `skills/discuss/SKILL.md:29` |
 | 28 | Step 2: one question per message, multiple choice when possible | `skills/discuss/SKILL.md:23` | none | kept: `skills/discuss/SKILL.md:30` |
@@ -112,7 +112,7 @@ No stage chain grew over its baseline in `measurement.md`; the chain of `plan` e
 | 87 | Step 5: a roadmap entry with `Tracks:` is the start, and each track gets its `Area:` | `skills/plan/SKILL.md:22` | none | kept: `skills/plan/SKILL.md:25` |
 | 88 | Step 6: choose `Model:` and `Effort:` from the main harness catalog with the Route Rubric; explain in `Why:` | `skills/plan/SKILL.md:23` | `test_planning_and_orchestration_contracts_require_portable_route_guidance` | kept: `skills/plan/SKILL.md:26` |
 | 89 | Step 6: with unclear requirements, ask or return to `discuss` | `skills/plan/SKILL.md:23` | none | kept: `skills/plan/SKILL.md:26` |
-| 90 | Step 6: send code lookups and behavior checks to `gin:agent-researcher` as the mode rules say, weakest/`low` or middle/`medium`, for `file:line` citations | `skills/plan/SKILL.md:23` | `test_discuss_and_plan_delegate_exploration_to_researcher` | kept: `skills/plan/SKILL.md:26` |
+| 90 | Step 6: send code lookups and behavior checks to `gin:agent-researcher` as the mode rules say, weakest/`low` or middle/`medium`, for `file:line` citations | `skills/plan/SKILL.md:23` | `test_discuss_and_plan_delegate_exploration_to_researcher` | kept: `skills/plan/SKILL.md:26`, `skills/plan/plan-schema.md:13`, `skills/plan/plan-schema.md:14`, `skills/plan/plan-schema.md:17` |
 | 91 | Step 6: declare `execution_strategy` as in the schema | `skills/plan/SKILL.md:23` | none | kept: `skills/plan/SKILL.md:26` |
 | 92 | Step 7: no TBD/TODO, "add error handling", "write tests for the above", "similar to Task N", or undefined names | `skills/plan/SKILL.md:24` | none | kept: `skills/plan/SKILL.md:27` |
 | 93 | Step 8: every requirement maps to a track; names and signatures agree across tracks | `skills/plan/SKILL.md:25` | none | kept: `skills/plan/SKILL.md:28` |
