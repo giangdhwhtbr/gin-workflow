@@ -536,7 +536,13 @@ Tracks 5 to 11 follow this procedure. The developer and the reviewer both read i
 - **Estimated complexity**: medium
 - **Decisions**:
   - Measure with the method in `measurement.md`, at the last commit of Track 11. The card is printed from the source of each commit with the same Beads memories, so both values are taken again in this track.
-  - Check criterion 3 across groups: list each rule that two files still state, and report it as `needs_clarification` when it is not one of the repeats this plan keeps (`gin rules --files`, the greenfield line, `plan-handover.md`). This track edits no skill.
+  - Check criterion 3 across groups: list each rule that two files still state, and report it as `needs_clarification` when it is not one of the repeats below. This track edits no skill.
+    - Kept by this plan: `gin rules --files`, the greenfield line, `plan-handover.md`, the setup sentence of the four milestone skills (Track 9), and the precondition sentence of the five gin-qa skills (Track 11).
+    - Accepted by a track review with a reason: the save question with `gin commit` in the gin-qa skills, each with its own paths; the choice of the active milestone in `retro` and `milestone-close`; the estimate of files and modules in `gin` and `quick`, two entry points that run before the other is loaded; the `gin specs assets confirm` line in `capture` and `mockup`.
+    - List every repeat of both kinds in `measurement.md` with its reason.
+  - `measurement.md` also says that `discuss` step 1 names `plan-schema.md` for the researcher routes, a file of about 3,500 characters that the budget report does not count.
+  - The new text test allows the quoted CLI message in `team/references/lanes.md` (`run /plan for it`). A skill that breaks the test otherwise is reported, not edited.
+  - The dispatching session runs the whole suite, because it takes longer than one command of an agent may run. The track runs the text tests of the Rewrite procedure, the smoke test, and `mkdocs build --strict`.
   - `docs/contributing.md` gets the six criteria in one short list, for whoever writes the next skill.
   - `mkdocs` is not installed on this machine: install `requirements-docs.txt` into a virtual environment in the scratch folder.
 - **Interfaces**: none.
