@@ -75,6 +75,36 @@ class SkillVisibilityTests(unittest.TestCase):
                             hits.append(f"{path.relative_to(ROOT)}:{number}")
         self.assertEqual([], hits)
 
+    def test_slash_names_carry_the_plugin_prefix(self):
+        """A skill name a user types is `/<plugin>:<skill>`; a bare one is ambiguous across plugins."""
+        plugins = {"gin-workflow": "gin", "gin-qa": "gin-qa", "gin-ba": "gin-ba"}
+        names = {
+            prefix: {p.parent.name for p in (ROOT / "plugins" / plugin / "src/skills").glob("*/SKILL.md")}
+            for plugin, prefix in plugins.items()
+        }
+        # `/gin` itself is the entry command; the CLI prints it without a prefix.
+        every = sorted(set().union(*names.values()) - {"gin"}, key=len, reverse=True)
+        bare = re.compile(r"(?<![\w/.:~$-])/(%s)(?![\w/:-])(?!\.\w)" % "|".join(map(re.escape, every)))
+        prefixed = re.compile(r"(?<![\w/.:~$-])/(gin-qa|gin-ba|gin):([\w-]+)")
+        # A CLI message that `lanes.md` quotes verbatim.
+        quoted = ("plugins/gin-workflow/src/skills/team/references/lanes.md", "run /plan for it")
+        bare_hits, missing = [], []
+        for plugin in plugins:
+            for part in ("skills", "agents", "references"):
+                base = ROOT / "plugins" / plugin / "src" / part
+                for path in sorted(base.rglob("*.md")) if base.is_dir() else []:
+                    rel = path.relative_to(ROOT).as_posix()
+                    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                        for m in bare.finditer(line):
+                            if rel == quoted[0] and quoted[1] in line:
+                                continue
+                            bare_hits.append(f"{rel}:{number}: {m.group(0)}")
+                        for m in prefixed.finditer(line):
+                            if m.group(2) not in names[m.group(1)]:
+                                missing.append(f"{rel}:{number}: {m.group(0)}")
+        self.assertEqual([], bare_hits)
+        self.assertEqual([], missing)
+
 
 if __name__ == "__main__":
     unittest.main()

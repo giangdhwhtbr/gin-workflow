@@ -98,6 +98,17 @@ Adding a skill or a subcommand means documenting it.
 
 `tests/workflow_core/test_token_budget.py` caps sizes: each shared `gin-*` skill at 6,000 characters, each agent at 4,000, and each stage skill with the references it links at 12,000 (`quick` at 8,000). The gin-qa skills stay within 6,000 characters each, and the core never names `gin-qa` outside the `qa-track` skill (`tests/gin_qa/test_packaging.py`). Skills and agents reach tasks through `gin task`, never `bd` directly, except the Beads-only skills (`tests/test_no_direct_bd.py`).
 
+A skill, agent, or reference file meets six criteria (the skill text audit, `.planning/specs/2026-12-22-skill-audit-design.md`):
+
+1. It opens with its outcome: what is true when it has finished.
+2. A judgement step states the outcome and its constraints, with the reason when the reason decides an edge case; a fragile step keeps its command, flags, and order.
+3. A rule has one home, in the file whose reader acts on it; other files name the skill or the command.
+4. A file has one reader: text for the dispatching session and text for a worker do not share a file.
+5. Emphasis and absolute wording go where an exception exists, and the rule names the exception.
+6. Every command, flag, path, skill name, and config key exists, checked against `--help` output or a grep.
+
+Text that tells the user what to type writes a skill as `/gin:<name>`, `/gin-qa:<name>`, or `/gin-ba:<name>` (`test_slash_names_carry_the_plugin_prefix`); text that tells the model to load a skill uses the skill name.
+
 ## Documentation site
 
 `mkdocs.yml` builds `docs/` into the site at `https://giangdhwhtbr.github.io/gin-workflow/`. Preview it locally:
