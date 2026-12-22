@@ -310,7 +310,7 @@ Out of scope: an agent that confirms a spec, because the team policy decides who
 Features: Batch discuss (PM decision, 2026-11-26; from the gin-harness brief)
 Legacy: none
 Depends on: gin-workflow-stage-brief, gin-workflow-execute-workflow
-Evidence: PM decision in `/roadmap` on 2026-11-26; the gin-harness product brief (private), section 5.6 and Phase 0B; `plugins/gin-workflow/src/skills/discuss/SKILL.md` (one question per message, `project.max_questions`); `plugins/gin-workflow/src/skills/allocate/references/prep-catalog.md:10` (`question` prep tasks answer with `[gin answer]` comments); the discuss stage chain has 451 of 12,000 characters free.
+Evidence: PM decision in `/roadmap` on 2026-11-26; the gin-harness product brief (private), section 5.6 and Phase 0B; `plugins/gin-workflow/src/skills/discuss/SKILL.md` (one question per message, `project.max_questions`); `plugins/gin-workflow/src/skills/allocate/references/prep-catalog.md:10` (`question` prep tasks answer with `[gin answer]` comments); the discuss stage chain uses 7,671 of 12,000 characters, so 4,329 are free (`python3 -m workflow_core.budget --report` on 2026-12-22); `gin-workflow-stage-brief` moved the mode rules of discuss into `plugins/gin-workflow/src/templates/stage/discuss.<mode>.md`.
 Risks: a wrong answer spreads into specs without notice; counting only the asked questions misses those turned into assumptions, so the shadow run counts both and keeps a control group; checked on the team's project before release.
 
 ### One entry command
@@ -330,15 +330,15 @@ Risks: starting execution without a prompt is a new default (decided in discuss)
 
 ### Skill text audit for current models
 Epic: gin-workflow-skill-audit
-Points: 8 (36 skills and 6 agents across three plugins)
-Estimate: 2
+Points: 13 (39 skills and 6 agents in three plugins with a rule inventory per group, two components removed, three CLI changes; same size as gin-workflow-stage-brief = 13)
+Estimate: 6
 Kind: technical
 Complexity: medium: many files, each change small
 Goal: Every skill and agent states the outcome it wants in the fewest words that still hold the rules, measured before and after.
-Scope: run the bundled prompt audit over `plugins/*/src` and apply it skill by skill; outcomes and constraints for judgement steps, exact commands for fragile steps; arithmetic and lookup tables move to the CLI; incident history leaves the text; `claude plugin details` figures before and after; tests that pin phrases move to CLI behaviour; every team, workspace, and SDD rule stays, and the team tests are part of the acceptance.
-Out of scope: mode text (`gin-workflow-stage-brief`); new behaviour.
+Scope: run the bundled prompt audit over `plugins/*/src` and apply it file group by file group, with a rule inventory before each rewrite and a reconciliation by a fresh reviewer after; stage skills state outcomes and constraints, while agent files and `qa-track` keep exact steps and commands; the text that disagrees is corrected per the decisions table of the spec; the agent `qa-agent` and the skill `parallel-agents` are removed; four milestone values move from skill text into `gin milestone show --json`; the `gin prime` card prints each Beads memory as its key and first 160 characters; `gin setup doctor` reports a `bd prime` hook that runs beside the card; incident history leaves the text; `claude plugin details` figures before and after; tests that pin phrases move to CLI behaviour; every team, workspace, and SDD rule stays, and the team tests are part of the acceptance.
+Out of scope: mode text (`gin-workflow-stage-brief`), which is the fragments under `templates/stage/` and `references/stage-contract.md`; the rule packs and the artifact templates; new behaviour beyond the decisions table of the spec; an eval suite and checks on other harnesses; raising a cap; the content of the Beads memories.
 Features: Skill audit
 Legacy: none
 Depends on: gin-workflow-stage-brief
-Evidence: brief epic 11 and "Where the friction is"; `.planning/knowledge/skill-authoring-limits.md` (three files within 25 characters of their cap); Claude Code plugin measurement docs; Anthropic's prompt audit guide.
+Evidence: brief epic 11 and "Where the friction is"; `.planning/knowledge/skill-authoring-limits.md` (three files within 25 characters of their cap); Claude Code plugin measurement docs; Anthropic's prompt audit guide; the confirmed spec `.planning/specs/2026-12-22-skill-audit-design.md` (2026-12-22: 39 skills, and the scope widened by the user).
 Risks: a removed sentence held a rule that no test covered; the Vietnamese docs quote skill text.
