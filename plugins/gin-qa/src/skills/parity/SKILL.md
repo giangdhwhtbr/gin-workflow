@@ -5,9 +5,9 @@ description: Prove a rebuilt capability behaves like the legacy one by running b
 
 # Parity Proof
 
-`/gin-qa:parity <capability>`. All commands are `gin-qa parity <command>`; exit 1 means findings to fix, a difference, a failed or timed-out side command, or a `not proven` verdict; exit 2 means wrong usage, a missing tool, or an invalid `## Parity` section.
+Ends with a verdict on whether the rebuilt capability matches the legacy one on the same inputs. `/gin-qa:parity <capability>`. All commands are `gin-qa parity <command>`; exit 1 means findings to fix, a difference, a failed or timed-out side command, or a `not proven` verdict; exit 2 means wrong usage, a missing tool, or an invalid `## Parity` section.
 
-1. Preconditions: `gin` and `gin-qa` are on `PATH` and `.agent-workflow/generated/effective-config.yaml` exists; otherwise stop and name what to install or run (`install.sh --plugin gin-qa`, `/setup`). The project must use the SDD layout and the capability must have `parity` cases (`/gin-qa:cases`); otherwise stop and say what is missing.
+1. Preconditions: `gin` and `gin-qa` are on `PATH` and `.agent-workflow/generated/effective-config.yaml` exists; otherwise stop and name what to install or run (`install.sh --plugin gin-qa`, `/gin:setup`). The project must use the SDD layout and the capability must have `parity` cases (`/gin-qa:cases`); otherwise stop and say what is missing.
 2. Read the guidelines file (`plan --format json` names it under `guidelines`). Its rules override everything below. Without a valid `## Parity` section, propose one in the format of the template (`New:`, `Legacy:`, `Legacy environment: <name>; writes: yes|no`, `Malformed inputs: yes|no`). Ask which command runs each side, where the legacy system runs, and whether writes and malformed inputs are allowed. Write the section, and `parity` under `## Types`, only after the user confirms.
 3. `plan <capability> --format json` gives the work: `missing`, `stale`, `orphan`, `uncovered`, `findings`. Fix each finding first. Remove an `orphan` entry or repin it to an existing case.
 4. For each `missing` or `stale` case:

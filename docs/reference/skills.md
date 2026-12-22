@@ -69,7 +69,7 @@ See [QA](../guides/qa.md).
 | Skill | Purpose |
 |---|---|
 | `cases` | Write or update test cases from specs, one file per case under `cases/<capability>/` of the [QA home](../guides/qa.md#the-qa-home), traced to REQ-IDs |
-| `e2e` | Write, run, and check Playwright specs for `Type: e2e` cases by exploring the running application |
+| `e2e` | Write, run, and check Playwright specs for `e2e` cases by exploring the running application |
 | `parity` | Prove a rebuilt capability behaves like the legacy one by running both on the same inputs, comparing the outputs, and reading the verdict |
 | `report` | Write an offline HTML report of the test cases, with charts, filters, and per-step e2e screenshots |
 | `run` | Walk the manual cases of a capability with a tester, record each result, and file a bug bead linked to the case's epic for each failure |

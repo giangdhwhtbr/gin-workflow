@@ -69,7 +69,7 @@ Xem [QA](../guides/qa.md).
 | Skill | Mục đích |
 |---|---|
 | `cases` | Viết hoặc cập nhật test case từ spec, mỗi case một file dưới `cases/<capability>/` của [QA home](../guides/qa.md#the-qa-home), truy vết tới REQ-ID |
-| `e2e` | Viết, chạy và kiểm tra các Playwright spec cho các case `Type: e2e` bằng cách khám phá ứng dụng đang chạy |
+| `e2e` | Viết, chạy và kiểm tra các Playwright spec cho các case `e2e` bằng cách khám phá ứng dụng đang chạy |
 | `parity` | Chứng minh một capability được viết lại hoạt động như bản legacy bằng cách chạy cả hai trên cùng đầu vào, so sánh đầu ra, và đọc kết luận |
 | `report` | Viết báo cáo HTML offline của các test case, kèm biểu đồ, bộ lọc và ảnh chụp e2e theo từng bước |
 | `run` | Cùng tester đi qua các manual case của một capability, ghi từng kết quả, và tạo một bug bead liên kết với epic của case cho mỗi lỗi |

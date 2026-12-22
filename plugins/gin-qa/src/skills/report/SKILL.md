@@ -5,7 +5,7 @@ description: Write an offline HTML report of the test cases, with charts, filter
 
 # QA Report
 
-`/gin-qa:report [capability]`. The command is `gin-qa report`; exit 2 means no test cases in scope, wrong usage, or a missing tool.
+Writes an offline HTML report folder of the cases and their evidence. `/gin-qa:report [capability]`. The command is `gin-qa report`; exit 2 means no test cases in scope, wrong usage, or a missing tool.
 
 1. Preconditions: `gin` and `gin-qa` are on `PATH`. Otherwise stop and name what to install: `install.sh --plugin gin-qa` (or `--plugin all`) from a gin-workflow clone or through `remote-install.sh`.
 2. Run `gin-qa report [capability] --format json`. On exit 2, show stderr and stop.

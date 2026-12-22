@@ -5,7 +5,7 @@ description: Walk the manual test cases of a capability with a tester, record ea
 
 # Manual Run
 
-`/gin-qa:run <capability> [--change <epic>] [--all]`. Results are written by `gin-qa cases result`, bugs by `gin-qa cases bug`; never edit a case file yourself.
+Ends with a recorded result for each manual case that is due, and a bug for each failure the tester chose. `/gin-qa:run <capability> [--change <epic>] [--all]`. Results are written by `gin-qa cases result`, bugs by `gin-qa cases bug`; never edit a case file yourself.
 
 1. Preconditions: `gin` and `gin-qa` are on `PATH`. Otherwise stop and name what to install: `install.sh --plugin gin-qa` (or `--plugin all`) from a gin-workflow clone or through `remote-install.sh`.
 2. Run `gin-qa cases due <capability> [--change <epic>] [--all] --format json` and keep its `cases` in order. None: say nothing is due, offer `--all`, and stop.
