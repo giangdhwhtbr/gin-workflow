@@ -1,15 +1,16 @@
 # Legacy description
 
-The shape of a `description.md` with `Kind: legacy`. The header and the sections `## Summary`, `## Changes`, and `## Files` come from the `iteration.md` template; the three sections after them describe the feature as it works today.
+The shape of a `description.md` with `Kind: legacy`: the header lines and the first three sections of the `iteration.md` template, then three sections on the feature as it works today.
 
 ## Rules
 
-- Describe what the screenshots and the named code show, never what the feature should do.
-- A value the evidence does not settle is `?`, with a matching item under `## Open questions`.
+- Describe what the screenshots and the named code show, never what the feature should do. A value they do not settle is `?`, with a matching item under `## Open questions`.
+- `## Summary` is two or three sentences; `## Changes` is `none (as-is)`; `## Files` has one line per file under `legacy/`, with the screen it shows.
+- `## As-is behaviour` has one `### <Screen>` per screen, in the order a user meets them: its screenshot, purpose, field table, and actions.
+- `## Rules` holds the business rules seen across screens, each with the screens or code paths it comes from.
 - Type is one of `text`, `number`, `money`, `date`, `datetime`, `boolean`, `choice (<values>)`, `file`, `link`, or `table`.
 - Required is `yes`, `no`, or `?`.
 - Rule states a check or a behaviour seen on the screen or in the code, with its source when it comes from code (`src/orders/validate.py:42`).
-- One `### <Screen>` per screen, in the order a user meets them.
 
 ## Example
 

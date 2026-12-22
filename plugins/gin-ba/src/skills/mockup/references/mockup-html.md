@@ -1,14 +1,14 @@
 # Mockup HTML
 
-The structure every `mockup/index.html` follows, and the default look when the repository has no UI and the harness has no `frontend-design` skill.
+The structure every `mockup/index.html` follows, and the default look.
 
 ## Rules
 
-- One file. CSS in one `<style>`, JavaScript in one `<script>`, both inline. No `<link>`, no `src="http..."`, no `@import`, no web font: the file opens offline from `file://`.
-- Sample data is fictional: names like `Alex Pham`, amounts like `1,250.00`, dates near the folder's date.
+- One file that makes no network request and opens offline from `file://`: CSS in one inline `<style>`, JavaScript in one inline `<script>`; no `<link>`, `src="http..."`, `@import`, CDN, or web font.
+- Sample data is fictional, never real customer data: names like `Alex Pham`, amounts like `1,250.00`, dates near the folder's date.
 - Each screen is `<section class="screen" id="<screen-id>" data-title="<Screen title>">`. Ids match `[a-z][a-z0-9-]*` and never change after the BA has seen them: requirements cite them.
-- A screen with empty, error, or loading states holds one `<div data-state="<state>">` per state, `default` first.
-- An image larger than an icon is a `<div class="placeholder">` with a caption naming what it shows.
+- A screen with empty, error, or loading states makes them switchable: it holds one `<div data-state="<state>">` per state, `default` first.
+- No embedded image larger than an icon: it is a `<div class="placeholder">` with a caption naming what it shows.
 - Controls respond: a button that opens another screen links to `#<screen-id>`; a form shows its validation message on submit.
 
 ## Skeleton
@@ -80,4 +80,4 @@ The structure every `mockup/index.html` follows, and the default look when the r
 
 ## Default look
 
-When neither the repository's UI nor `frontend-design` sets the look, keep the skeleton's tokens: a neutral background, one accent colour, the system font, 8px radius, and a 16px spacing step. Text contrast stays at 4.5:1 or more, every control has a visible label, and focus outlines stay visible.
+Without another visual source, keep the skeleton's tokens. Text contrast stays at 4.5:1 or more, every control has a visible label, and focus outlines stay visible.

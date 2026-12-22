@@ -35,7 +35,8 @@ class BaPackagingTests(unittest.TestCase):
 
     def test_skill_budget_and_links(self):
         expected = {
-            "mockup": ["references/mockup-html.md", "references/mockup-html.md"],
+            "mockup": ["../capture/SKILL.md", "../capture/SKILL.md", "references/mockup-html.md",
+                       "references/mockup-html.md", "../capture/SKILL.md"],
             "capture": ["references/legacy-description.md"],
         }
         self.assertEqual(sorted(expected), sorted(p.name for p in (BA / "src/skills").iterdir()))
@@ -54,19 +55,27 @@ class BaPackagingTests(unittest.TestCase):
     def test_skills_hold_the_spec_rules(self):
         mockup = (BA / "src/skills/mockup/SKILL.md").read_text(encoding="utf-8")
         capture = (BA / "src/skills/capture/SKILL.md").read_text(encoding="utf-8")
+        look = (BA / "src/skills/mockup/references/mockup-html.md").read_text(encoding="utf-8")
+        shape = (BA / "src/skills/capture/references/legacy-description.md").read_text(encoding="utf-8")
         for text in (mockup, capture):
-            for needle in ("project.layout: sdd", "gin specs assets add", "Confirmed: <YYYY-MM-DD>",
-                           "frozen", "gin specs assets confirm", "[a-z][a-z0-9-]*", "Do not commit"):
+            for needle in ("gin specs assets add", "gin specs assets confirm", "[a-z][a-z0-9-]*", "Do not commit",
+                           "Only when the BA explicitly confirms"):
                 with self.subTest(needle=needle):
                     self.assertIn(needle, text)
-        for needle in ("mockup/index.html", '<section id="<screen-id>">', "`frontend-design`", "no network request",
-                       "empty, error, and loading", "`new`", "`change`"):
+        for needle in ("mockup/index.html", "`frontend-design`", "`new`", "`change`"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, mockup)
-        for needle in ("legacy/", "Kind: legacy", "`Field | Type | Required | Rule`", "## As-is behaviour",
-                       "## Rules", "## Open questions", "none (as-is)", "--legacy"):
+        for needle in ('<section class="screen" id="<screen-id>"', "no network request",
+                       "empty, error, or loading", "never real customer data"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, look)
+        for needle in ("legacy/", "Kind: legacy", "--legacy", "layout is not `sdd`", "frozen", "--new-capability"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, capture)
+        for needle in ("Kind: legacy", "| Field | Type | Required | Rule |", "## As-is behaviour", "## Rules",
+                       "## Open questions", "none (as-is)"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, shape)
 
     def test_capture_hints_an_uncloned_frozen_legacy(self):
         capture = (BA / "src/skills/capture/SKILL.md").read_text(encoding="utf-8")

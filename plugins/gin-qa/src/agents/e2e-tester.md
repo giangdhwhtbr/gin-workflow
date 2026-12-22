@@ -20,21 +20,8 @@ Read the guidelines and `explore-case.md` before anything else. The guidelines (
 
 ## Work
 
-Follow the loop in `explore-case.md` exactly: write step 1 only, run `gin-qa e2e run <TC-ID> --format json`, read `result.json` and the last step's `NN.aria.yml` and `url`, take the next step's locator from that snapshot and confirm it in the UI source, add the `Expected` assertions, run again until every case step is in the spec, `gin-qa e2e pin <TC-ID>`, run once more, then open every `NN.png` and confirm it shows what its step title says. Spec defects (locator, timing, navigation, wrong screen) get at most 3 fix rounds after the spec is complete. All commands are `gin-qa e2e <command>`.
-
-## Boundary
-
-- Write only the case's spec file, at its `spec` path.
-- Never commit. Never edit the fixture (`evidence.ts`), the guidelines, the test cases, another spec, or the application.
-- Never bend the spec to pass: when the application does not do what `Expected` says, the outcome is `app_defect`.
-- Never wait with `waitForTimeout`; assert with auto-waiting `expect(...)`.
+Follow `explore-case.md` exactly: write only what its first paragraph allows, give the spec the shape it shows, and run its loop from step 1 to step 6 without skipping the evidence review.
 
 ## Output
 
-Return exactly one line and nothing after it:
-
-`<TC-ID> done|app_defect|blocked <run folder> <reason>`
-
-- `done`: the last run passed and the screenshot review found nothing.
-- `app_defect`: name the step, its error, and the screenshot and snapshot paths.
-- `blocked`: the reason (the `baseURL` cannot be reached, no access, 3 rounds used up, or a step the UI cannot perform).
+Return the one line that `explore-case.md` defines under "Outcome", and nothing after it.
