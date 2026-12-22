@@ -10,7 +10,7 @@ Repeats that went by criterion 3: `quick` said twice that it makes no plan, bead
 
 No test was removed. `test_roadmap_epic_reads_comments_in_time_order` reads the whole "Roadmap epic" block, and `test_step_one_reads_comments_newer_than_the_spec`, `test_plan_resolves_open_questions_first`, and `test_learn_comments_from_every_stage` read the whole step 1 of `plan`, because both passages are lists now. New tests: `test_a_stage_leaves_the_next_line_to_the_router`, `test_discuss_names_the_quick_exception`, and `test_ship_skill_points_to_the_ship_check_section`.
 
-`tests/install_smoke_test.sh:199` pins the bare `/discuss <epic-id>`, which row 6 changes to `/gin:discuss <epic-id>`. The file is outside the write boundary of this track, so that line needs the new form before the smoke test runs again.
+`tests/install_smoke_test.sh:199` pinned the bare `/discuss <epic-id>`, which row 6 changes. It now pins `/gin:discuss <epic-id>`, and the script passes.
 
 No stage chain grew over its baseline in `measurement.md`; the chain of `plan` equals it. `skills/plan/SKILL.md` itself grew from 4,375 to 4,467 characters, because its exit names the router exception and `gin orchestrate`, and step 1 is a list. `plan-schema.md` shrank by the same amount.
 
