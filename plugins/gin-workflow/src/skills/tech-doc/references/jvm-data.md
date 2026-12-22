@@ -5,7 +5,7 @@ For Java, Kotlin, or Groovy code. Tag notes `data` (for `12-DATABASE.md`) and `f
 ## Schema files
 
 - Search `*.sql` DDL files, Flyway `V*__*.sql` under `db/migration`, and Liquibase changelogs (`databaseChangeLog` in XML, YAML, or JSON).
-- Search Flyway repeatable migrations `R__*.sql` (they rerun when their checksum changes and usually hold views, procedures, and functions).
+- Search Flyway repeatable migrations `R__*.sql` (they rerun when their checksum changes and usually hold views, procedures, and functions); the latest version of each file wins.
 - Record each `CREATE TABLE`, key, index, view, procedure, and trigger.
 - Resolve migration versions in order; the latest wins.
 

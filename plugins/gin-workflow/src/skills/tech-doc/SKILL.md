@@ -1,12 +1,12 @@
 ---
 name: tech-doc
-description: On /tech-doc only, write human-readable technical documentation (features, API, stack, integrations, architecture, structure, conventions, testing, concerns) from verified repository evidence.
+description: On /gin:tech-doc only, write human-readable technical documentation (features, API, stack, integrations, architecture, structure, conventions, testing, concerns) from verified repository evidence.
 disable-model-invocation: true
 ---
 
 # Tech Doc Skill
 
-When the run ends, the numbered files below hold verified, cited documentation of the scope for onboarding, architecture review, and planning. Run only on `/tech-doc`; other stages look code up on demand instead of reading these files.
+When the run ends, the numbered files below hold verified, cited documentation of the scope for onboarding, architecture review, and planning. Run only on `/gin:tech-doc`; other stages look code up on demand instead of reading these files.
 
 ## Roles and routes
 
@@ -32,7 +32,7 @@ The main session coordinates: it agrees scope, splits code areas, checks cross-f
    - `02-FEATURES.md`: find frontend routes and screens and the calls they make (`fetch`, axios, generated API clients, GraphQL hooks), and match each call to an endpoint by method and path.
    - `11-GLOSSARY.md`: tag `glossary` notes for business terms in a non-English language (concepts, statuses, roles, screen names, field labels) found in UI strings, i18n files, table and column names and comments, enum values, romanized identifiers, and code comments, each with `file:line`; not every UI string is a term.
 4. Document shape: default to the split set below under `.planning/codebase/` (with `project.layout: sdd`, `artifacts.codebase`, default `docs/codebase/`; a subsystem gets a `<scope-slug>/` subfolder). Start each file from `gin specs template codebase/<FILE>.md`, which honors overrides in `.agent-workflow/templates/`. Files from before numbering (`OVERVIEW.md` … `CONCERNS.md`) in the output folder or in `.agent-workflow/templates/codebase/` are renamed to their numbered names with `git mv` before writing, so history and project overrides carry over. Use a single combined document only when the user asks for one, the scope is very narrow, or an approved plan says so. A canonical file that covers a topic keeps its name (no `Backend.md` or `Database.md`). `11-GLOSSARY.md` and `13-CAPABILITIES.md` are the exceptions: they always live at the root of the output folder, also for a subsystem run, so one glossary and one capability catalog serve the whole repository.
-5. Write: one writer per document. Give each the output of `gin rules --files <pages to write>` and [references/docs-style.md](../../references/docs-style.md). One topic per file, linking to siblings instead of repeating them; Mermaid only where it clarifies architecture, data flow, or ownership. Every `05-API.md` and `02-FEATURES.md` row cites `file:line`; a cell without a citation is marked as inference. Every `Tables`, `Access Matrix`, and `Stored Logic` row of `12-DATABASE.md` cites `file:line`.
+5. Write: one writer per document. Give each the output of `gin rules --files <pages to write>` and [references/docs-style.md](../../references/docs-style.md). Clear prose with headings and short lists; one topic per file, linking to siblings instead of repeating them; Mermaid only where it clarifies architecture, data flow, or ownership. Every `05-API.md` and `02-FEATURES.md` row cites `file:line`; a cell without a citation is marked as inference. Every `Tables`, `Access Matrix`, and `Stored Logic` row of `12-DATABASE.md` cites `file:line`.
    - `11-GLOSSARY.md` merges into the existing file: one row per `Term` and `Lang`, sorted by `Lang`, then `Term`; a new row is `proposed`; a `confirmed` row keeps its `English`, and a run only adds `Evidence` and `Legacy identifiers` to it; a different meaning or translation for an existing row goes to `Conflicts`, never into the row; `Scope` lists every scope that contributed. Only the user sets `confirmed`.
    - `13-CAPABILITIES.md` groups the features of `02-FEATURES.md` by business purpose and merges into the existing file: every feature is in one Capability Map row or in `Unmapped`; a new capability is `proposed`; a `confirmed` capability keeps its name and `Summary`, and a run only adds features, services, and scopes to it; a different grouping or meaning for a `confirmed` capability goes to `Conflicts`, never into the row; the `Migration Inventory` counts the distinct screens, endpoints, and tables of the capability's map rows.
 6. Review: one reviewer per document. The writer fixes the findings, bounded by `routing.review.max_cycles`; unresolved ambiguity goes into `Inference And Uncertainty`.

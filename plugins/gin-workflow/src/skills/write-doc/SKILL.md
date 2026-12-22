@@ -1,6 +1,6 @@
 ---
 name: write-doc
-description: Use when asked to write or update a standalone document - README, runbook, setup or how-to guide, troubleshooting page, migration guide, ADR, changelog, or release notes. Not for specs or plans, codebase docs (/tech-doc), issues, or docs edits inside a lifecycle track.
+description: Use when asked to write or update a standalone document - README, runbook, setup or how-to guide, troubleshooting page, migration guide, ADR, changelog, or release notes. Not for specs or plans, codebase docs (/gin:tech-doc), issues, or docs edits inside a lifecycle track.
 ---
 
 # Write Doc
