@@ -2,7 +2,7 @@
 
 ## Method
 
-Before is commit `59427977`. After is the tree of `776de0f7`, the last commit of Track 11, measured by Track 12.
+Before is commit `59427977`. After is measured by Track 12 at the last commit of Track 11. `776de0f7` is the plan commit after Track 10; the totals are the same at both commits.
 
 1. `git archive 59427977 plugins/<name>/src` for the three plugins `gin-workflow`, `gin-qa`, `gin-ba`, extracted into a scratch folder.
 2. Each `src` copied to `<scratch>/skills/gin`, `<scratch>/skills/gin-qa`, and `<scratch>/skills/gin-ba`.
@@ -123,7 +123,7 @@ Totals: always-on 1,527 tokens before (1,151 + 273 + 103), 1,489 after (1,113 + 
 
 | File | Before | After | Reason |
 |---|---|---|---|
-| `gin-workflow/skills/execute/workflow.md` | 1,796 | 2,032 | The list of cases that must not run in parallel moved in from the removed `parallel-agents` skill (decision of Track 6), and the file now ends every track "closed or with its next command". |
+| `gin-workflow/skills/execute/workflow.md` | 1,796 | 2,032 | The list of cases that must not run in parallel moved in from the removed `parallel-agents` skill (decision of Track 4), and the file now ends every track "closed or with its next command". |
 | `gin-workflow/skills/learn/SKILL.md` | 2,846 | 2,963 | It opens with its outcome, and step 6 names who posts the `[gin learn]` comments: `gin execute close` for an unattended run, the session otherwise (decision table, `learn` line 16). |
 | `gin-workflow/skills/review/ledger.md` | 2,745 | 3,000 | The reviewer reads it by path, so it now opens with its outcome and names the flags (`--review-ref`, `--actor-id`, `--finding-id`, `--lease-id`) that the ledger refuses to run without (criterion 6). The rules of the `review` skill and the agent moved here only when they apply with the ledger. |
 | `gin-workflow/skills/review-response/SKILL.md` | 4,631 | 4,646 | It opens with its outcome and its description names the stages that use it. The definition of a blocking finding left it for `code-reviewer.md`. |
@@ -148,7 +148,7 @@ Kept by the plan:
 |---|---|---|
 | `gin rules --files` | `execute`, `agents/developer.md` and others | Each reader acts on it; `test_token_budget.py` pins it. |
 | The greenfield line | `execute`, `agents/developer.md` | Same. |
-| `plan-handover.md` | `gin`, `plan` | The plan decision names the file as the shared home. |
+| `plan-handover.md` | `gin`, `plan` | The plan decision names the file as the shared home. It also repeats step 10 of `plan`, because the session that approves the plan has not loaded the `plan` skill. |
 | "When it says `gin setup` is required, tell the user to run `/gin:setup` once and stop", with "It is outside the lifecycle and records no gate" | `allocate`, `milestone-close`, `retro`, `roadmap` | The setup sentence of the four milestone skills (Track 9): each skill can be typed without the others loaded. |
 | "When `gin-qa` is not on PATH, stop and name `install.sh --plugin gin-qa`", and "when a command says `gin setup` is required..." | `cases`, `e2e`, `parity`, `report`, `run`, `tests` (and `setup` for the second) | The precondition sentence of the five gin-qa skills (Track 11). |
 
@@ -160,18 +160,13 @@ Accepted by a track review:
 | The choice of the active milestone: "with none or several, list the open milestones and ask which one"; "milestones need Beads"; "on a non-zero exit, report its message and stop" | `retro`, `milestone-close` | Each is typed alone and runs before the other is loaded. |
 | The estimate of files and modules | `gin`, `quick` | Two entry points; each runs before the other is loaded. |
 | `gin specs assets confirm` | `capture`, `mockup` | Each skill ends on it, and the BA may run only one of them. |
-
-Found by the scan and named by neither list above (reported to the dispatching session for a decision):
-
-| Rule | Files |
-|---|---|
-| "Add `--workflow-id <id>` if the user named a workflow the brief does not show" | the ten stage skills: `discuss`, `execute`, `gin`, `orchestrate`, `plan`, `progress`, `quick`, `review`, `ship`, `workflow` (pinned by `test_stage_skills_inline_the_brief_and_the_fallback`) |
-| The frozen workspace entries: "print `gin workspace clone <path>` and continue without it"; "when the command fails, say the state of the frozen entries is unknown, give the error, and continue" | `capture` (gin-ba), `explain`, `tech-doc` |
-| "On exit 2, stop and report any commit already made" | `e2e` (gin-qa), `qa-track` |
-| "The host's branch protection enforces approvals" | `team`, `team-setup` |
-| "This question does not count against `project.max_questions`" | `discuss`, `roadmap/references/manager-view.md` |
-| "After `project.max_cycles` cycles without approval, ask the user instead of retrying" | `review`, `review-response` |
-| "With `push` or `host`, run the tests of the changed code only" | `agents/code-reviewer.md`, `review` (the decision table keeps both rules for `run_at`) |
-| "Do not run mutating commands, scripts, builds, or tests" | `agents/agent-researcher.md`, `agents/docs-writer.md` (two workers, each with its own file) |
-| "Read the guidelines file (`plan --format json` names it under `guidelines`)" | `parity`, `tests` |
-| "Exit 1 means findings to fix; exit 2 wrong usage or a missing tool" | `cases`, `e2e` |
+| "Add `--workflow-id <id>` if the user named a workflow the brief does not show" | the ten stage skills: `discuss`, `execute`, `gin`, `orchestrate`, `plan`, `progress`, `quick`, `review`, `ship`, `workflow` | The plan keeps the first lines of a stage skill, and `test_stage_skills_inline_the_brief_and_the_fallback` pins them. |
+| The frozen workspace entries (`gin workspace clone <path>`; unknown state on failure) | `capture` (gin-ba), `explain`, `tech-doc` | Each is typed alone, in two plugins. |
+| "On exit 2, stop and report any commit already made" | `e2e` (gin-qa), `qa-track` | `e2e` is typed alone and asks the user before a commit; the worker of a QA track commits itself. |
+| "The host's branch protection enforces approvals" | `team`, `team-setup` | One records gates, the other proposes the policy once. |
+| "This question does not count against `project.max_questions`" | `discuss`, `roadmap/references/manager-view.md` | Two different questions that do not count. |
+| "After `project.max_cycles` cycles without approval, ask the user instead of retrying" | `review`, `review-response` | The owner of a lane answers a pull request review with `review-response` alone. |
+| "With `push` or `host`, run the tests of the changed code only" | `agents/code-reviewer.md`, `review` | The `run_at` decisions table keeps both rules. |
+| "Do not run mutating commands, scripts, builds, or tests" | `agents/agent-researcher.md`, `agents/docs-writer.md` | Two workers; each loads only its own file. |
+| "Read the guidelines file (`plan --format json` names it under `guidelines`)" | `parity`, `tests` | Each skill is typed alone. |
+| "Exit 1 means findings to fix; exit 2 wrong usage or a missing tool" | `cases`, `e2e` | Each skill is typed alone. |
