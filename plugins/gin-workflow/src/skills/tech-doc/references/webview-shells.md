@@ -1,6 +1,6 @@
 # WebView shell scouting
 
-Use this reference when the code area is an Android or iOS app that loads server pages in a WebView. The app is a shell: its screens are server routes. Tag notes `features` (for `02-FEATURES.md`) and `routes` (for `05-API.md`). Every note carries `file:line`.
+For an Android or iOS app that loads server pages in a WebView: its screens are server routes. Tag notes `features` (for `02-FEATURES.md`) and `routes` (for `05-API.md`). Every note carries `file:line`.
 
 ## Android
 

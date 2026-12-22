@@ -5,7 +5,7 @@ description: Use when asked to write or update a standalone document - README, r
 
 # Write Doc
 
-Write or update one standalone document so that every team member gets the same structure and the same checks. This skill sits outside the lifecycle: it never records a gate, never creates a Beads task, never stops for `/setup`, and commits only when the user asks.
+When the run ends, one standalone document is written or updated, and `gin docs check` exits 0 on it. The skill sits outside the lifecycle: it never records a gate, never creates a Beads task, never stops for `/gin:setup`, and commits only when the user asks.
 
 ## Document types
 
@@ -19,11 +19,11 @@ Write or update one standalone document so that every team member gets the same 
 
 ## Steps
 
-1. Classify the request: document type, target path, and new file or update. Ask one question only when the type or the target cannot be inferred. A request that describes a shape outside the table is written without a template, under the same rules.
-2. Gather evidence from the code, configuration, and scripts the document describes: `codegraph explore "<question>"` when `.codegraph/` exists, otherwise grep and read. Check every command, path, flag, and default the document states against the repository.
+1. Classify the request: document type, target path, and new file or update. Ask one question only when the type or target cannot be inferred. A shape outside the table is written without a template, under the same rules.
+2. Gather evidence from the code, configuration, and scripts the document describes: `codegraph explore "<question>"` when `.codegraph/` exists, otherwise grep and read. Check every command, path, flag, and default the document states.
 3. Load the template with `gin specs template <name>`, the rules with `gin rules --files <target>`, and [references/docs-style.md](../../references/docs-style.md).
 4. Write. A new file starts from the template; fill every placeholder. In an existing file, change only the sections the request names and leave every other line unchanged; restructure the file only when the request asks for it.
-5. Run `gin docs check <target>`, adding `--template <name>` for a new file, and fix every finding until it exits 0. Then read the page once against `docs-style.md` for what the command cannot check, first of all that each claim matches the code.
-6. Report: the file written, the sections changed, the evidence files, the commands checked against the repository and those that were not, and the `docs check` output.
+5. Run `gin docs check <target>`, adding `--template <name>` for a new file, and fix every finding until it exits 0. Then read the page once against `docs-style.md` for what the command cannot check, first that each claim matches the code.
+6. Report the file, the sections changed, the evidence files, the commands checked and those not checked, and the `docs check` output.
 
-When a template is unknown, `docs check` exits 2: stop and name the template instead of inventing its structure.
+An unknown template makes `docs check` exit 2: stop and name it instead of inventing its structure.
