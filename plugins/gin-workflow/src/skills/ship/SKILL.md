@@ -11,12 +11,12 @@ allowed-tools: Bash(gin stage *)
 
 # Ship
 
-Check → confirm reviews → reconcile knowledge → present options → run the approved `gin ship` command → hand off.
+This ends with the user's chosen option run by one `gin ship` command, after checks, reviews, and knowledge records.
 
 ## Steps
 
-1. Run `gin ship check --workflow-id <id>` once. Show each `warn` line and a failure as printed, and stop on a failure. A `skipped` `qa` step means: tell the user the QA check was skipped; a `warn` one lists missing or stale cases that `project.qa_check: warn` lets through (the `qa-track` skill, Ship check, covers a failed one). A `parity` line lists what the parity proof does not show; `project.parity_proof` (`off`, `warn`, `block`) decides whether it stops the ship.
-2. Confirm that each track's review is approved or waived; the CLI cannot read this with `project.review_ledger` off. Send a track that is neither back to `/gin:review`. When the `branch review` step fails, do step 3 first, then follow its `next:` line: `gin:code-reviewer` reviews the branch diff as the `review` skill's reviewer, and `gin reviewer record --branch` records its two verdicts. On `changes requested`, reopen the track that owns the finding (`gin task reopen`) and fix it there.
+1. Run `gin ship check --workflow-id <id>` once. Show each `warn` line and a failure as printed, and stop on a failure. A `skipped` `qa` step means: tell the user the QA check was skipped; a `warn` one lists missing or stale cases that `project.qa_check: warn` lets through (for a failed one, the "Ship check" section of the `qa-track` skill's `session.md`). A `parity` line lists what the parity proof does not show; `project.parity_proof` (`off`, `warn`, `block`) decides whether it stops the ship.
+2. Confirm that each track's review is approved or waived; the CLI cannot read this with `project.review_ledger` off. Send a track that is neither back to `/gin:review`. When the `branch review` step fails, do step 3 first, then follow its `next:` line: `gin:code-reviewer` reviews the branch diff, and `gin reviewer record --branch` records its two verdicts. On `changes requested`, reopen the track that owns the finding (`gin task reopen`) and fix it there.
 3. Before the options, reconcile knowledge per `learn` and commit the records on the feature branch; a commit after approval may touch only `.planning/specs/`, `.planning/reviews/`, and `.planning/knowledge/`.
 4. Present exactly the options that `gin ship check` printed under `options`, without extra explanation:
    - Named branch: `1. Merge back to <base> locally` · `2. Push and create a Pull Request` · `3. Keep the branch as-is` · `4. Discard this work`
@@ -27,9 +27,9 @@ Check → confirm reviews → reconcile knowledge → present options → run th
    - Once the pull request has merged on the host, run `gin ship close`; add `--evidence <pr-url>` after a squash merge.
    - To keep, run `gin ship keep`.
    - To discard, run `gin ship discard`, which lists what it deletes; show the list, and only after the user typed the word `discard`, run `gin ship discard --confirm discard`.
-6. On exit 1, report the `cause:`, `done:`, and `next:` lines as printed, and do not retry. A failed suite goes to the `debugging` skill. A change after approval needs the last approved track reopened (`gin task reopen`) and reviewed again. A base that cannot fast-forward and a merge conflict go to the user: never rebase the base. On exit 2, report `error:` and `next:`, and never run a refused command again. When `next:` names a missing flag, ask the user (never guess): the base branch for `--base <branch>`, or an actor for `--actor <id>` on `merge` or `close`; then run the same command again with that flag, and keep `--base` on every later `gin ship` command.
-7. If this repository is itself a plugin/marketplace source installed elsewhere on this host (as the gin-workflow repository is), refresh each platform's installed snapshot (see `docs/reference/troubleshooting.md`).
-8. Handoff: list `gin task ready --exclude-label prep` tasks grouped by dependency readiness and non-overlapping file scope, mark which can run in parallel, then the dependent epics that received a `[gin ship]` comment, and the `/steward` line when `gin ship pr` printed it, and end with `Next: /clear, then /gin:execute <id-1> <id-2>`.
+6. On exit 1, report the `cause:`, `done:`, and `next:` lines as printed, and do not retry. A failed suite goes to the `debugging` skill. A change after approval needs the last approved track reopened (`gin task reopen`) and reviewed again. A base that cannot fast-forward and a merge conflict go to the user: never rebase the base. On exit 2, report `error:` and `next:`, and never run a refused command again. When `next:` names a missing flag, ask the user (never guess) for the base branch (`--base <branch>`) or the actor (`--actor <id>`, on `merge` or `close`), run the same command again with it, and keep `--base` on every later `gin ship` command.
+7. If this repository is itself a plugin/marketplace source installed elsewhere on this host, refresh each platform's installed snapshot (see `docs/reference/troubleshooting.md`).
+8. Handoff: list `gin task ready --exclude-label prep` tasks grouped by dependency readiness and non-overlapping file scope, mark which can run in parallel, then the dependent epics that received a `[gin ship]` comment, and the `/steward` line when `gin ship pr` printed it. Then, unless the `gin` skill invoked this stage, end with `Next: /clear, then /gin:execute <id-1> <id-2>`.
 
 ## Exit
 

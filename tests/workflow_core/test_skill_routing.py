@@ -296,6 +296,11 @@ class SkillRoutingTests(unittest.TestCase):
         for banned in ("sonnet", "opus", "haiku"):
             self.assertNotIn(banned, text.lower())
 
+    def test_discuss_names_the_quick_exception(self):
+        gate = line_with(read("skills/discuss/SKILL.md"), "**Hard gate:**")
+        self.assertIn("however simple the request", gate)
+        self.assertIn("The one exception is a change that goes through the `quick` skill", gate)
+
     def test_discuss_scores_every_workflow(self):
         text = (SRC / "skills/discuss/SKILL.md").read_text(encoding="utf-8")
         for needle in ("../roadmap/references/story-points.md", "`Points:`", "--stage discuss", "gin points",
@@ -406,8 +411,9 @@ class SkillRoutingTests(unittest.TestCase):
         for needle in ("[gin learn] <stage> <track-id|->:", "## Learnings", "knowledge_candidates", "Reconcile (ship, before the options)"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, learn)
-        self.assertIn("write no comment except `[gin learn]`", read("skills/discuss/SKILL.md"))
-        plan = next(l for l in read("skills/plan/SKILL.md").splitlines() if l.startswith("1. Require"))
+        self.assertIn("Write no comment except `[gin learn]`", read("skills/discuss/SKILL.md"))
+        plan = read("skills/plan/SKILL.md")
+        plan = plan[plan.index("1. Require"):plan.index("\n2. ")]
         self.assertIn("other than `[gin learn]`", plan)
         self.assertTrue(line_with(learn, "`gin execute close` posts", "unattended workflow run", "dispatching session"))
         self.assertIn("as `[gin learn]` per `learn`", read("skills/execute/SKILL.md"))
@@ -578,6 +584,10 @@ class LeanLifecycleSkillTests(unittest.TestCase):
     def test_ship_skill_sends_a_failed_branch_review_to_the_reviewer(self):
         self.assertTrue(line_with(read("skills/ship/SKILL.md"), "branch review", "gin:code-reviewer",
                                   "gin reviewer record --branch", "step 3 first"))
+        self.assertNotIn("`review` skill's reviewer", read("skills/ship/SKILL.md"))
+
+    def test_ship_skill_points_to_the_ship_check_section(self):
+        self.assertTrue(line_with(read("skills/ship/SKILL.md"), "\"Ship check\" section of the `qa-track` skill"))
 
     def test_execute_follows_worktree_ledger_and_run_at(self):
         execute = read("skills/execute/SKILL.md")
@@ -788,6 +798,8 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("`push`", scope)
         self.assertIn("`host`", scope)
         self.assertTrue(line_with(quick, "`allowed`", "`run_at`", "`review`"))
+        self.assertIn("With `host` the entries are only lint and typecheck", scope)
+        self.assertIn("the developer and the reviewer of a track", scope)
 
     def test_setup_team_setup_workflow_and_contract(self):
         self.assertIn("--set verify.run_at=host", read("skills/setup/SKILL.md"))

@@ -20,7 +20,8 @@ def line_with(text: str, needle: str) -> str:
 
 class TestDiscussReadsComments(unittest.TestCase):
     def test_roadmap_epic_reads_comments_in_time_order(self):
-        line = line_with(skill("discuss"), "**Roadmap epic:**")
+        text = skill("discuss")
+        section = text[text.index("**Roadmap epic:**"):text.index("**Hard gate:**")]
         for needle in (
             "`gin task comments <id> --json`",
             "`created_at` order",
@@ -29,7 +30,7 @@ class TestDiscussReadsComments(unittest.TestCase):
             "which comments to keep",
             "markdown task backend",
         ):
-            self.assertIn(needle, line)
+            self.assertIn(needle, section)
 
     def test_spec_records_comments_considered(self):
         line = line_with(skill("discuss"), "**Write the spec**")
@@ -38,11 +39,12 @@ class TestDiscussReadsComments(unittest.TestCase):
 
 class TestPlanReadsNewerComments(unittest.TestCase):
     def test_step_one_reads_comments_newer_than_the_spec(self):
-        step = line_with(skill("plan"), "1. Require `requirement_confirmed`")
+        text = skill("plan")
+        step = text[text.index("1. Require `requirement_confirmed`"):text.index("\n2. ")]
         for needle in (
             "`gin task comments <epic> --json`",
             "Comments considered:",
-            "return to `/discuss <epic>`",
+            "return to `/gin:discuss <epic>`",
             "markdown",
         ):
             self.assertIn(needle, step)

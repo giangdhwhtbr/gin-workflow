@@ -46,6 +46,13 @@ class StageHandoffTests(unittest.TestCase):
                 self.assertIn("`Next: /clear, then /gin:execute <id-1> <id-2>`", text)
                 self.assertNotIn("Next commands:", text)
 
+    def test_a_stage_leaves_the_next_line_to_the_router(self):
+        # the stage contract wins: a stage shows its `Next:` line unless the `gin` skill invoked it
+        for skill in ("orchestrate", "ship", "plan"):
+            with self.subTest(skill=skill):
+                line = next(line for line in read(f"skills/{skill}/SKILL.md").splitlines() if "`Next:" in line)
+                self.assertIn("unless the `gin` skill invoked this stage", line)
+
     def test_orchestrate_keeps_the_goal_text(self):
         self.assertIn("`gin goal --workflow-id <workflow>`", read("skills/orchestrate/SKILL.md"))
 

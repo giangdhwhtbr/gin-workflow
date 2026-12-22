@@ -32,7 +32,8 @@ class TestRoleAwareSkills(unittest.TestCase):
 
     def test_plan_resolves_open_questions_first(self):
         text = (SRC / "skills/plan/SKILL.md").read_text(encoding="utf-8")
-        step = next(line for line in section(text, "## Steps").splitlines() if line.startswith("1. "))
+        steps = section(text, "## Steps")
+        step = steps[steps.index("\n1. "):steps.index("\n2. ")]
         for needle in ("## Open Technical Questions", "Decision:", "record plan-approved"):
             self.assertIn(needle, step)
         self.assertIn("03-design.md", (SRC / "templates/stage/plan.sdd.md").read_text(encoding="utf-8"))

@@ -11,16 +11,15 @@ allowed-tools: Bash(gin stage *)
 
 # Orchestrate
 
-Run one command that turns an approved plan into Beads tracks, routes, dependencies, worktrees, and the `orchestration_ready` gate. Beads is the only source of status, ownership, readiness, dependencies, blockers, and closure.
+One command turns the approved plan into Beads tracks, routes, dependencies, worktrees, and the `orchestration_ready` gate. Beads is the only source of status, ownership, readiness, dependencies, blockers, and closure.
 
 ## Steps
 
-1. Ask for approval before production-impacting parallel work, a change of execution strategy, and skipping a worktree that `project.worktree` asks for. Record each in the epic's notes (the brief's Approvals) once the command has created it.
-2. Run `gin orchestrate --plan <path> --workflow-id <id> --actor <id>`, adding `--no-worktrees` when the skip was approved.
-3. Exit 1: show every diagnostic, fix what the configuration or the plan allows without changing scope, and run it again. Never create beads by hand. Exit 2: report the cause and stop.
+1. Ask for approval before production-impacting parallel work, a change of execution strategy, and skipping a worktree `project.worktree` asks for. Record each in the epic's notes (the brief's Approvals) once the epic exists.
+2. Run `gin orchestrate --plan <path> --workflow-id <id> --actor <id>`, with `--no-worktrees` when the skip was approved.
+3. Exit 1: show every diagnostic, fix what the configuration or the plan allows without changing scope, and rerun. Never create beads by hand. Exit 2: report the cause and stop.
 
 ## Exit
 
 Return `orchestration_ready`. Do not begin execution.
-
-Show verbatim the text of `gin goal --workflow-id <workflow>` that the command printed, then end with its `Next: /clear, then /gin:execute <id-1> <id-2>` line.
+Show verbatim the `gin goal --workflow-id <workflow>` text the command printed and, unless the `gin` skill invoked this stage, end with its `Next: /clear, then /gin:execute <id-1> <id-2>` line.

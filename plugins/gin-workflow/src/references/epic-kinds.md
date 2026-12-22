@@ -3,12 +3,10 @@
 An epic has one kind: `capability`, `technical`, or `parity`. Without a `kind:` label the kind is `capability`.
 
 ## Where the kind lives
-The kind is the epic's `kind:` label. The spec repeats it on a `Kind:` line, which the gate checks.
-
-Add the line to a technical or parity spec. A capability spec may omit it. In a change folder (`project.layout: sdd`) `01-proposal.md` carries `Epic: <id>` and the `Kind:` line; with the legacy layout the line is in the design spec. A label and a `Kind:` line that disagree, two `kind:` labels, an unknown kind, or an unreadable tracker make `gin` refuse the epic with a message that names the cause.
+The kind is the epic's `kind:` label. The spec repeats it on a `Kind:` line, which the gate checks; only a capability spec may omit it. In a change folder (`project.layout: sdd`) `01-proposal.md` carries `Epic: <id>` and the `Kind:` line; with the legacy layout the line is in the design spec. A label and a `Kind:` line that disagree, two `kind:` labels, an unknown kind, or an unreadable tracker make `gin` refuse the epic with a message that names the cause.
 
 ## Epic without a label
-Ask once which kind it is. Then run `gin task update <epic> --add-label kind:<kind>`.
+Ask once which kind it is, then run `gin task update <epic> --add-label kind:<kind>`.
 
 ## Capability
 Discuss as usual: stories, use cases, and diagrams.

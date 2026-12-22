@@ -8,7 +8,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 
 | Skill | Mục đích | Kết thúc bằng |
 |---|---|---|
-| `discuss` | Làm rõ một yêu cầu thành design spec đã xác nhận trước mọi việc lập plan, task hay code | `requirement_confirmed` |
+| `discuss` | Làm rõ một yêu cầu thành design spec đã xác nhận trước mọi việc lập plan, task hay code. Thay đổi đi qua `quick` thì bỏ qua bước này | `requirement_confirmed` |
 | `plan` | Biến spec đã xác nhận thành plan triển khai với các track đã định tuyến | `plan_approved`, rồi `orchestration_ready` ngoài team mode |
 | `orchestrate` | Chỉ ở team mode: chạy `gin orchestrate` để phản chiếu plan thành các track Beads, xác định các provider route, và chuẩn bị workspace cô lập. Ngoài team mode, `plan` chạy lệnh này | `orchestration_ready` |
 | `execute` | Triển khai và kiểm chứng các track sẵn sàng: mọi track không cần người trong một lần chạy workflow trên Claude Code, hoặc một track trong subagent native hoặc ngay trong session | track được đóng |

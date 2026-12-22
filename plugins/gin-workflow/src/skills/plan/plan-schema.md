@@ -51,16 +51,16 @@ execution_strategy:
   rationale: Concrete reason for the selected mode
 ```
 
-- Valid pairings are only `direct` with `workers.mode: sequential`, and `worker` with `workers.mode: parallel`.
-- Every track is dispatched to a subagent or worker at its manifest route; `mode` only schedules them: `direct` / `sequential` runs one track at a time, `worker` / `parallel` runs independent tracks together.
-- `workers.mode` declares scheduling behavior only. It never contains provider model names, commands, credentials, or implementation methodology.
+- The only valid pairings are `direct` with `workers.mode: sequential`, and `worker` with `workers.mode: parallel`.
+- Every track is dispatched to a subagent or worker at its manifest route; `mode` only schedules: `direct` runs one track at a time, `worker` runs independent tracks together.
+- `workers.mode` never contains provider model names, commands, credentials, or implementation methodology.
 
 ## Tasks
 ### Track 1: {name}
 - **Dependencies**: none | Track N | Tracks N, M (`,` or `;`; a note in parentheses may follow an item)
 - **Repo**: workspace only: the `workspace.repos` path this track changes, `.` for the parent
 - **Reads**: workspace only, optional: the `workspace.repos` paths this track reads and never edits, comma-separated
-- **Files**: one entry per file, indented under this label. `team check-plan` reads files only from this block: the leading backticked paths of each entry (comma-separated), after an optional `Create`, `Modify`, `Test`, or `Delete`; notes after them are ignored.
+- **Files**: one entry per file, indented under this label. `gin team check-plan` reads files only from this block: the leading backticked paths of each entry (comma-separated), after an optional `Create`, `Modify`, `Test`, or `Delete`; notes after them are ignored.
   - Create `path/to/new_file.py`
   - Modify `path/to/existing.py:10-40` (what changes)
   - Test `tests/path/test_file.py`
@@ -90,4 +90,4 @@ execution_strategy:
 
 ## Notes
 - The user may override `Model:` and `Effort:` before plan approval.
-- Deliverable merge-holds (e.g. "remain open until human-confirmed merge") apply exclusively to the Parent Bead. Individual track beads must close upon passing tests and code review to unblock downstream dependent tracks.
+- Deliverable merge-holds (e.g. "remain open until human-confirmed merge") apply only to the parent bead. Track beads close upon passing tests and code review, which unblocks dependent tracks.
