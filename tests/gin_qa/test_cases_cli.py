@@ -311,7 +311,8 @@ class TestParityCases(QaCase):
         ref = self.ref("REQ-AUTH-001", "REQ-AUTH-002")
         self.put("TC-AUTH-001-x.api.md", ref, "Legacy: qa/legacy/auth/list.json\n")
         self.put("TC-AUTH-002-x.api.md", ref)
-        write(self.root, "qa/guidelines.md", "## Types\n\n- `api`: x\n")
+        write(self.root, "qa/guidelines.md", "## Types\n\n- `api`: x\n\n## Automated types\n\n### api\n"
+                                             "- Tests: `t/*.py`\n- Run: `pytest --junitxml={junit}`\n")
         self.assertEqual([], self.findings())
 
     def test_export_rows_of_a_parity_case_have_the_same_keys(self):
@@ -703,6 +704,16 @@ class TestTypes(QaCase):
         self.assertFalse([f for f in findings if "TC-AUTH-001" in f and "## Types" in f], findings)
         # the sdd rules still run next to the type rule
         self.assertTrue([f for f in findings if "REQ-AUTH-002 has no test case" in f], findings)
+
+    def test_listed_automated_type_without_a_runner_is_a_finding(self):
+        write(self.root, "qa/guidelines.md", TYPES_GUIDE.replace("- `manual`", "- `unit`: unit tests.\n- `manual`"))
+        self.write_case("TC-AUTH-001-login.unit.md", "TC-AUTH-001")
+        self.write_case("TC-AUTH-002-login.manual.md", "TC-AUTH-002")
+        self.write_case("TC-AUTH-003-login.e2e.md", "TC-AUTH-003")
+        no_runner = [f for f in self.findings() if "no runner" in f]
+        self.assertEqual(["qa/guidelines.md: type unit has 1 case but no runner under '## Automated types'; "
+                          "declare it with `/gin-qa:tests <capability> --type unit` or make its cases manual"],
+                         no_runner)
 
     def test_malformed_entry_and_empty_section_are_findings(self):
         write(self.root, "qa/guidelines.md", "# G\n\n## Types\n\n- e2e: no backticks\n- `manual`: ok\n")

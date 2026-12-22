@@ -147,6 +147,31 @@ class TestDeclaration(TestsCase):
                 self.assertEqual(2, result.returncode)
                 self.assertIn("--type api: not declared", result.stderr)
 
+    def test_listed_type_with_cases_and_no_runner_is_a_finding(self):
+        self.add_case("TC-AUTH-004", "parity")
+        self.add_case("TC-AUTH-005", "unit")
+        types = ("## Types\n\n- `api`: API tests.\n- `unit`: unit tests.\n- `db`: database tests.\n"
+                 "- `manual`: x\n- `parity`: x\n\n")
+        self.guidelines.write_text(types + "## Automated types\n\nNone yet.\n")
+        result = self.gin_tests("check")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertEqual([f"qa/guidelines.md: type {kind} has {count} but no runner under '## Automated types'; "
+                          f"declare it with `/gin-qa:tests <capability> --type {kind}` or make its cases manual"
+                          for kind, count in (("api", "2 cases"), ("unit", "1 case"))],
+                         result.stdout.splitlines())
+        self.guidelines.write_text(types + GUIDELINES + "\n### unit\n- Tests: `unit/*.py`\n- Run: `fake-runner`\n")
+        self.assertIn("qa/guidelines.md:19: unit: Run needs {junit}", self.gin_tests("check").stdout.splitlines())
+        result = qa(self.root, self.bin, "check")  # `cases check`, the ship gate: the broken block is no runner
+        self.assertIn("qa/guidelines.md: type unit has 1 case but no runner", result.stdout)
+        self.assertNotIn("type api", result.stdout)
+        self.guidelines.write_text(types + GUIDELINES)
+        self.write_test("TC-AUTH-001", "TC-AUTH-002")
+        result = self.gin_tests("check", "--type", "api")
+        self.assertEqual((0, "ok\n"), (result.returncode, result.stdout))
+        (self.root / "qa/cases/auth/TC-AUTH-005-x.unit.md").unlink()
+        result = self.gin_tests("check")
+        self.assertEqual((0, "ok\n"), (result.returncode, result.stdout))
+
 
 class TestParityIsNotAutomated(TestsCase):
     def test_parity_cannot_be_declared_as_an_automated_type(self):

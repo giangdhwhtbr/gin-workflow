@@ -162,6 +162,7 @@ def _check(root: Path, eff: Effective, change: str | None) -> list[str]:
     if types is not None:
         errors += [f"{case.path}:{case.line}: {case.id}: type '{case.type}' is not listed under "
                    f"'{tc.TYPES_SECTION}' in {eff.guidelines}" for case in cases if case.type and case.type not in types]
+    errors += tests.unrunnable(root, eff, cases)
     files = [f"{eff.cases_dir}/probe.md", *(path.relative_to(root).as_posix()
                                             for path in tc.case_files(root, eff.cases_dir))]
     for pattern in eff.test_globs:
