@@ -6,6 +6,7 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -452,11 +453,22 @@ class BeadsLinesTests(PrimeCase):
         self.assertNotIn("more: bd memories", out)
         self.assertTrue(out.rstrip("\n").endswith(prime.REFERENCE))
 
+    def test_a_long_memory_is_cut_and_the_card_names_recall(self):
+        out = self.run_with("--workflow-id", "wf-1", memories={"a": "x" * 161})
+        self.assertIn("- a: " + "x" * 160 + "…\n", out)
+        self.assertNotIn("x" * 161, out)
+        self.assertIn("…; bd recall <key> prints the full text\n" + prime.REFERENCE, out)
+
+    def test_a_memory_at_the_cap_is_whole(self):
+        out = self.run_with("--workflow-id", "wf-1", memories={"a": "x" * 160})
+        self.assertIn("- a: " + "x" * 160 + "\n", out)
+        self.assertNotIn("bd recall", out)
+
     def test_memories_that_do_not_fit_end_with_more(self):
-        many = {f"m{index:03d}": "x" * 100 for index in range(200)}
+        many = {f"m{index:03d}": "x" * 200 for index in range(200)}
         out = self.run_with("--workflow-id", "wf-1", memories=many)
         self.assertLessEqual(len(out.rstrip("\n")), prime.CARD_CAP)
-        self.assertRegex(out, r"\+\d+ more: bd memories\n")
+        self.assertRegex(out, r"\+\d+ more: bd memories\n" + re.escape(prime.CUT_HINT) + re.escape(prime.REFERENCE))
         self.assertTrue(out.rstrip("\n").endswith(prime.REFERENCE))
 
     def test_failed_memories_mark_only_their_line(self):

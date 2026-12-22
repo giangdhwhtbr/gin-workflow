@@ -30,6 +30,8 @@ CALL_TIMEOUT = 4.0  # the shipped check that runs before the round, when no flag
 ROUND_TIMEOUT = 9.0  # the round's jobs in a row and the team pull-request call after them, and each Beads call in
 # the round; 4 + 9 s plus start-up stays under 15 s
 TEXT_CAP = 160  # one list item, cut with "..." beyond it
+MEMORY_CAP = 160  # one memory value, cut to this many characters and an ellipsis beyond it
+CUT_HINT = "Cut memories end with …; bd recall <key> prints the full text\n"
 _GATE_EVENTS = frozenset({"requirement.confirmed", "approval.recorded", "orchestration.ready"})
 _LOCAL_STAGES = (("discuss", "requirement_confirmed"), ("plan", "plan_approved"), ("orchestrate", "orchestration_ready"))
 _EPOCH = datetime.min.replace(tzinfo=timezone.utc)
@@ -547,7 +549,7 @@ def no_workflow_lines(ctx: Context, open_ids: Sequence[str], shipped_cause: str 
 
 def finish(lines: Sequence[str], memo: tuple[Any, str | None] | None = None) -> str:
     """The card within CARD_CAP. `memo` is the memories result, None outside Beads: the memories fill the room the
-    card leaves, then `+N more: bd memories`, and REFERENCE ends the card."""
+    card leaves, then `+N more: bd memories`, the hint when a value was cut, and REFERENCE ends the card."""
     head = "\n".join(lines) + "\n"
     if memo is None:
         return head.rstrip("\n")[:CARD_CAP]
@@ -555,11 +557,18 @@ def finish(lines: Sequence[str], memo: tuple[Any, str | None] | None = None) -> 
     if cause:
         return (head + f"\nBeads memories: unknown ({_cut(cause)}){_run_hint(cause, 'bd memories')}\n"
                 + REFERENCE)[:CARD_CAP]
-    items = [f"- {key}: {' '.join(value.split())}" for key, value in (found or {}).items()]
+    items: list[str] = []
+    cut = False
+    for key, value in (found or {}).items():
+        text = " ".join(value.split())
+        if len(text) > MEMORY_CAP:
+            text, cut = text[:MEMORY_CAP] + "…", True
+        items.append(f"- {key}: {text}")
     if not items:
         return (head + "\n" + REFERENCE)[:CARD_CAP]
     head += "\nBeads memories\n"
-    room = CARD_CAP - len(head) - len(REFERENCE) - len(f"+{len(items)} more: bd memories\n")
+    hint = CUT_HINT if cut else ""
+    room = CARD_CAP - len(head) - len(REFERENCE) - len(hint) - len(f"+{len(items)} more: bd memories\n")
     kept: list[str] = []
     for item in items:
         if len(item) + 1 > room:
@@ -568,7 +577,7 @@ def finish(lines: Sequence[str], memo: tuple[Any, str | None] | None = None) -> 
         room -= len(item) + 1
     rest = len(items) - len(kept)
     more = f"+{rest} more: bd memories\n" if rest else ""
-    return (head + "".join(f"{item}\n" for item in kept) + more + REFERENCE)[:CARD_CAP]
+    return (head + "".join(f"{item}\n" for item in kept) + more + hint + REFERENCE)[:CARD_CAP]
 
 
 def render(ctx: Context, found: Found, recent: Sequence[str], shipped: set[str] | None,
