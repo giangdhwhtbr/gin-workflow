@@ -605,6 +605,61 @@ class SetupCliTests(unittest.TestCase):
             actions = json.loads(self.run_cli(repository, "doctor", "--format", "json", env=env).stdout)["actions"]
             self.assertEqual([], [action for action in actions if action.startswith("bd:")])
 
+    def _bd_prime_report(self, tracking, harness, project_settings=None, user_settings=None):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as config:
+            repository = Path(directory)
+            env = {**os.environ, "CLAUDE_CONFIG_DIR": config}
+            initialized = self.run_cli(repository, "init", "--approve", "--non-interactive", "--harness", harness,
+                                       "--set", f"providers.task_tracking={tracking}", env=env)
+            self.assertEqual(0, initialized.returncode, initialized.stderr)
+            if project_settings is not None:
+                (repository / ".claude").mkdir()
+                (repository / ".claude/settings.json").write_text(json.dumps(project_settings), encoding="utf-8")
+            if user_settings is not None:
+                (Path(config) / "settings.json").write_text(json.dumps(user_settings), encoding="utf-8")
+            before = sorted(p.relative_to(repository).as_posix() for p in repository.rglob("*") if p.is_file())
+            base = self.run_cli(repository, "doctor", "--format", "json", env={**env, "CLAUDE_CONFIG_DIR": directory + "/none"})
+            result = self.run_cli(repository, "doctor", "--format", "json", env=env)
+            after = sorted(p.relative_to(repository).as_posix() for p in repository.rglob("*") if p.is_file())
+            self.assertEqual(before, after)
+            return repository, json.loads(base.stdout), result, json.loads(result.stdout)
+
+    @staticmethod
+    def _hook(command):
+        return {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}}
+
+    def test_doctor_reports_a_bd_prime_hook_in_the_project(self):
+        repository, base, result, report = self._bd_prime_report("beads", "claude", self._hook("bd prime"))
+        self.assertEqual(0, result.returncode)
+        self.assertEqual([str(repository / ".claude/settings.json")], report["checks_details"]["bd_prime_hook"]["files"])
+        found = [a for a in report["actions"] if a.startswith("beads:")]
+        self.assertEqual(["beads: the gin prime card already carries the memories; "
+                          "remove the bd prime hook with bd setup claude --remove"], found)
+        self.assertEqual(base["status"], report["status"])
+        self.assertEqual(base["checks"], report["checks"])
+
+    def test_doctor_names_the_global_flag_for_the_user_settings(self):
+        _, _, result, report = self._bd_prime_report("beads", "claude", user_settings=self._hook("bd prime --stealth"))
+        self.assertEqual(0, result.returncode)
+        found = [a for a in report["actions"] if a.startswith("beads:")]
+        self.assertEqual(1, len(found), report["actions"])
+        self.assertTrue(found[0].endswith("bd setup claude --remove --global"), found)
+
+    def test_doctor_ignores_a_gin_prime_hook_and_a_malformed_hooks_value(self):
+        for settings in (self._hook("gin prime"), {"hooks": "bd prime"}, {"hooks": {"SessionStart": "bd prime"}},
+                         {"hooks": {"SessionStart": [{"hooks": 3}, 5, {"hooks": [{"command": 7}]}]}}):
+            with self.subTest(settings=settings):
+                _, _, result, report = self._bd_prime_report("beads", "claude", settings)
+                self.assertEqual(0, result.returncode)
+                self.assertNotIn("bd_prime_hook", report["checks_details"])
+                self.assertEqual([], [a for a in report["actions"] if a.startswith("beads:")])
+
+    def test_doctor_skips_the_bd_prime_check_on_another_harness_and_on_markdown(self):
+        for tracking, harness in (("beads", "codex"), ("markdown", "claude")):
+            with self.subTest(tracking=tracking, harness=harness):
+                _, _, _, report = self._bd_prime_report(tracking, harness, self._hook("bd prime"))
+                self.assertNotIn("bd_prime_hook", report["checks_details"])
+
     def test_doctor_explains_a_missing_main_harness_executable(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = Path(directory)

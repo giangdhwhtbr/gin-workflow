@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 import uuid
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from . import close_guard, orchestrate, routes, tasks, team_beads, team_host, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
@@ -65,17 +65,24 @@ def _tracker(root: Path, argv: Sequence[str]) -> Any:
         raise PrepareError(str(error), 1) from error
 
 
-def _workflows_off(checkout: Path) -> str | None:
-    """Why Claude Code workflows are disabled, from the environment and the settings files gin can read."""
-    if os.environ.get("CLAUDE_CODE_DISABLE_WORKFLOWS", "") not in ("", "0"):
-        return "CLAUDE_CODE_DISABLE_WORKFLOWS is set"
+def claude_settings(checkout: Path) -> Iterator[tuple[Path, Mapping[str, Any]]]:
+    """Each readable Claude Code settings file gin looks at, with its mapping: user, project, project local."""
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     for path in (home / "settings.json", checkout / ".claude/settings.json", checkout / ".claude/settings.local.json"):
         try:
             settings = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            continue  # simplified: a missing or unreadable settings file disables nothing
-        if isinstance(settings, Mapping) and settings.get("disableWorkflows") is True:
+            continue  # simplified: a missing or unreadable settings file is skipped
+        if isinstance(settings, Mapping):
+            yield path, settings
+
+
+def _workflows_off(checkout: Path) -> str | None:
+    """Why Claude Code workflows are disabled, from the environment and the settings files gin can read."""
+    if os.environ.get("CLAUDE_CODE_DISABLE_WORKFLOWS", "") not in ("", "0"):
+        return "CLAUDE_CODE_DISABLE_WORKFLOWS is set"
+    for path, settings in claude_settings(checkout):
+        if settings.get("disableWorkflows") is True:
             return f"disableWorkflows is true in {path}"
     return None
 

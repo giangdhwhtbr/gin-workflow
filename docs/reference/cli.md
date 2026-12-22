@@ -52,6 +52,8 @@ Other options: `--dry-run`, `--non-interactive`, `--approve`, `--reset`, `--harn
 
 With `providers.task_tracking: beads`, `doctor` runs `bd --version` and adds a `bd:` action when bd is older than 1.3.4 or its version cannot be read; it is never a failed check. A pre-release such as `1.4.0-rc1` counts as its `X.Y.Z` part.
 
+With the main harness `claude` and `providers.task_tracking: beads`, `doctor` reads the user, `.claude/settings.json`, and `.claude/settings.local.json` settings files. When a `hooks.SessionStart[].hooks[]` command matches `bd prime`, `checks_details.bd_prime_hook.files` lists the files and one action per command says the `gin prime` card already carries the memories: `bd setup claude --remove` for the project files, and the same with `--global` for the user file. It writes nothing and is never a failed check.
+
 `doctor` reports versions as findings, never as a failed check. `checks_details.version` holds `installed`, `required`, and `status`. An initialized project without `.ginrc` gets `version: no .ginrc; run gin setup update --approve`; a project without `.agent-workflow/config.yaml` does not. A pin of an older major version gets `version: .ginrc <pin> is an older major version; run gin setup update --approve`. A `gin-qa`, found as `gin version` finds it, whose version differs from gin's gets `version: <name> <version> differs from gin <installed>; run ./install.sh --plugin <name>`.
 
 Exit codes: 0 success; 2 setup, migration, bundle, or validation error; 3 a required dependency is missing (for example `boto3` for S3 attachments).

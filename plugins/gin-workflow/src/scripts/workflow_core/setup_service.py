@@ -527,6 +527,34 @@ def doctor(repository: Path, *, current: Path | None = None, **_: Any) -> dict[s
     checks_details["executables"] = details
     backend_actions.extend(exe_actions)
 
+    if h == "claude" and require_bd:
+        import re
+
+        from .execute import claude_settings
+
+        pattern = re.compile(r"\bbd prime\b")
+        found_files: list[Path] = []
+        for path, found_settings in claude_settings(root):
+            hooks = found_settings.get("hooks")
+            groups = hooks.get("SessionStart") if isinstance(hooks, Mapping) else None
+            commands = [
+                item.get("command")
+                for group in (groups if isinstance(groups, list) else [])
+                for item in (group.get("hooks") if isinstance(group, Mapping) and isinstance(group.get("hooks"), list) else [])
+                if isinstance(item, Mapping)
+            ] if isinstance(groups, list) else []
+            if any(isinstance(command, str) and pattern.search(command) for command in commands):
+                found_files.append(path)
+        if found_files:
+            checks_details["bd_prime_hook"] = {"files": [str(path) for path in found_files]}
+            home_settings = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+            line = ("beads: the gin prime card already carries the memories; "
+                    "remove the bd prime hook with bd setup claude --remove")
+            if any(path == home_settings for path in found_files):
+                backend_actions.append(line + " --global")
+            if any(path != home_settings for path in found_files):
+                backend_actions.append(line)
+
     hook_actions: list[str] = []
     if checks["configuration"]:
         settings = project_settings(effective_cfg)
