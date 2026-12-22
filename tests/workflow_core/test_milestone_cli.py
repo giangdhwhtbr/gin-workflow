@@ -722,6 +722,14 @@ class MilestoneCliTests(unittest.TestCase):
         self.assertEqual("", out)
         self.assertIn("providers.task_tracking: beads", err)
 
+    def test_list_without_setup_names_setup(self):
+        root = Path(self._directory.name) / "bare"
+        root.mkdir()
+        code, out, err = self.run_cli("list", "--json", root=root)
+        self.assertEqual(1, code)
+        self.assertEqual("", out)
+        self.assertIn("gin setup is required", err)
+
 
 class MalformedPointsWarningTests(unittest.TestCase):
     def test_open_epic_without_the_roadmap_label_is_warned(self):

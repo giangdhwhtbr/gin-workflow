@@ -143,9 +143,8 @@ class SkillRoutingTests(unittest.TestCase):
                        "no file paths", "never in Beads"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, view)
-        self.assertIn("written by `/milestone-close`", view)
-        for needle in ("asks for, or proposes, both the `Outcome:` and the `Demo:`", "a name mapped to it",
-                       "the epics it set into each one"):
+        self.assertIn("written by `/gin:milestone-close`", view)
+        for needle in ("a name mapped to it", "the epics it set into each one"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, view)
         plan = (roadmap / "references/milestone-plan.md").read_text(encoding="utf-8")
@@ -161,13 +160,16 @@ class SkillRoutingTests(unittest.TestCase):
         milestone = text[text.index("## With --milestone <id>"):text.index("## Steps")]
         step2 = next(line for line in milestone.splitlines() if line.startswith("2. "))
         self.assertIn("Estimates block of [milestone plan](references/milestone-plan.md)", step2)
+        self.assertIn("Before the adoption, ask the milestone's `Outcome:` and `Demo:`, or propose both", step2)
+        step3 = next(line for line in milestone.splitlines() if line.startswith("3. "))
+        self.assertIn("never a closed one", step3)
         estimates = plan[plan.index("## Estimates"):plan.index("## Plan")]
         for needle in ("[story points](story-points.md)", "`(assumed)`", "- Days per point:"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, estimates)
         points = (roadmap / "references/story-points.md").read_text(encoding="utf-8")
         for needle in ("1, 2, 3, 5, 8, 13, 21", "`Legacy:`", "`Complexity:`", "`Risks:`", "propose a split",
-                       "PM: ", "gin points", "--stage discuss", "/milestone-close", "Points: <n> (<reason>)",
+                       "PM: ", "gin points", "--stage discuss", "/gin:milestone-close", "Points: <n> (<reason>)",
                        "gin task list --type epic --status closed --json", "Epic:",
                        "markdown task backend"):
             with self.subTest(needle=needle):
@@ -177,7 +179,10 @@ class SkillRoutingTests(unittest.TestCase):
         self.assertIn("[story points](references/story-points.md)", present)
         allocation = plan[plan.index("## Allocation"):plan.index("## Write")]
         self.assertIn("adoption rule of `--milestone` step 3", allocation)
-        self.assertIn("never a closed one", allocation)
+        self.assertIn("`capacity` of `gin milestone show <id> --json`", allocation)
+        for formula in ("lanes", "working days times", "Monday"):
+            with self.subTest(formula=formula):
+                self.assertNotIn(formula, allocation)
 
     def test_sdd_discuss_confirms_capabilities_before_ids(self):
         text = (SRC / "skills/sdd/SKILL.md").read_text(encoding="utf-8")
@@ -296,6 +301,14 @@ class SkillRoutingTests(unittest.TestCase):
         for banned in ("sonnet", "opus", "haiku"):
             self.assertNotIn(banned, text.lower())
 
+    def test_the_setup_guard_is_the_cli(self):
+        for name in ("roadmap", "allocate", "milestone-close", "retro"):
+            with self.subTest(skill=name):
+                text = read(f"skills/{name}/SKILL.md")
+                self.assertNotIn("effective-config.yaml", text)
+                self.assertTrue(line_with(text, "`gin milestone list --json`", "`gin setup is required`",
+                                          "`/gin:setup` once and stop"))
+
     def test_discuss_names_the_quick_exception(self):
         gate = line_with(read("skills/discuss/SKILL.md"), "**Hard gate:**")
         self.assertIn("however simple the request", gate)
@@ -326,12 +339,15 @@ class SkillRoutingTests(unittest.TestCase):
                        "milestone-close/<milestone-id>", "Never translate the labels",
                        "## Metrics", "Metrics: completion <closed>/<total>; estimate_accuracy", "capacity_used",
                        "never per member", "no earlier metrics", "- Metrics:",
-                       "both ends included",
+                       "`completion_percent`", "`capacity.days`", "before any epic moves",
                        "one `Action:` line per confirmed action", "lists only the epics it moved itself",
                        "--stage close", "say_do", "days_per_point", "velocity <completed>/<committed>"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
         self.assertNotIn("gin usage", text)
+        for formula in ("Monday to Friday", "the sum of"):
+            with self.subTest(formula=formula):
+                self.assertNotIn(formula, text)
         metrics = text[text.index("Metrics: completion"):].split("\n", 1)[0]
         keys = [metrics.index(key) for key in ("completion", "estimate_accuracy", "capacity_used",
                                                         "velocity", "say_do", "days_per_point", "; accuracy")]
@@ -399,7 +415,7 @@ class SkillRoutingTests(unittest.TestCase):
 
     def test_roadmap_cadence_points_to_allocate(self):
         text = (SRC / "skills/roadmap/references/way-of-working.md").read_text(encoding="utf-8")
-        self.assertIn("/allocate --milestone <id>", text)
+        self.assertIn("/gin:allocate --milestone <id>", text)
 
     def test_implementation_complete_ignores_prep_children(self):
         text = (SRC / "references/stage-contract.md").read_text(encoding="utf-8")
