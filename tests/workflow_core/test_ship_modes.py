@@ -161,7 +161,7 @@ class TestTeamPr(TeamMixin, ShipPrCase):
     def test_team_pr_text_is_filled(self):
         code, payload = self.team_json("pr")
         self.assertEqual(0, code, payload)
-        self.assertEqual([["pr", "create", "--title=Login (lane api)", f"--body={FILLED}"]],
+        self.assertEqual([["pr", "create", "--title=Login (lane api)", f"--body={FILLED}", "--base=main"]],
                          self.gh_calls("pr", "create"))
         self.assertNotEqual("", self.pushed("feat/login-api"))
         self.assertEqual("", self.pushed("feat/login"))
@@ -211,10 +211,12 @@ class TestTeamPr(TeamMixin, ShipPrCase):
         body.write_text("Why\n", encoding="utf-8")
         code, out, _ = self.team("pr", "--body-file", str(body))
         self.assertEqual(0, code, out)
-        self.assertEqual(["pr", "create", "--title=Login (lane api)", "--body=Why\n"], self.gh_calls("pr", "create")[-1])
+        self.assertEqual(["pr", "create", "--title=Login (lane api)", "--body=Why\n", "--base=main"],
+                         self.gh_calls("pr", "create")[-1])
         code, out, _ = self.team("pr", "--body-file", str(body), "--title", "API lane")
         self.assertEqual(0, code, out)
-        self.assertEqual(["pr", "create", "--title=API lane", "--body=Why\n"], self.gh_calls("pr", "create")[-1])
+        self.assertEqual(["pr", "create", "--title=API lane", "--body=Why\n", "--base=main"],
+                         self.gh_calls("pr", "create")[-1])
 
     def test_pr_body_file_that_is_not_utf8_exits_2_before_the_push(self):
         body = self.tmp / "body.md"
@@ -773,8 +775,9 @@ class TestTeamWorkspace(TeamWorkspaceCase):
         self.assertEqual(0, code, payload)
         lane_text = f"Plan: {PLAN}\nTracks: 2\nBeads: {EPIC}.2\n\n## Tracks\n\n2. Form ({EPIC}.2)\n"
         made = [call[1:] for call in calls(self.bin) if call[:3] == ["gh", "pr", "create"]]
-        self.assertEqual([["pr", "create", "--title=Login (lane api)", f"--body={lane_text}"],
-                          ["pr", "create", "--title=Login", f"--body=Plan: {PLAN}\nBeads: {EPIC}.2\n"]], made)
+        self.assertEqual([["pr", "create", "--title=Login (lane api)", f"--body={lane_text}", "--base=main"],
+                          ["pr", "create", "--title=Login", f"--body=Plan: {PLAN}\nBeads: {EPIC}.2\n", "--base=main"]],
+                         made)
         self.assertNotEqual("", git(self.root, "ls-remote", "--heads", str(self.remotes["services/api"]),
                                     "feat/login-api"))
         self.assertNotEqual("", git(self.root, "ls-remote", "--heads", str(self.tmp / "origin.git"), "feat/login"))
@@ -791,8 +794,9 @@ class TestTeamWorkspace(TeamWorkspaceCase):
         code, payload = self.team("pr", "--lane", "api", "--body-file", str(body), "--title", "API lane")
         self.assertEqual(0, code, payload)
         made = [call[1:] for call in calls(self.bin) if call[:3] == ["gh", "pr", "create"]]
-        self.assertEqual([["pr", "create", "--title=API lane", "--body=Why\n"],
-                          ["pr", "create", "--title=Login", f"--body=Plan: {PLAN}\nBeads: {EPIC}.2\n"]], made)
+        self.assertEqual([["pr", "create", "--title=API lane", "--body=Why\n", "--base=main"],
+                          ["pr", "create", "--title=Login", f"--body=Plan: {PLAN}\nBeads: {EPIC}.2\n", "--base=main"]],
+                         made)
 
     def test_team_workspace_pr_failure_lists_only_applied_parts(self):
         self.write_config(SUITE + WORKSPACE.replace("      shape: backend\n",
