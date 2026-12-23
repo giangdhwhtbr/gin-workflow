@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -168,14 +169,28 @@ def plan(root: Path, eff: Effective, capability: str | None = None, only: str | 
             "missing": missing, "stale": stale, "orphan": orphan}
 
 
+def unrunnable(root: Path, eff: Effective, cases: list[tc.Case]) -> list[str]:
+    """A finding per type listed under `## Types`, other than e2e, manual, and parity, with cases but no valid runner."""
+    listed, _ = tc.declared_types(root, eff.guidelines)
+    if listed is None:
+        return []
+    types, _ = declared(root, eff)  # a block with errors is no runner; `tests check` lists its errors
+    counts = Counter(case.type for case in cases
+                     if case.type in listed and case.type not in RESERVED and case.type not in types)
+    return [f"{eff.guidelines}: type {name} has {count} case{'' if count == 1 else 's'} but no runner under "
+            f"'{SECTION}'; declare it with `/gin-qa:tests <capability> --type {name}` or make its cases manual"
+            for name, count in sorted(counts.items())]
+
+
 def check(root: Path, eff: Effective, only: str | None = None) -> list[str]:
     _, errors = declared(root, eff)
     if errors:
         return errors
+    findings = [] if only is not None else unrunnable(root, eff, tc.load(root, eff.cases_dir)[0])
     work = plan(root, eff, None, only)
-    findings = [f"{row['case']['file']}:{row['case']['line']}: {row['tc']} has no test of type {row['type']}; "
-                f"write it with `/gin-qa:tests {row['case']['capability']} --type {row['type']}`"
-                for row in work["missing"]]
+    findings += [f"{row['case']['file']}:{row['case']['line']}: {row['tc']} has no test of type {row['type']}; "
+                 f"write it with `/gin-qa:tests {row['case']['capability']} --type {row['type']}`"
+                 for row in work["missing"]]
     findings += [f"{row['file']}:{row['line']}: {row['tc']} changed (pinned {row['pinned']}, now {row['hash8']}); "
                  f"update the test, then `gin-qa tests pin {row['tc']}`" for row in work["stale"]]
     findings += [f"{row['file']}:{row['line']}: {row['tc']} is not a test case of type {row['type']}"
