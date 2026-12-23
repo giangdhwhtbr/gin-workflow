@@ -1816,15 +1816,23 @@ class TestPr(ShipPrCase):
         self.assertTrue(self.pushed().startswith(theirs))
         self.assertEqual([], self.gh_calls("pr", "create"))
 
+    def test_pr_targets_the_base_branch(self):
+        """#71: without `--base`, gh opens the pull request against the repository's default branch."""
+        git(self.root, "branch", "staging", "main")
+        code, out, _ = self.pr("--base", "staging")
+        self.assertEqual(0, code, out)
+        self.assertEqual([["pr", "create", "--fill", "--base=staging"]], self.gh_calls("pr", "create"))
+
     def test_pr_title_and_body_file_replace_fill(self):
         body = self.tmp / "body.md"
         body.write_text("Why\n", encoding="utf-8")
         code, out, _ = self.pr("--title=-Login", "--body-file", str(body))
         self.assertEqual(0, code, out)
-        self.assertEqual([["pr", "create", "--title=-Login", f"--body-file={body}"]], self.gh_calls("pr", "create"))
+        self.assertEqual([["pr", "create", "--title=-Login", f"--body-file={body}", "--base=main"]],
+                         self.gh_calls("pr", "create"))
         code, out, _ = self.pr()
         self.assertEqual(0, code, out)
-        self.assertEqual(["pr", "create", "--fill"], self.gh_calls("pr", "create")[-1])
+        self.assertEqual(["pr", "create", "--fill", "--base=main"], self.gh_calls("pr", "create")[-1])
         for argv in (["--title", " "], ["--body-file", str(self.tmp / "missing.md")], ["--body-file", str(self.tmp)]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(2, self.pr(*argv)[0])

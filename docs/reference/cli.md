@@ -929,7 +929,7 @@ A failed close stops the step with `next: fix the tracker, then run the same gin
 5. `host`: the host CLI (`gh`, in team mode the CLI of `team.host`) is on PATH, answers its sign-in check, and `origin` exists. Otherwise the command exits 2 before anything is pushed. The output of the sign-in check is not shown.
 6. `evidence`, as in `merge`. A failure stops before the push.
 7. `push`: `git push -u origin <branch>`, with prompts off. It never forces a push.
-8. `open`: `gh pr create --fill`, which prints the pull request URL. When both `--title` and `--body-file` are given they replace `--fill`; with one of them, `--fill` fills the other. A pull request of the branch that is `open` is reused. A `merged` or `closed` one is named in the output, and a new one is opened.
+8. `open`: `gh pr create --fill --base=<base>`, which prints the pull request URL. The pull request targets the base, not the repository's default branch. When both `--title` and `--body-file` are given they replace `--fill`; with one of them, `--fill` fills the other. A pull request of the branch that is `open` is reused. A `merged` or `closed` one is named in the output, and a new one is opened.
 9. `handoff`: when the host is GitHub, `origin` is on github.com, team mode is off, and the review ledger is off, the output ends with this line:
 
    `Optional: type /steward to have Claude watch this pull request's checks and comments.`
@@ -985,7 +985,7 @@ A track's lane is its `Lane:` line, else the lane of its lane plan path `<stem>.
 - `ledger` and `ledger cleanup` read the tracks of the lane only, and `integrate` merges no branch: the branches of other lanes stay apart.
 - `lane plan` runs when a track of the lane names a lane plan on its `Plan:` line. Any finding of the `gin team check-plan` checks fails the step.
 - With a `team.approvals.ship` policy, `merge` and `discard` fail at their only step, `ship policy`, with `next: choose the pr or keep option` and exit 1.
-- `pr` runs on the lane branch and opens the pull request with the CLI of `team.host`: `gh pr create`, `glab mr create --target-branch=<base> --yes`, `gt pr create --base=<base> --no-input`, or `aws codecommit create-pull-request --output json`. The title is `--title`, else `<epic title> (lane <lane>)`.
+- `pr` runs on the lane branch and opens the pull request with the CLI of `team.host`: `gh pr create --base=<base>`, `glab mr create --target-branch=<base> --yes`, `gt pr create --base=<base> --no-input`, or `aws codecommit create-pull-request --output json`. The title is `--title`, else `<epic title> (lane <lane>)`.
 - The text of that pull request holds `Plan:`, `Tracks:` with the delivered track numbers, `Beads:`, and one line `<N>. <title> (<bead>)` per track under `## Tracks`. `--body-file` replaces that text. Without a lane, `--fill` fills what `--title` and `--body-file` leave out.
 - In team mode `handoff` prints `Needs ship approval: run gin team check --gate ship <pr-url> before merging.` for each pull request it opened or reused, instead of the `/steward` line.
 - The close-out closes no bead and writes no `[gin ship]` comment, and says that the epic stays open for `gin team complete <epic>`. `prep` lists an open prep bead as staying open for `gin team complete`. For a standalone bead the close-out still records `shipped`, with the merge commit or the pull request URL that `close` proved.
@@ -1010,7 +1010,7 @@ Outside team mode, a workspace ships one item per child repository that a track 
 
 - `merge` runs `repositories` after the checks and before the parent's `integrate`. In each child it checks out `feat/<topic>` and merges the track branches whose worktrees lie under the parent's `.planning/worktrees/`. It then runs `gin evidence run`, runs `base` and `merge` against the child's `default_branch`, and runs `cleanup`.
 - A failure in a child stops the run, and the detail and the text `done:` line list the repositories already merged. They stay merged. A second run proves each child's merge as `merge` proves the parent's, and then runs only that child's `cleanup`.
-- `pr` runs `pull requests` before the parent's `integrate`. In each child it merges the track branches into `feat/<topic>`, runs `host` and `evidence`, pushes, and opens the pull request with `gh pr create --fill`. The parent's pull request comes last, and `--title` and `--body-file` apply to it only.
+- `pr` runs `pull requests` before the parent's `integrate`. In each child it merges the track branches into `feat/<topic>`, runs `host` and `evidence`, pushes, and opens the pull request against the child's `default_branch` with `gh pr create --fill --base=<default_branch>`. The parent's pull request comes last, and `--title` and `--body-file` apply to it only.
 - `close` runs `repositories merged` after `gate`: it proves each child's merge as `merged` proves it in one repository, from the child's merged pull request or its `--evidence`. Nothing changes until every child and then the parent are proved.
 - `close` then runs `repositories cleanup`: in each child, `base` and `cleanup`. The parent's `cleanup` and the close-out follow.
 - The close-out reason is `shipped: <repo>:<merge commit>, ..., parent:<merge commit>`. For a standalone bead, `shipped` is recorded with one `--evidence` per repository and `parent:<merge commit>`.

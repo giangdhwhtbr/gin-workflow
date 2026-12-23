@@ -1751,7 +1751,7 @@ def _team_create(context: Context, branch: str, title: str | None, body: str | N
     command, text = {"github": (["pr", "create"], "--body"), "gitlab": (["mr", "create"], "--description"),
                      "gitea": (["pr", "create"], "--body")}[host]
     # gitlab: --yes skips the confirmation; gitea: --no-input fails instead of prompting.
-    after = {"gitlab": [f"--target-branch={context.base}", "--yes"],
+    after = {"github": [f"--base={context.base}"], "gitlab": [f"--target-branch={context.base}", "--yes"],
              "gitea": [f"--base={context.base}", "--no-input"]}.get(host, [])
     return [*command, *([] if title is not None and body is not None else ["--fill"]),
             *([f"--title={title}"] if title is not None else []), *([f"{text}={body}"] if body is not None else []),
@@ -1763,11 +1763,13 @@ def _url_line(out: str) -> str:
 
 
 def _create_argv(context: Context) -> list[str]:
-    """`--title` and `--body-file` replace `--fill` when both are given; one of them keeps `--fill` for the other."""
+    """`--title` and `--body-file` replace `--fill` when both are given; one of them keeps `--fill` for the other.
+    `--base` targets the base instead of the repository's default branch."""
     both = context.title is not None and context.body_file is not None
     return ["pr", "create", *([] if both else ["--fill"]),
             *([f"--title={context.title}"] if context.title is not None else []),
-            *([f"--body-file={Path(context.body_file).resolve()}"] if context.body_file is not None else [])]
+            *([f"--body-file={Path(context.body_file).resolve()}"] if context.body_file is not None else []),
+            f"--base={context.base}"]
 
 
 def open_pull_request(context: Context) -> StepResult:
