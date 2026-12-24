@@ -64,7 +64,7 @@ execution_strategy:
   - Create `path/to/new_file.py`
   - Modify `path/to/existing.py:10-40` (what changes)
   - Test `tests/path/test_file.py`
-- **Provider role**: `backend`
+- **Provider role**: `backend` (`qa` for test cases: with the SDD layout and gin-qa, each REQ with missing, stale, or obsolete cases is on the `Requirements:` line of a `qa` track)
 - **Model:** `sonnet`
 - **Effort:** `medium`
 - **Why:** bounded change to one module with a clear spec; edge cases listed in the spec.

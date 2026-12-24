@@ -1,10 +1,14 @@
 """Tests for routing instructions across workflow skills and agents."""
 
 from pathlib import Path
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "plugins/gin-workflow/src"
+sys.path.insert(0, str(SRC / "scripts"))
+
+from workflow_core import plan_reader  # noqa: E402
 
 
 class SkillRoutingTests(unittest.TestCase):
@@ -861,6 +865,14 @@ class LeanPlanSkillTests(unittest.TestCase):
                 self.assertIn(needle, plan)
         self.assertNotIn("steps without code", plan)
         self.assertNotIn("code, commands, and expected output", plan)
+
+    def test_plan_gives_case_work_to_a_qa_track(self):
+        step = line_with(read("skills/plan/SKILL.md"), "Self-review against the spec")
+        self.assertIn("gin-qa cases plan --change <epic>", step)
+        self.assertIn("Provider role: qa", step)
+        line = line_with(read("skills/plan/plan-schema.md"), "- **Provider role**: ")
+        self.assertIn("`qa` track", line)
+        self.assertEqual("backend", plan_reader._plain(line.split(": ", 1)[1]))
 
     def test_plan_skill_requires_steps_on_the_first_model(self):
         self.assertTrue(line_with(read("skills/plan/SKILL.md"), "`Model:` is the catalog's first model", "`Steps`"))

@@ -83,7 +83,7 @@ Schema 2.11 removes `orchestrator`, `provider_mode`, and `routing.review.indepen
 | `review` | `self_check`, `independent` | from rigor |
 | `review_ledger` | require a review ledger | from rigor |
 | `parity_proof` | `off`, `warn`, `block`: what an unproven parity does to the `parity` step of [`gin ship check`](cli.md#gin-ship-check) (nothing, a warning, a failure); an unquoted `off` in YAML is accepted | `off` |
-| `qa_check` | `off`, `warn`, `block`: what a failed QA case check (`gin-qa cases check` exit 1) does to the `qa` step of [`gin ship check`](cli.md#gin-ship-check) (nothing, a warning, a failure); an unquoted `off` in YAML is accepted | `block` |
+| `qa_check` | `off`, `warn`, `block`: what a failed QA case check (`gin-qa cases check` exit 1) does to the `qa` step of [`gin ship check`](cli.md#gin-ship-check), and what case work that no qa track owns does to [`gin orchestrate`](cli.md#gin-orchestrate) (nothing, a warning, a failure); an unquoted `off` in YAML is accepted | `block` |
 | `auto_execute` | `true`, `false`: whether `/gin` starts execution right after orchestration or stops there; the typed stage commands ignore it | `true` |
 
 The resolved `run_at` (from [`verify.run_at`](#verifyrun_at)) also appears under `project` in `gin state --format json`.

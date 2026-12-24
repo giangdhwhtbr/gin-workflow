@@ -57,6 +57,7 @@ _HEADING = re.compile(r"^# (.+)$", re.MULTILINE)
 _POINTS = re.compile(r"(\d+)\s*(?:\((.*)\))?$")
 _LEADING_COMMENT = re.compile(r"\A\s*<!--.*?-->\s*\n", re.DOTALL)
 _SCOPE = re.compile(r"^-\s*(?:\*\*)?Scope(?:\*\*)?:(?:\*\*)?\s*(.*?)\s*$")
+_QA_TIMEOUT = 60  # seconds, as for the `bd` call of `_tracker`
 
 
 class OrchestrateError(Exception):
@@ -396,6 +397,44 @@ def _sdd_findings(root: Path, cfg: Mapping[str, Any], workflow_id: str, path: Pa
     return change.name, []
 
 
+def _case_work(root: Path, executable: str, epic: str) -> dict[str, list[str]] | str:
+    """The REQ-IDs of `gin-qa cases plan --change <epic>` by state (`missing`, `stale`, `obsolete`), or the cause
+    of a gin-qa that failed: it cannot start, timed out, exited non-zero, or printed unreadable output."""
+    try:
+        done = subprocess.run([executable, "cases", "plan", "--change", epic, "--format", "json"], cwd=root,
+                              stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                              capture_output=True, check=False, timeout=_QA_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    if done.returncode != 0:
+        first = next((line.strip() for line in (done.stderr or done.stdout).splitlines() if line.strip()), "")
+        return first or f"exit {done.returncode}"
+    try:
+        found = json.loads(done.stdout)
+        return {state: [str(row["req"]) for row in found[state]] for state in ("missing", "stale", "obsolete")}
+    except (ValueError, TypeError, KeyError):
+        return "it printed no readable JSON"
+
+
+def _qa_findings(root: Path, epic: str, tracks: Sequence[TrackSpec]) -> tuple[list[str], list[str]]:
+    """One line per REQ-ID that `gin-qa cases plan` lists and no track with `Provider role: qa` names, in gin-qa's
+    order with its states, and the warning of a gin-qa that failed. Both are empty without gin-qa on PATH."""
+    executable = tool("gin-qa", root)
+    if executable is None:
+        return [], []
+    found = _case_work(root, executable, epic)
+    if isinstance(found, str):
+        return [], [f"QA: gin-qa cases plan failed: {found}; the case check was skipped"]
+    owned = {req for track in tracks if track.provider_role == "qa" for req in track.requirements}
+    states: dict[str, list[str]] = {}
+    for state, reqs in found.items():
+        for req in reqs:
+            if req not in owned and state not in states.setdefault(req, []):
+                states[req].append(state)
+    return [f"QA: {req} has {', '.join(listed)} and no qa track; name it on the Requirements: line of a track "
+            "with Provider role: qa" for req, listed in states.items()], []
+
+
 def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: TeamConfig | None,
            member: str, check: bool = False) -> tuple[_Checked, list[str], list[str]]:
     """Phase 1: what the later phases act on, every finding, and the warnings. Writes nothing. A shipped workflow,
@@ -457,7 +496,18 @@ def _check(root: Path, plan: Path, workflow_id: str, no_worktrees: bool, team: T
     if check:
         warnings += _steps_warnings(doc.tracks, config, harness)
 
-    setting = project_settings(config.to_dict()).worktree
+    settings = project_settings(config.to_dict())
+    if sdd and spec_id and epic and settings.qa_check != "off":
+        unowned, failed = _qa_findings(root, epic, doc.tracks)
+        # another lane's plan can hold the qa track, unless the team plan declares no lanes
+        elsewhere = team is not None and bool(doc.lanes or plan_lane(path))
+        if settings.qa_check == "warn" or elsewhere:
+            warnings += unowned
+        else:
+            findings += unowned
+        warnings += failed
+
+    setting = settings.worktree
     due = team is None and (setting == "always" or (setting == "parallel" and doc.workers_mode == "parallel"))
     if due and no_worktrees:
         warnings.append(NO_WORKTREES)

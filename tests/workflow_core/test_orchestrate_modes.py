@@ -22,7 +22,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src/script
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from team_fixtures import TEAM, init_beads  # noqa: E402
+from team_fixtures import TEAM, calls, fake_cli, init_beads, path_with  # noqa: E402
 from tests.review_ledger.test_sequential_tracks import remove_repository  # noqa: E402
 from workflow_core import orchestrate, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
@@ -38,6 +38,8 @@ PR_URL = "https://github.com/org/app/pull/7"
 ROLES = """routing:
   roles:
     backend:
+      preferred: [main_harness]
+    qa:
       preferred: [main_harness]
 """
 SPEC = """# Demo feature
@@ -63,13 +65,14 @@ WORKSPACE = """workspace:
 CHILDREN = {"services/api": "api", "libs/shared": "shared"}
 
 
-def track(number: int, title: str, path: str, *, dependencies: str = "none", meta: str = "") -> str:
+def track(number: int, title: str, path: str, *, dependencies: str = "none", meta: str = "",
+          role: str = "backend") -> str:
     return f"""### Track {number}: {title}
 
 - **Dependencies**: {dependencies}
 {meta}- **Files**:
   - Create `{path}`
-- **Provider role**: `backend`
+- **Provider role**: `{role}`
 - **Model:** `sonnet`
 - **Effort:** `medium`
 - **Acceptance criteria**: {title.lower()} tests pass.
@@ -555,6 +558,11 @@ class SddBase(Base):
         shutil.copytree(self.template, self.root, symlinks=True)
         if self.backend == "beads":
             init_beads(self.root)
+        self.bin = Path(self._directory.name) / "bin"  # a fake gin-qa ahead of any installed one
+        self.case_work()
+        patch = mock.patch.dict(os.environ, path_with(self.bin))
+        patch.start()
+        self.addCleanup(patch.stop)
         self.beads()
         done = subprocess.run([sys.executable, str(CLI), "task", "create", "--title", "Demo", "--type", "epic",
                                "--labels", "kind:technical", "--json"], cwd=self.root, env=ENV, text=True,
@@ -566,6 +574,18 @@ class SddBase(Base):
         self.change = f"docs/changes/{self.epic}-demo"
         self.plan = f"{self.change}/04-plan.md"
 
+    def case_work(self, **rows: list[str]) -> None:
+        """The answer of the fake gin-qa to `cases plan`: each state's REQ-IDs, none by default."""
+        answer = {state: [{"req": req} for req in rows.get(state, [])] for state in ("missing", "stale", "obsolete")}
+        fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "plan"], "stdout": json.dumps(answer)}])
+
+    def qa_check(self, value: str) -> None:
+        config = self.root / ".agent-workflow/config.yaml"
+        text = config.read_text(encoding="utf-8")
+        self.assertIn("  worktree: never\n", text)
+        config.write_text(text.replace("  worktree: never\n", f"  worktree: never\n  qa_check: {value}\n", 1),
+                          encoding="utf-8")
+
     def ready(self, plan: str | None = None) -> None:
         self.write(plan or self.plan, plan_text(SDD_TRACK_1, SDD_TRACK_2))
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -575,6 +595,17 @@ class SddBase(Base):
 
     def orchestrate(self, *argv: str, plan: str | None = None) -> tuple[int, dict]:
         return super().orchestrate(*argv, "--actor", "t@t", plan=plan or self.plan, workflow=self.epic)
+
+    def team_lane_plan(self, lane_plan: str) -> None:
+        """Team mode; the change's `04-plan.md` declares lane api of em, who writes `lane_plan` with one track."""
+        with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as file:
+            file.write(TEAM.format(host="github"))
+        git(self.root, "config", "user.email", "em@corp.com")
+        lane = "- **Owner**: em@corp.com\n- **Area**: backend\n- **Scope**: the API\n"
+        self.write(self.plan, plan_text(TEAM_DOCS).replace("## Tasks", f"## Lanes\n\n### Lane api\n{lane}\n## Tasks"))
+        api = track(1, "API", "services/app.py", meta="- Area: backend\n- Owner: em@corp.com\n- Lane: api\n"
+                                                       "- Requirements: REQ-DEMO-001\n")
+        self.write(lane_plan, plan_text(api).replace("\n\n", f"\n\nSpec: `{self.change}/03-design.md`\n\n", 1))
 
 
 class SddShared:
@@ -598,6 +629,178 @@ class SddShared:
         self.assertEqual(f"feat/{self.epic}-demo", payload["branch"])
 
 
+QA_TRACK = track(3, "Cases", "tests/cases.py", dependencies="Track 2", role="qa",
+                 meta="- Requirements: REQ-DEMO-001, REQ-DEMO-002, REQ-DEMO-003\n")
+CASE_LINE = "QA: {req} has {states} and no qa track; name it on the Requirements: line of a track with Provider role: qa"
+LANE_TRACK = track(1, "API", "services/app.py", meta="- Area: backend\n- Owner: em@corp.com\n- Lane: api\n")
+LANES = "## Lanes\n\n### Lane api\n- **Owner**: em@corp.com\n- **Area**: backend\n- **Scope**: the API\n\n## Tasks"
+
+
+class SddQaTests(SddBase):
+    """Case work that no track with `Provider role: qa` names, from `gin-qa cases plan`. A fake gin-qa answers."""
+
+    def plan_calls(self) -> list[list[str]]:
+        return [call for call in calls(self.bin) if call[:3] == ["gin-qa", "cases", "plan"]]
+
+    def line(self, req: str = "REQ-DEMO-001", states: str = "missing") -> str:
+        return CASE_LINE.format(req=req, states=states)
+
+    def text(self, *argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cli_main(["orchestrate", "--plan", self.plan, "--workflow-id", self.epic, *argv, "--actor", "t@t",
+                             "--format", "text", "--repository", str(self.root)])
+        return code, out.getvalue()
+
+    def team(self) -> None:
+        with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as file:
+            file.write(TEAM.format(host="github"))
+        git(self.root, "config", "user.email", "em@corp.com")
+
+    def test_unowned_case_work_is_a_finding(self):
+        self.ready()
+        for setting in (None, "block"):
+            if setting:
+                self.qa_check(setting)
+            for state in ("missing", "stale", "obsolete"):
+                with self.subTest(setting=setting, state=state):
+                    self.case_work(**{state: ["REQ-DEMO-001"]})
+                    before = len(self.plan_calls())
+                    code, payload = self.orchestrate("--check")
+                    self.assertEqual(1, code, payload)
+                    self.assertEqual([self.line(states=state)], payload["diagnostics"])
+                    self.assertEqual([["gin-qa", "cases", "plan", "--change", self.epic, "--format", "json"]],
+                                     self.plan_calls()[before:])
+
+    def test_one_finding_names_every_state(self):
+        self.ready()
+        self.case_work(missing=["REQ-DEMO-001"], stale=["REQ-DEMO-001", "REQ-DEMO-001"],
+                       obsolete=["REQ-DEMO-001"])
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual([self.line(states="missing, stale, obsolete")], payload["diagnostics"])
+
+    def test_a_qa_track_that_names_every_req_passes(self):
+        self.write(self.plan, plan_text(SDD_TRACK_1, SDD_TRACK_2, QA_TRACK))
+        self.case_work(missing=["REQ-DEMO-001"], stale=["REQ-DEMO-002"], obsolete=["REQ-DEMO-003"])
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(("checked", [], []), (payload["status"], payload["diagnostics"], payload["warnings"]))
+        self.assertEqual((0, "check: no findings\n"), self.text("--check"))
+        self.write(self.plan, plan_text(SDD_TRACK_1, SDD_TRACK_2, QA_TRACK.replace(", REQ-DEMO-003", "")))
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        self.assertEqual([self.line("REQ-DEMO-003", "obsolete")], payload["diagnostics"])
+
+    def test_the_run_without_check_creates_nothing(self):
+        self.ready()
+        self.case_work(missing=["REQ-DEMO-001"])
+        before = self.beads()
+        code, payload = self.orchestrate()
+        self.assertEqual(1, code, payload)
+        self.assertEqual([self.line()], payload["diagnostics"])
+        self.assertEqual(before, self.beads())
+
+    def test_warn_continues(self):
+        self.ready()
+        self.qa_check("warn")
+        self.case_work(missing=["REQ-DEMO-001"])
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(([], [self.line()]), (payload["diagnostics"], payload["warnings"]))
+        code, output = self.text("--check")
+        self.assertEqual(0, code)
+        self.assertIn(f"warning: {self.line()}", output.splitlines())
+
+    def test_off_does_not_run_gin_qa(self):
+        self.ready()
+        self.qa_check("off")
+        self.case_work(missing=["REQ-DEMO-001"])
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(([], []), (payload["diagnostics"], payload["warnings"]))
+        self.assertEqual([], [call for call in calls(self.bin) if call[0] == "gin-qa"])
+
+    def test_team_lanes_give_warnings(self):
+        self.team()
+        self.case_work(missing=["REQ-DEMO-001"])
+        lane_plan = f"{self.change}/04-plan.lane-api.md"
+        self.team_lane_plan(lane_plan)
+        for name, plan in (("lane plan", lane_plan), ("lead plan", self.plan)):
+            with self.subTest(name):
+                if plan == self.plan:
+                    self.write(self.plan, plan_text(LANE_TRACK).replace("## Tasks", LANES))
+                code, payload = Base.orchestrate(self, "--check", plan=plan, workflow=self.epic)
+                self.assertEqual(0, code, payload)
+                self.assertEqual(([], [self.line()]), (payload["diagnostics"], payload["warnings"]))
+
+    def test_team_plan_without_lanes_keeps_the_finding(self):
+        self.team()
+        self.case_work(missing=["REQ-DEMO-001"])
+        self.write(self.plan, plan_text(LANE_TRACK))
+        code, payload = Base.orchestrate(self, "--check", plan=self.plan, workflow=self.epic)
+        self.assertEqual(1, code, payload)
+        self.assertEqual([self.line()], payload["diagnostics"])
+
+    def test_legacy_layout_does_not_run_gin_qa(self):
+        self.ready()
+        config = self.root / ".agent-workflow/config.yaml"
+        config.write_text(config.read_text(encoding="utf-8").replace("layout: sdd", "layout: legacy"),
+                          encoding="utf-8")
+        self.orchestrate("--check", plan=PLAN_PATH)
+        self.assertEqual([], [call for call in calls(self.bin) if call[0] == "gin-qa"])
+
+    def test_without_gin_qa_nothing_is_printed(self):
+        self.ready()
+        self.case_work(missing=["REQ-DEMO-001"])
+        with mock.patch.object(orchestrate, "tool", lambda name, root=None: None if name == "gin-qa" else "bd"):
+            code, payload = self.orchestrate("--check")
+        self.assertEqual(0, code, payload)
+        self.assertEqual(([], []), (payload["diagnostics"], payload["warnings"]))
+
+    def test_a_broken_gin_qa_is_one_warning(self):
+        self.ready()
+        real = orchestrate.tool
+        cases = {
+            "exit 2": ({"exit": 2, "stderr": "\nno such change\n"}, "no such change"),
+            "exit 1 without output": ({"exit": 1}, "exit 1"),
+            "not JSON": ({"stdout": "cases"}, "it printed no readable JSON"),
+            "null": ({"stdout": "null"}, "it printed no readable JSON"),
+            "no obsolete": ({"stdout": '{"missing": [], "stale": []}'}, "it printed no readable JSON"),
+            "cannot start": ({"stdout": "{}"}, "/missing/gin-qa"),
+            "timeout": ({"stdout": "{}"}, "timed out"),
+        }
+        for name, (rule, cause) in cases.items():
+            with self.subTest(name):
+                fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "plan"], **rule}])
+                patches = []
+                if name == "cannot start":
+                    patches.append(mock.patch.object(orchestrate, "tool", lambda tool_name, root=None:
+                                                     "/missing/gin-qa" if tool_name == "gin-qa" else real(tool_name,
+                                                                                                          root)))
+                if name == "timeout":
+                    patches.append(mock.patch.object(orchestrate, "_QA_TIMEOUT", 0.001))
+                with contextlib.ExitStack() as stack:
+                    for patch in patches:
+                        stack.enter_context(patch)
+                    code, payload = self.orchestrate("--check")
+                self.assertEqual(0, code, payload)
+                self.assertEqual([], payload["diagnostics"])
+                (warning,) = payload["warnings"]
+                self.assertTrue(warning.startswith("QA: gin-qa cases plan failed: "), warning)
+                self.assertTrue(warning.endswith("; the case check was skipped"), warning)
+                self.assertIn(cause, warning)
+
+    def test_a_broken_gin_qa_keeps_the_other_findings(self):
+        self.write(self.plan, plan_text(SDD_TRACK_1.replace("- **Effort:** `medium`\n", ""), SDD_TRACK_2))
+        fake_cli(self.bin, "gin-qa", [{"argv": ["cases", "plan"], "exit": 2, "stderr": "boom"}])
+        code, payload = self.orchestrate("--check")
+        self.assertEqual(1, code, payload)
+        (finding,) = payload["diagnostics"]
+        self.assertTrue(finding.startswith("Track 1: ") and "Effort" in finding, finding)
+        self.assertEqual(1, len(payload["warnings"]))
+
+
 class SddMarkdownTests(SddShared, SddBase):
 
     def test_sdd_plan_path(self):
@@ -605,17 +808,6 @@ class SddMarkdownTests(SddShared, SddBase):
         code, payload = self.orchestrate("--check", plan=PLAN_PATH)
         self.assertEqual(1, code, payload)
         self.assertEqual([f"Plan: the SDD layout reads {self.plan}, not {PLAN_PATH}"], payload["diagnostics"])
-
-    def team_lane_plan(self, lane_plan: str) -> None:
-        """Team mode; the change's `04-plan.md` declares lane api of em, who writes `lane_plan` with one track."""
-        with (self.root / ".agent-workflow/config.yaml").open("a", encoding="utf-8") as file:
-            file.write(TEAM.format(host="github"))
-        git(self.root, "config", "user.email", "em@corp.com")
-        lane = "- **Owner**: em@corp.com\n- **Area**: backend\n- **Scope**: the API\n"
-        self.write(self.plan, plan_text(TEAM_DOCS).replace("## Tasks", f"## Lanes\n\n### Lane api\n{lane}\n## Tasks"))
-        api = track(1, "API", "services/app.py", meta="- Area: backend\n- Owner: em@corp.com\n- Lane: api\n"
-                                                       "- Requirements: REQ-DEMO-001\n")
-        self.write(lane_plan, plan_text(api).replace("\n\n", f"\n\nSpec: `{self.change}/03-design.md`\n\n", 1))
 
     def test_sdd_lane_plan_beside_the_change_plan(self):
         lane_plan = f"{self.change}/04-plan.lane-api.md"
