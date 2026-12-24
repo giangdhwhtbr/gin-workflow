@@ -6,7 +6,8 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from typing import Any, Mapping, Sequence
+import threading
+from typing import Any, Callable, Mapping, Sequence
 
 from . import execute, lifecycle_cli, orchestrate, schedule, tasks, team as team_core, workspace
 from .checkout import main_checkout
@@ -15,6 +16,8 @@ from .events import WorkflowEvent
 _HEADINGS = {"unattended": "Unattended", "needs_you": "Needs you", "waiting": "Waiting", "queued": "Queued",
              "blocked": "Blocked"}
 _SHOW_HEADINGS = {"order": "Order", "finished": "Finished", "waiting": "Waiting", "stale": "Stale"}
+_COMMENT_BATCH = 10  # beads per `bd show`, so a slow tracker answers within the 60 s limit of one call
+_SLOW_READ_SECONDS = 5
 
 
 class ScheduleError(Exception):
@@ -47,9 +50,31 @@ def _member(root: Path) -> str | None:
         raise ScheduleError(str(error)) from error
 
 
-def snapshot(root: Path) -> schedule.Snapshot:
-    """Every bead, the gates and track selection of each epic, the comments of each standalone bead, and which
-    standalone beads are ready."""
+def _comments(root: Path, rows: Sequence[Mapping[str, Any]]) -> dict[str, Sequence[Any]]:
+    """The comments of each bead that has some; a row without `comment_count` is read too."""
+    ids = [str(row["id"]) for row in rows if row.get("comment_count") != 0]
+    found: dict[str, Sequence[Any]] = {}
+    for start in range(0, len(ids), _COMMENT_BATCH):
+        shown = _tracker(root, ["show", *ids[start:start + _COMMENT_BATCH], "--include-comments"])
+        for record in shown if isinstance(shown, list) else [shown]:
+            found[str(record["id"])] = record.get("comments") or []
+    return found
+
+
+def _needs_detail(args: argparse.Namespace, row: Mapping[str, Any]) -> bool:
+    """Whether the subcommand uses more of this bead than its `bd list` row."""
+    if args.command == "list":
+        return True
+    if args.command == "add":
+        return row["id"] in args.ids
+    if args.command in ("show", "goal"):  # they place a queued standalone bead by its row alone
+        return row.get("issue_type") == "epic" and schedule.QUEUED in schedule._labels(row)
+    return False
+
+
+def snapshot(root: Path, detailed: Callable[[Mapping[str, Any]], bool] = lambda row: True) -> schedule.Snapshot:
+    """Every bead, and for the open items `detailed` accepts: the gates and track selection of an epic, the comments
+    of a standalone bead, and whether it is ready."""
     rows = _tracker(root, ["list", "--all", "--limit", "0"])
     if not isinstance(rows, list):
         raise ScheduleError("the task backend is unavailable")
@@ -60,14 +85,15 @@ def snapshot(root: Path) -> schedule.Snapshot:
         raise ScheduleError(str(error)) from error
     gates: dict[str, schedule.Gates] = {}
     selections: dict[str, execute.Selection] = {}
-    comments: dict[str, Sequence[Any]] = {}
-    ready = tasks.query(root, ["ready", "--limit", "0"])
+    items = {bead: row for bead, row in beads.items()
+             if row.get("status") in ("open", "in_progress") and schedule._is_item(row) and detailed(row)}
+    standalone = [row for row in items.values() if row.get("issue_type") != "epic"]
+    comments = _comments(root, standalone)
+    ready = tasks.query(root, ["ready", "--limit", "0"]) if standalone else []
     runnable = {str(row["id"]) for row in ready if isinstance(row, Mapping) and row.get("id")} \
         if isinstance(ready, list) else set()
     status: dict[str, Any] = {bead: row.get("status") for bead, row in beads.items()}
-    for bead, row in beads.items():
-        if row.get("status") not in ("open", "in_progress"):
-            continue
+    for bead, row in items.items():
         if row.get("issue_type") == "epic":
             workflow_id = _workflow_id(events, bead)
             state = lifecycle_cli._process_gate_state(events, workflow_id)
@@ -80,12 +106,9 @@ def snapshot(root: Path) -> schedule.Snapshot:
                 except execute.PrepareError as error:
                     selections[bead] = execute.Selection(workflow_id, bead, (), (), (), None, None,
                                                          str(error))
-        elif schedule._is_item(row):
-            record, _ = lifecycle_cli._epic_record(root, bead, comments=True)
-            comments[bead] = (record or {}).get("comments") or []
-            if row.get("status") == "in_progress" and all(
-                    orchestrate._blocker_closed(root, dep, status) for dep in execute._blocks(row)):
-                runnable.add(bead)
+        elif row.get("status") == "in_progress" and all(
+                orchestrate._blocker_closed(root, dep, status) for dep in execute._blocks(row)):
+            runnable.add(bead)
     return schedule.Snapshot(beads, gates, selections, comments, frozenset(runnable), _member(root))
 
 
@@ -159,7 +182,14 @@ def _remove(root: Path, shot: schedule.Snapshot, ids: Sequence[str]) -> int:
 def _run(args: argparse.Namespace, root: Path) -> int:
     if tasks.backend(root) != "beads":
         raise ScheduleError("the schedule needs Beads")
-    shot = snapshot(root)
+    slow = threading.Timer(_SLOW_READ_SECONDS, print, ["gin schedule: still reading the tracker"],
+                           {"file": sys.stderr, "flush": True})
+    slow.daemon = True
+    slow.start()
+    try:
+        shot = snapshot(root, lambda row: _needs_detail(args, row))
+    finally:
+        slow.cancel()
     if args.command == "add":
         return _add(root, shot, args.ids)
     if args.command == "remove":

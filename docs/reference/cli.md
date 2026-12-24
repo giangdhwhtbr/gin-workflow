@@ -598,7 +598,7 @@ Text output prints one heading per non-empty group (`Unattended`, `Needs you`, `
 
 `/gin:execute --scheduled <workflow_id>` runs one queued item without asking: when the item needs you, it runs `gin schedule block` and moves on. The skill `/gin:schedule` queues the items, prints the `/goal` as a resume line, and then runs each item in the same session with this command until `order` is empty; paste the `/goal` only after the session stops.
 
-Exit codes: 0 ok; 1 a refused id, an unqueued id for `block`, an unknown id, an unavailable task backend, or a backend other than Beads; 2 usage.
+Exit codes: 0 ok; 1 a refused id, an unqueued id for `block`, an unknown id, an unavailable task backend, a failed comment read, or a backend other than Beads; 2 usage. When the tracker reads take longer than 5 seconds, every subcommand prints `gin schedule: still reading the tracker` once on stderr.
 
 ## `gin execute`
 

@@ -28,7 +28,8 @@ class Gates:
 @dataclass(frozen=True)
 class Snapshot:
     """`gates` and `selections` are keyed by epic id, `comments` by standalone bead id. `beads` holds every bead the
-    schedule reads: items, their blockers, and the track beads of each selection."""
+    schedule reads: items, their blockers, and the track beads of each selection. The other maps and `runnable_beads`
+    cover only the items the subcommand needs; for `show` and `goal` those are the queued epics."""
     beads: Mapping[str, Mapping[str, Any]]
     gates: Mapping[str, Gates]
     selections: Mapping[str, execute.Selection]
