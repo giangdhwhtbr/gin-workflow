@@ -10,6 +10,7 @@ Epic `gin-workflow-cli-orchestrate` (2026-11-29, spec `.planning/specs/2026-11-2
 - Outside team mode the plan stage runs the command right after `plan-approved` and asks the three approvals (production-impacting parallel work, a change of execution strategy, skipping a worktree) together with plan approval; docs show four typed stages. Team mode keeps `/gin:orchestrate` typed, with the command as its body, and `gin team sync` stays a skill step (removing the typed stage is `gin-workflow-one-entry`).
 - Workspace: the session binds to `--repository` or the cwd, not the workspace root. The parent's `feat/<topic>` is pushed only when it contains `origin/<default>`; the parent base is `origin/HEAD`, else `origin/main`, else `origin/master`, else an error naming `git remote set-head origin -a`. `--no-worktrees` does not skip child worktrees. With SDD, `<topic>` is the change folder name and tracks get `req:` labels.
 - Team mode: lane beads are matched by their `Plan:`/`Lane:` lines, not their title; the owner filter applies to lane beads too; `external:` beads are created without a parent.
+- Since `gin-workflow-60uw` (2026-12-24, GitHub #68), phase 1 also reports `gin-qa` case work that no qa track owns, in the SDD layout only ([qa-lifecycle](qa-lifecycle.md)).
 
 **Consequences**
 - The orchestrate skill is 1,931 characters (was 6,053); the plan skill 5,520 (was 5,611), and the plan chain had 24 characters free before this epic.

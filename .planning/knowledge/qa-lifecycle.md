@@ -10,8 +10,10 @@ Epic `gin-workflow-qa-lifecycle` (2026-11-11), cluster A of the process review "
 - Ship check: with gin-qa on PATH and `project.layout: sdd`, `gin-qa cases check --change <epic> --format json`; exit 1 stops ship; exit 2 (usage or environment error) is reported and counts as skipped; without gin-qa or with the legacy layout ship says the QA check was skipped.
 - Review coverage: `missing` or `stale` rows of `gin-qa cases plan --change <epic> --format json` for the track's REQs count as missing tests.
 - `docs/guides/qa.md` splits the ship checklist by pull request kind (contract, service, app) plus an integration sign-off per milestone; `git-flow.md` adds a spec testability item and a non-gating `qe` review note.
+- Case work at plan time (`gin-workflow-60uw`, 2026-12-24): with the SDD layout and gin-qa on PATH, `gin orchestrate` (with and without `--check`) runs `gin-qa cases plan --change <epic>` and names each `missing`, `stale`, or `obsolete` REQ-ID that no track with `Provider role: qa` has on its `Requirements:` line. `project.qa_check` decides: `block` makes it a finding (exit 1), `warn` a warning, `off` skips it. Team plans with lanes and lane plans only warn, because another lane's plan can hold the qa track. A failing gin-qa gives one warning and never stops the command.
 
 **Consequences**
+- A plan approved before `gin-workflow-60uw` can stop on a second `gin orchestrate` run; add a qa track or set `project.qa_check: warn`.
 - The plan put `gin-qa` commands directly into ship and sdd; the full suite caught the core invariant, and the commands moved into `qa-track`. Check core-invariant tests when a plan names an add-on inside `plugins/gin-workflow/src` (templates too: the PR template says "QA cases check").
 - Budgets are tight: execute chain 11,950 of 12,000, review 11,971, `sdd/SKILL.md` 5,987 of 6,000 (5,966 after `gin-workflow-sdd-team-flow`, see [sdd-team-flow](sdd-team-flow.md)). New guidance belongs in on-demand skills.
 - A post-approval fix needs the reviewer to move the ledger `review-approved` → `implementation-in-progress` (reviewer role only), then checkpoint, `review-requested`, and a new review.
@@ -23,6 +25,7 @@ Epic `gin-workflow-qa-lifecycle` (2026-11-11), cluster A of the process review "
 - Docs: `docs/guides/qa.md`, `docs/guides/git-flow.md`, `docs/concepts/lifecycle.md`, `docs/reference/skills.md`, and `.vi.md` pairs
 - `.planning/specs/2026-11-11-qa-lifecycle-design.md`, `.planning/plans/2026-11-11-qa-lifecycle.md`
 - Beads: `gin-workflow-qa-lifecycle`, `.1` to `.3`
+- `workflow_core/orchestrate.py` (`_qa_findings`), `tests/workflow_core/test_orchestrate_modes.py` (`SddQaTests`); spec `.planning/specs/2026-12-23-qa-cases-at-plan-design.md`; bead `gin-workflow-60uw.1`
 - Related: [gin-qa-qa-home](gin-qa-qa-home.md), [process-review](process-review.md), [review-ledger-cycle-limit](review-ledger-cycle-limit.md)
 
 **Scope**
