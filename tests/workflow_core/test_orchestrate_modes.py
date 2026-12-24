@@ -766,7 +766,8 @@ class SddQaTests(SddBase):
             "not JSON": ({"stdout": "cases"}, "it printed no readable JSON"),
             "null": ({"stdout": "null"}, "it printed no readable JSON"),
             "no obsolete": ({"stdout": '{"missing": [], "stale": []}'}, "it printed no readable JSON"),
-            "cannot start": ({"stdout": "{}"}, "/missing/gin-qa"),
+            # the exception text of Windows does not name the path
+            "cannot start": ({"stdout": "{}"}, "[WinError 2]" if os.name == "nt" else "/missing/gin-qa"),
             "timeout": ({"stdout": "{}"}, "timed out"),
         }
         for name, (rule, cause) in cases.items():
