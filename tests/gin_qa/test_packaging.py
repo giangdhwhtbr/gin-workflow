@@ -104,7 +104,9 @@ class TestPackaging(unittest.TestCase):
                    # `gin specs trace --all` joins the cases of gin-qa when it is installed (gin-workflow-ch2v R3).
                    CORE / "scripts/workflow_core/specs_trace_all.py",
                    # `gin ship check` runs the acceptance-case check of gin-qa when it is installed (gin-workflow-cli-ship).
-                   CORE / "scripts/workflow_core/ship.py"}
+                   CORE / "scripts/workflow_core/ship.py",
+                   # `gin orchestrate` asks gin-qa for the case work of a change when it is installed (gin-workflow-60uw).
+                   CORE / "scripts/workflow_core/orchestrate.py"}
         for path in sorted(p for p in CORE.rglob("*") if p.is_file() and p.suffix in (".md", ".py", ".yaml", ".json")
                            and p not in allowed):
             with self.subTest(path=str(path.relative_to(CORE))):

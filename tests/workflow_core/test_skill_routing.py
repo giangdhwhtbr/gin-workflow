@@ -868,7 +868,11 @@ class LeanPlanSkillTests(unittest.TestCase):
 
     def test_plan_gives_case_work_to_a_qa_track(self):
         step = line_with(read("skills/plan/SKILL.md"), "Self-review against the spec")
-        self.assertIn("gin-qa cases plan --change <epic>", step)
+        self.assertIn("`qa-track` skill", step)
+        self.assertIn("Plan coverage", step)
+        session = read("skills/qa-track/session.md")
+        self.assertIn("## Plan coverage", session)
+        self.assertIn("gin-qa cases plan --change <epic>", session.split("## Plan coverage", 1)[1].split("## Ship check", 1)[0])
         self.assertIn("Provider role: qa", step)
         line = line_with(read("skills/plan/plan-schema.md"), "- **Provider role**: ")
         self.assertIn("`qa` track", line)

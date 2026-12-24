@@ -2,6 +2,10 @@
 
 What a stage reports about QA comes from gin-qa, or the stage says why it was skipped. Read the section that the stage names.
 
+## Plan coverage
+
+With `gin-qa` on PATH, `project.layout: sdd`, and `project.qa_check` not `off`, run `gin-qa cases plan --change <epic> --format json`. Each REQ of a `missing`, `stale`, or `obsolete` row goes on the `Requirements:` line of a track with `Provider role: qa`. Once the change has an epic, `gin orchestrate` names each REQ that no such track holds: a finding under `project.qa_check: block`, a warning under `warn`. Without gin-qa or the SDD layout there is nothing to check.
+
 ## Ship check
 
 With `gin-qa` on PATH, `project.layout: sdd`, and `project.qa_check` not `off`, run `gin-qa cases check --change <epic> --format json`. Exit 1 (missing or stale cases) stops ship with its findings under `project.qa_check: block`, the default, and only warns under `warn`. Exit 2 (usage or environment error) is reported and the check counts as skipped. Without gin-qa or the SDD layout, or with `project.qa_check: off`, ship says the QA check was skipped.
