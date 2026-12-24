@@ -431,7 +431,7 @@ def _qa_findings(root: Path, epic: str, tracks: Sequence[TrackSpec]) -> tuple[li
         for req in reqs:
             if req not in owned and state not in states.setdefault(req, []):
                 states[req].append(state)
-    return [f"QA: {req} has {', '.join(listed)} and no qa track; name it on the Requirements: line of a track "
+    return [f"QA: {req} has {', '.join(listed)} test cases and no qa track; name it on the Requirements: line of a track "
             "with Provider role: qa" for req, listed in states.items()], []
 
 

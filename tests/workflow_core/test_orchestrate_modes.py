@@ -631,7 +631,7 @@ class SddShared:
 
 QA_TRACK = track(3, "Cases", "tests/cases.py", dependencies="Track 2", role="qa",
                  meta="- Requirements: REQ-DEMO-001, REQ-DEMO-002, REQ-DEMO-003\n")
-CASE_LINE = "QA: {req} has {states} and no qa track; name it on the Requirements: line of a track with Provider role: qa"
+CASE_LINE = "QA: {req} has {states} test cases and no qa track; name it on the Requirements: line of a track with Provider role: qa"
 LANE_TRACK = track(1, "API", "services/app.py", meta="- Area: backend\n- Owner: em@corp.com\n- Lane: api\n")
 LANES = "## Lanes\n\n### Lane api\n- **Owner**: em@corp.com\n- **Area**: backend\n- **Scope**: the API\n\n## Tasks"
 
@@ -722,7 +722,6 @@ class SddQaTests(SddBase):
         self.assertEqual([], [call for call in calls(self.bin) if call[0] == "gin-qa"])
 
     def test_team_lanes_give_warnings(self):
-        self.team()
         self.case_work(missing=["REQ-DEMO-001"])
         lane_plan = f"{self.change}/04-plan.lane-api.md"
         self.team_lane_plan(lane_plan)
