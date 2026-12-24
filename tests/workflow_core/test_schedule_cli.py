@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from team_fixtures import init_beads  # noqa: E402
 from test_execute_prepare import SPEC_PATH, WORKFLOW, plan_text  # noqa: E402
 from test_orchestrate import PLAN_PATH, git, make_template  # noqa: E402
-from workflow_core import execute, lifecycle_cli, orchestrate, schedule_cli  # noqa: E402
+from workflow_core import execute, lifecycle_cli, orchestrate, schedule_cli, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
 
@@ -75,6 +75,9 @@ class OnBeads(unittest.TestCase):
         shutil.copytree(self.template, self.root, symlinks=True)
         git(self.root, "checkout", "-q", "feat/demo")
         patcher = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path(directory.name))})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(schedule_cli, "_SLOW_READ_SECONDS", 600)  # no extra stderr line on a busy machine
         patcher.start()
         self.addCleanup(patcher.stop)
         rows = orchestrate._tracker(self.root, ["list", "--all", "--limit", "0"])
@@ -145,6 +148,74 @@ class OnBeads(unittest.TestCase):
     def test_goal_prints_the_empty_queue_line(self):
         code, out, _ = run(self.root, "goal")
         self.assertEqual((code, out), (0, "No goal: the schedule is empty.\n"))
+
+    def reads(self, *argv: str) -> tuple[list[list[str]], str]:
+        """The tracker reads one subcommand makes, and its standard output."""
+        calls: list[list[str]] = []
+
+        def record(function):
+            def call(root, args, *rest, **options):
+                calls.append(list(args))
+                return function(root, args, *rest, **options)
+            return call
+
+        with mock.patch.object(orchestrate, "_tracker", record(orchestrate._tracker)), \
+                mock.patch.object(tasks, "query_result", record(tasks.query_result)):
+            code, out, _ = run(self.root, *argv)
+        self.assertEqual(code, 0)
+        return [call for call in calls if call[0] != "update"], out
+
+    def ask(self, bead: str) -> None:
+        orchestrate._tracker(self.root, ["comments", "add", bead, f"[gin question] {bead}: which key?"])
+
+    def test_list_reads_comments_in_one_call_and_only_where_there_are_some(self):
+        self.standalone("No comment")
+        asked = [self.standalone("First question"), self.standalone("Second question")]
+        for bead in asked:
+            self.ask(bead)
+        calls, out = self.reads("list", "--format", "json")
+        shown = [call for call in calls if call[0] == "show" and self.epic not in call]
+        self.assertEqual([(sorted(call[1:-1]), call[-1]) for call in shown], [(sorted(asked), "--include-comments")])
+        reasons = {item["id"]: item["reason"] for item in json.loads(out)["needs_you"]}
+        self.assertEqual({bead: reasons.get(bead) for bead in asked},
+                         {bead: "has an unanswered question" for bead in asked})
+
+    def test_each_subcommand_reads_only_what_it_needs(self):
+        beads = ["list", "--all", "--limit", "0"]
+        self.assertEqual(self.reads("show")[0], [beads])
+        self.assertEqual(self.reads("goal")[0], [beads])
+        bead = self.standalone("Queued bead")
+        self.assertEqual(self.reads("add", bead)[0], [beads, ["ready", "--limit", "0"]])
+        self.assertEqual(self.reads("show")[0], [beads])
+        self.assertEqual(self.reads("block", bead, "--cause", "x")[0], [beads])
+        self.assertEqual(self.reads("remove", bead)[0], [beads])
+
+    def test_a_queued_epic_is_shown_with_its_tracks(self):
+        self.assertEqual(run(self.root, "add", self.epic)[0], 0)
+        code, out, _ = run(self.root, "show", "--format", "json")
+        self.assertEqual(code, 0)
+        order = json.loads(out)["order"]
+        self.assertEqual([(item["id"], item["workflow_id"]) for item in order], [(self.epic, WORKFLOW)])
+        self.assertTrue(order[0]["tracks"])
+
+    def test_a_failed_comment_read_is_an_error(self):
+        bead = self.standalone("Asked")
+        self.ask(bead)
+        tracker = orchestrate._tracker
+
+        def fail(root, argv):
+            if argv[0] == "show" and bead in argv:
+                raise orchestrate.OrchestrateError("bd show failed: boom")
+            return tracker(root, argv)
+
+        with mock.patch.object(orchestrate, "_tracker", fail):
+            self.assertEqual(run(self.root, "add", bead), (1, "", "error: bd show failed: boom\n"))
+
+    def test_slow_reads_print_a_line_on_stderr(self):
+        with mock.patch.object(schedule_cli, "_SLOW_READ_SECONDS", 0):
+            code, out, err = run(self.root, "goal")
+        self.assertEqual((code, out), (0, "No goal: the schedule is empty.\n"))
+        self.assertEqual(err, "gin schedule: still reading the tracker\n")
 
     def test_selection_error_lands_in_needs_you(self):
         error = execute.PrepareError("no lane could be chosen", 1)
