@@ -6,9 +6,11 @@ Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-s
 **Decision/Solution**
 - `workflow_core/ship.py` holds `gin ship check|merge|pr|keep|discard|close`. `check` runs every ship check in one read-only call; `merge` and `close` end with the close-out (beads, `[gin ship]` comments, `record shipped`). The skill keeps the options, the approval, the knowledge step, and failure handling.
 - Flags: `--actor` exists only on `merge` and `close`; `--workflow-id`, `--lane`, `--base`, `--format`, `--repository` are on every subcommand. A skill or doc that names a flag must match `_parser()` in `ship.py`.
-- The feature branch comes from the `orchestration.ready` evidence (`<beads>; <worktree>; <branch>`, read by `_recorded_branch`), the only record of it that does not depend on the checked-out branch, so `close` never trusts HEAD. The spec and approved plan paths come from `prime.artifact_paths(events, workflow_id)`; callers read the events themselves because `state_payload` does not return them.
+- The feature branch comes from the `orchestration.ready` evidence (`<beads>; <worktree>; <branch>`, read by `feature_branch.recorded_branch`), the only record of it that does not depend on the checked-out branch, so `close` never trusts HEAD. The spec and approved plan paths come from `prime.artifact_paths(events, workflow_id)`; callers read the events themselves because `state_payload` does not return them.
 - "The feature tip is an ancestor of the base" does not prove a merge: a feature branch with no commits of its own satisfies it. `merge` always runs the gate and requires every owned track branch on the base before it treats the merge as done.
 - `merge_commit` uses `git rev-list --first-parent --ancestry-path --reverse <tip>..<base>`; its first line is the merge commit that brought `<tip>` into `<base>` (git 2.43).
+- `workflow_core/feature_branch.py` holds the branch lookup that `gin ship check` and `gin reviewer --branch` share. It is its own module because `ship.py` imports `reviewer.py`. `gin reviewer record --branch` records the tip of the workflow's feature branch, not HEAD of the checkout, so the `branch review` step can be satisfied from the base after the merge; an explicit `--worktree` still records that worktree's HEAD.
+- After a merge commit `<base>...<feature>` is an empty diff, so the `branch review` step's `next:` starts the range at the first parent of the merge commit (`gin-workflow-o9ts`).
 - A deleted feature branch is proved by the reflog of the base only when the entry's commit contains every `<feature>-t<N>` branch that still exists (`_reflog_merge` in `ship.py`). A fast-forward of the plan alone therefore merges no track. `merge` and `close` name every track branch the commit lacks.
 - The ledger step's path rule judges `git log -c --name-only HEAD <pending track branches> --not <approved commits>`. A waiver's `head` (`close_guard._track_commit`: the track branch tip, else the track worktree HEAD, else none) counts as approved; a waiver without one leaves its commits judged (spec TQ-1).
 - `close` proves a host merge with `git fetch <remote> <ref>:refs/heads/<base>`: it fast-forwards a base that no worktree holds and refuses otherwise, so no checkout moves before the proof.
@@ -26,6 +28,7 @@ Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-s
 - `plan-schema.md` defines no `Base` line in `## Integration` although `gin ship` reads `- **Base**:` there (open leftover of review finding F2, track 1).
 - Tests:
   - A fixture with origin `git@github.com:...` and no fake host CLI reaches the real host once the code stops refusing. `ShipCheckCase.setUp` puts failing `gh`, `glab`, `gt`, `aws`, `tea` and a fake `gin-qa` first on PATH; verify with `GIT_SSH_COMMAND=false`.
+  - A test that runs `reviewer.main` or `reviewer.record` on the `ShipCheckCase` fixture mocks `reviewer.load_effective_config`: the fixture has no `generated/effective-config.yaml`, and the real loader exits 2 with `setup is required` (`test_next_can_be_followed_after_the_merge`).
   - `git branch -d` accepts a branch merged into its upstream even when HEAD does not contain it, so lane cleanup tests push the lane branch with `-u`.
   - To review a ledger again after approval, release the reviewer's lease first (`release-lease --lease-id <last lease_id in review.json>`); `checkpoint` then moves it to review-requested (`review_again` helper).
   - `test_skill_routing.py` and `test_token_budget.py` pin shapes of the ship skill: a line with `may touch only` naming `.planning/knowledge/` after ``reconcile knowledge per `learn` `` and before a line starting `4. Present`; exactly one `project.team` line; at most two lowercase `sdd` lines; `--confirm discard` once after `typed`.
@@ -37,7 +40,7 @@ Epic `gin-workflow-cli-ship` (2026-11-29, spec `.planning/specs/2026-11-29-cli-s
 - Tests: `tests/workflow_core/test_ship_cli.py`, `tests/workflow_core/test_skill_routing.py`, `tests/workflow_core/test_token_budget.py`, `tests/install_smoke_test.sh`
 - Docs: `docs/reference/cli.md` (`gin ship`)
 - Spec and plan: `.planning/specs/2026-11-29-cli-ship-design.md`, `.planning/plans/2026-11-29-cli-ship.md`
-- Beads: `gin-workflow-cli-ship` and tracks `.1` to `.6`; follow-ups `gin-workflow-0v44`, `gin-workflow-pjtl`
+- Beads: `gin-workflow-cli-ship` and tracks `.1` to `.6`; follow-ups `gin-workflow-0v44`, `gin-workflow-pjtl`, `gin-workflow-o9ts`
 - Related: [team-lanes](team-lanes.md), [workspace](workspace.md), [skill-authoring-limits](skill-authoring-limits.md), [learn-comments](learn-comments.md)
 
 **Scope**
