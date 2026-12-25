@@ -19,7 +19,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Mapping, Sequence
 
-from . import epic_kind, specs, tasks, team_beads, team_host, team_pending, verification, workspace
+from . import epic_kind, feature_branch, specs, tasks, team_beads, team_host, team_pending, verification, workspace
 from .catalog import catalog_for
 from .checkout import Worktree, main_checkout, worktrees
 from .configuration import ConfigValidationError
@@ -30,14 +30,13 @@ from .hosts import adapter
 from .prep import is_prep, tracks_of
 from .prime import artifact_paths
 from .reviewer import REVIEW_COMPLETED, is_approved, reviews
-from .team import (_fence_line, TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane,
+from .team import (TeamConfig, TeamError, check_lane_plan, check_plan_repos, has_policy, plan_lane,
                    plan_tracks, team_for_repo, valid_lane)
 from .workspace import Workspace
 from .worktrees import cleanup as remove_track_worktree
 
 REVIEW_LEDGER = Path(__file__).resolve().parents[1] / "review-ledger.py"
 AFTER_APPROVAL = (".planning/specs/", ".planning/reviews/", ".planning/knowledge/")
-_INTEGRATION = re.compile(r"^\s*-\s*\*\*(Branch|Base)\*\*:\s*`?([^`\s]+)`?")
 _APPROVED = re.compile(r"approved source matches commit ([0-9a-f]{40})")
 _HEAD = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a full SHA-1 or SHA-256 commit name, as a waiver records it
 LEDGER_CLEANUP = "chore(reviews): remove the review ledgers of {epic}"
@@ -122,27 +121,6 @@ def _events(main_root: Path) -> list:
         return []  # gin state reports the unreadable log as the gate's cause
 
 
-def _approved_plan(main_root: Path, worktree: Path, workflow_id: str) -> Path | None:
-    """The plan file of the workflow's latest plan approval, read from the checkout first."""
-    _, plan = artifact_paths(_events(main_root), workflow_id)
-    return next((root / plan for root in (worktree, main_root) if plan and (root / plan).is_file()), None)
-
-
-def _integration(plan: Path | None) -> dict[str, str]:
-    """`Branch` and `Base` of the plan's `## Integration` section; fenced code is skipped."""
-    found: dict[str, str] = {}
-    inside = False
-    fences: list[tuple[str, str]] = []
-    for line in (plan.read_text(encoding="utf-8").splitlines() if plan is not None else ()):
-        if _fence_line(fences, line):
-            continue
-        if line.startswith("## "):
-            inside = line.strip() == "## Integration"
-        elif inside and (match := _INTEGRATION.match(line)):
-            found[match.group(1).lower()] = match.group(2)
-    return found
-
-
 def _base(worktree: Path, given: str | None, named: str | None) -> str:
     for branch in (given, named):
         if not branch:
@@ -182,8 +160,8 @@ def resolve_context(start: Path, args: argparse.Namespace) -> Context:
     epic = state.get("epic") or ""
     children = _children(worktree, epic) if epic else ()
     standalone = bool(epic) and not tracks_of(children)
-    approved = _approved_plan(main_root, worktree, args.workflow_id)
-    plan = _integration(approved)
+    approved = feature_branch.approved_plan(_events(main_root), (worktree, main_root), args.workflow_id)
+    plan = feature_branch.integration(approved)
     planned = plan.get("branch", "") if plan.get("branch", "").startswith("feat/") else ""
     lane, lane_branch = _resolve_lane(team, epic, standalone, children, branch, args.lane)
     # check and keep act on no child repository, so a missing clone or plan does not stop them
@@ -816,11 +794,12 @@ def branch_review(context: Context) -> StepResult:
     config = specs.load_config(context.worktree)
     harness = str(config.get("harness") or "")
     catalog = catalog_for(config, harness) if harness else None
-    route = (f"gin reviewer --base {context.base} --implementer {harness or '<provider>'} --model "
-             f"{catalog.models[0] if catalog else '<model>'}" + (" --effort low" if catalog and catalog.efforts else "")
+    start = _review_start(context, tip)
+    route = (f"gin reviewer --branch --base {start} --workflow-id {context.workflow_id} --implementer "
+             f"{harness or '<provider>'} --model {catalog.models[0] if catalog else '<model>'}" + (" --effort low" if catalog and catalog.efforts else "")
              + " --json")
     return StepResult("branch review", "failed", detail, cause=cause,
-                      next=f'review {context.base}...{feature} with gin:code-reviewer at the route of "{route}", then '
+                      next=f'review {start}...{feature} with gin:code-reviewer at the route of "{route}", then '
                            f"gin reviewer record --branch --mode independent --spec <verdict> --code <verdict> "
                            f"--actor <actor_id> --workflow-id {context.workflow_id}, then run gin ship check again")
 
@@ -894,7 +873,8 @@ def pending(context: Context) -> StepResult:
         try:
             paths = context.repositories or _plan_repositories(
                 context.space, context.main_root, context.workflow_id,
-                _approved_plan(context.main_root, context.worktree, context.workflow_id))
+                feature_branch.approved_plan(_events(context.main_root), (context.worktree, context.main_root),
+                                             context.workflow_id))
         except ShipError as error:
             return StepResult("pending", "warn", "; ".join([f"the repositories are unknown: {error.cause}", *items]),
                               next=error.next)
@@ -1009,17 +989,10 @@ def clean_main_checkout(context: Context) -> StepResult:
 
 
 def _recorded_branch(context: Context) -> str:
-    """The branch the workflow's latest `orchestration.ready` evidence (`<beads>; <worktree>; <branch>`) names; "" when
-    it names none or no valid branch."""
+    """The branch the workflow recorded (`feature_branch.recorded_branch`), found once per run."""
     if "recorded branch" not in context.found:
-        ready = [event for event in _events(_home(context))
-                 if event.workflow_id == context.workflow_id and event.event_type == "orchestration.ready"]
-        parts = str((ready[-1].payload or {}).get("evidence", "")).split(";") if ready else []
-        name = parts[2].strip() if len(parts) == 3 else ""
-        checked = _git(context.main_root, "check-ref-format", "--branch", name) if name not in ("", "none") else None
-        # `--branch` also expands `@{-1}`; a name it changes is not a plain branch name.
-        plain = checked is not None and checked.returncode == 0 and checked.stdout.strip() == name
-        context.found["recorded branch"] = name if plain else ""
+        context.found["recorded branch"] = feature_branch.recorded_branch(
+            context.main_root, _events(_home(context)), context.workflow_id)
     return context.found["recorded branch"]
 
 
@@ -1028,11 +1001,10 @@ def _feature(context: Context) -> str:
     current branch; on the base, a standalone bead's `feat/<bead>`."""
     if context.lane_branch:
         return context.lane_branch
-    if recorded := _recorded_branch(context):
-        return recorded
-    if context.topic:
-        return f"feat/{context.topic}"
-    return f"feat/{context.epic}" if context.standalone and context.branch == context.base else context.branch
+    return feature_branch.choose(recorded=_recorded_branch(context),
+                                 topic_branch=f"feat/{context.topic}" if context.topic else "",
+                                 current=context.branch, base=context.base,
+                                 standalone=context.epic if context.standalone else "")
 
 
 def _exists(root: Path, branch: str) -> bool:
@@ -1047,15 +1019,30 @@ def _since_start(context: Context, commit: str) -> bool:
     return start is None or when.isdigit() and int(when) >= int(start)
 
 
+def _merging_commit(root: Path, tip: str, base: str) -> str:
+    """The first commit on the base's first-parent line that contains the tip; "" after a fast-forward, and when the
+    base does not contain the tip."""
+    line = _git(root, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{tip}..{base}").stdout.split()
+    oldest = line[0] if line else ""
+    return "" if not oldest or _git(root, "rev-parse", f"{oldest}^").stdout.strip() == tip else oldest
+
+
 def _merged_by_history(context: Context, feature: str) -> str:
     """The first commit on the base's first-parent line that contains the feature tip, the tip itself after a
     fast-forward, when it was made since the workflow started. A tip the base held before is no merge of this one."""
-    root = context.main_root
-    tip = _git(root, "rev-parse", feature).stdout.strip()
-    line = _git(root, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{tip}..{context.base}").stdout
-    oldest = line.split()[0] if line.split() else ""
-    commit = tip if not oldest or _git(root, "rev-parse", f"{oldest}^").stdout.strip() == tip else oldest
+    tip = _git(context.main_root, "rev-parse", feature).stdout.strip()
+    commit = _merging_commit(context.main_root, tip, context.base) or tip
     return commit if _since_start(context, commit) else ""
+
+
+def _review_start(context: Context, tip: str) -> str:
+    """Where the range of a branch review starts: the base while it lacks the tip, else the first parent of the merge
+    commit, else a placeholder after a fast-forward."""
+    root = context.main_root
+    if _git(root, "merge-base", "--is-ancestor", tip, context.base).returncode:
+        return context.base
+    merge = _merging_commit(root, tip, context.base)
+    return _git(root, "rev-parse", f"{merge}^1").stdout.strip() if merge else "<commit before the feature>"
 
 
 def _workflow_start(context: Context) -> float | None:

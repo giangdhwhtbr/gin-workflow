@@ -18,7 +18,7 @@ from .events import WorkflowEvent, WorkflowEventStore
 from .models import EffectiveConfig, WorkflowCoreError
 from .project import project_settings
 from .team import load_team
-from . import close_guard, lifecycle_cli, tasks, workspace
+from . import close_guard, feature_branch, lifecycle_cli, tasks, workspace
 
 
 MODES = ("self_check", "independent")
@@ -111,18 +111,20 @@ def route(
     config: EffectiveConfig,
     worktree: Path | None = None,
     task_id: str | None = None,
+    head: str | None = None,
 ) -> dict[str, Any]:
+    """`head` is the tip of a branch review: the diff ends there, and the mode is `independent`."""
     if worktree is not None and not worktree.is_dir():
         raise ReviewerError(f"--worktree {worktree} is not a directory")
     diff = subprocess.run(
-        ["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
+        ["git", "diff", "--name-only", "--no-renames", f"{base}...{head or 'HEAD'}"],
         cwd=worktree or root,
         capture_output=True,
         text=True,
         check=False,
     )
     if diff.returncode != 0:
-        raise ReviewerError(f"git diff {base}...HEAD failed: {diff.stderr.strip()}")
+        raise ReviewerError(f"git diff {base}...{head or 'HEAD'} failed: {diff.stderr.strip()}")
 
     warnings: list[str] = []
     config_dict = config.to_dict() if hasattr(config, "to_dict") else dict(config)
@@ -148,7 +150,7 @@ def route(
         cycle = used + 1
 
     changed = diff.stdout.splitlines()
-    mode = review_mode(
+    mode = "independent" if head is not None else review_mode(
         catalog,
         model,
         effort,
@@ -222,6 +224,33 @@ def _evidence_branch(payload: Mapping[str, Any]) -> str:
     return parts[2].strip() if len(parts) == 3 else ""
 
 
+def _branch_workflow(known: Sequence[WorkflowEvent], checkout: Path, workflow_id: str | None) -> str:
+    """The workflow of a branch review: `--workflow-id`, else the one whose evidence names the checked-out branch."""
+    branch = workspace.branch(checkout)
+    workflow = workflow_id or (branch and _ready_workflow(known, lambda payload: _evidence_branch(payload) == branch))
+    if not workflow:
+        raise ReviewerError("cannot find the workflow of this branch; pass --workflow-id <id>")
+    return workflow
+
+
+def _branch_target(root: Path, checkout: Path, workflow_id: str | None, *, team: bool) -> tuple[str, str]:
+    """The workflow id and the commit of a branch review: the tip of the workflow's feature branch, read in `checkout`;
+    in team mode the HEAD of `checkout`."""
+    known = _read_events(root)
+    workflow = _branch_workflow(known, checkout, workflow_id)
+    if team:
+        return workflow, _git_head(checkout)
+    try:
+        branch = feature_branch.resolve(root, checkout, workflow, known)
+    except feature_branch.FeatureBranchError as error:
+        raise ReviewerError(str(error)) from error
+    parsed = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}"], cwd=checkout,
+                            capture_output=True, text=True, check=False)
+    if parsed.returncode:
+        raise ReviewerError(f"feature branch {branch} does not exist in {checkout}")
+    return workflow, parsed.stdout.strip()
+
+
 def record(
     root: Path,
     *,
@@ -232,8 +261,10 @@ def record(
     actor: str,
     workflow_id: str | None = None,
     worktree: Path | None = None,
+    checkout: Path | None = None,
 ) -> dict[str, Any]:
-    """Append one `review.completed` event with the next cycle of the track (`task_id`) or of the branch."""
+    """Append one `review.completed` event with the next cycle of the track (`task_id`) or of the branch. A branch
+    review records the tip of the feature branch, read in `checkout`; an explicit `worktree` records its own HEAD."""
     if mode not in MODES or spec not in VERDICTS or code not in VERDICTS:
         raise ReviewerError("mode, spec, or code is not a known value")
     if worktree is not None and not worktree.is_dir():
@@ -249,19 +280,15 @@ def record(
             raise ReviewerError("self_check is not allowed in team mode")
         if project_settings(config).review_ledger:
             raise ReviewerError("self_check is not allowed with the review ledger")
-    cwd = worktree or (task_id is not None and close_guard.bead_worktree(root, task_id)) or root
-    head = _git_head(cwd)
-    epic = _track_epic(root, task_id) if task_id is not None else None
-    branch = workspace.branch(cwd) if task_id is None and workflow_id is None else None
-    workflow = workflow_id
-    if workflow is None:  # resolved before the store is opened, so a refusal creates nothing
-        known = _read_events(root)
-        if task_id is not None:
-            workflow = _ready_workflow(known, lambda payload: payload.get("epic") == epic) or epic
-        else:
-            workflow = branch and _ready_workflow(known, lambda payload: _evidence_branch(payload) == branch)
-            if not workflow:
-                raise ReviewerError("cannot find the workflow of this branch; pass --workflow-id <id>")
+    if task_id is not None:
+        head = _git_head(worktree or checkout or close_guard.bead_worktree(root, task_id) or root)
+        epic = _track_epic(root, task_id)
+        workflow = workflow_id or _ready_workflow(_read_events(root), lambda payload: payload.get("epic") == epic) or epic
+    elif worktree is not None:  # resolved before the store is opened, so a refusal creates nothing
+        head = _git_head(worktree)
+        workflow = _branch_workflow(_read_events(root), worktree, workflow_id)
+    else:
+        workflow, head = _branch_target(root, checkout or root, workflow_id, team=load_team(config) is not None)
     try:
         store = lifecycle_cli._get_event_store(root)
         with store.transaction() as tx:
@@ -297,12 +324,11 @@ def _record_main(argv: Sequence[str]) -> int:
         return error.code if isinstance(error.code, int) else 2
     root = workspace.repository_root(args.repository).resolve()
     worktree = args.worktree.resolve() if args.worktree else None
-    if worktree is None and args.repository is None:
-        # The root of a workspace child's checkout is the workspace root; read the head where the command runs.
-        worktree = workspace.current(Path.cwd()).checkout
+    # The root of a workspace child's checkout is the workspace root; read the branch where the command runs.
+    checkout = workspace.current(Path.cwd()).checkout if args.repository is None else None
     try:
         result = record(root, task_id=args.task_id, mode=args.mode, spec=args.spec, code=args.code,
-                        actor=args.actor, workflow_id=args.workflow_id, worktree=worktree)
+                        actor=args.actor, workflow_id=args.workflow_id, worktree=worktree, checkout=checkout)
     except ReviewerError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -322,12 +348,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--repository", type=Path, default=None)
     parser.add_argument("--worktree", type=Path, default=None)
     parser.add_argument("--task-id", default=None)
+    parser.add_argument("--branch", action="store_true")
+    parser.add_argument("--workflow-id", default=None)
     parser.add_argument("--json", action="store_true")
 
     try:
         args = parser.parse_args(arguments)
     except SystemExit as error:
         return error.code if isinstance(error.code, int) else 2
+    if args.branch and (args.task_id or args.worktree):
+        print("error: --branch cannot be combined with --task-id or --worktree", file=sys.stderr)
+        return 2
+    if args.workflow_id and not args.branch:
+        print("error: --workflow-id applies only to --branch", file=sys.stderr)
+        return 2
+    given = args.repository
     args.repository = workspace.repository_root(args.repository)
     root = args.repository.resolve()
     try:
@@ -337,6 +372,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     try:
+        worktree = args.worktree.resolve() if args.worktree else None
+        head = None
+        if args.branch:
+            worktree = (workspace.current(Path.cwd()).checkout if given is None else None) or root
+            _, head = _branch_target(root, worktree, args.workflow_id, team=load_team(config.to_dict()) is not None)
         payload = route(
             root,
             args.base,
@@ -344,8 +384,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             effort=args.effort,
             implementer=args.implementer,
             config=config,
-            worktree=args.worktree.resolve() if args.worktree else None,
+            worktree=worktree,
             task_id=args.task_id,
+            head=head,
         )
     except ReviewerError as error:
         print(f"error: {error}", file=sys.stderr)

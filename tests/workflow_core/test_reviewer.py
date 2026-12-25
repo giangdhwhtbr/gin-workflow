@@ -525,6 +525,114 @@ class RecordTests(ReviewLogCase):
         self.assertIn("cannot read", err)
 
 
+class BranchReviewCase(ReviewLogCase):
+    """`feat/x` holds one commit ahead of `main`; the checkout is on `chore/x`, which holds another."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.root, "checkout", "-q", "-b", "feat/x")
+        self.commit("src/app.py")
+        self.feature = git(self.root, "rev-parse", "HEAD").strip()
+        git(self.root, "checkout", "-q", "-b", "chore/x", "main")
+        self.commit("docs/note.md")
+
+    def record_branch(self, *extra: str) -> tuple[int, str, str]:
+        return self.record("--branch", "--workflow-id", "wf", "--mode", "independent", "--spec", "approved",
+                           "--code", "approved", "--actor", ACTOR, *extra)
+
+    def head_of_event(self) -> str:
+        return self.events()[-1].payload["head"]
+
+
+class RecordBranchTests(BranchReviewCase):
+    def test_record_branch_from_another_branch_records_the_feature_tip(self):
+        self.ready("wf", epic="e", evidence="e; none; feat/x")
+        self.assertEqual(0, self.record_branch()[0])
+        self.assertEqual(self.feature, self.head_of_event())
+
+    def test_record_branch_finds_the_feature_branch_through_the_plan(self):
+        write(self.root, ".planning/plans/p.md", "# Plan\n\n## Integration\n\n- **Branch**: feat/x\n")
+        WorkflowEventStore(self.log).append(WorkflowEvent.create(
+            event_type="approval.recorded", workflow_id="wf", actor="a",
+            payload={"action": "plan_approved", "decision": {"status": "approved"},
+                     "evidence": ".planning/plans/p.md"}))
+        self.ready("wf", epic="e", evidence="e; none; none")
+        self.assertEqual(0, self.record_branch()[0])
+        self.assertEqual(self.feature, self.head_of_event())
+
+    def test_record_branch_of_a_standalone_bead_on_the_base(self):
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "branch", "feat/b-1", self.feature)
+        self.ready("wf", epic="b-1")
+        self.shown = ([], None)
+        self.assertEqual(0, self.record_branch()[0])
+        self.assertEqual(self.feature, self.head_of_event())
+        self.shown = ([{"id": "b-1.1", "labels": ["track:1"]}], None)
+        self.assertEqual(0, self.record_branch()[0])
+        self.assertEqual(self.base, self.head_of_event())
+        self.shown = (None, "bd not found")
+        before = len(self.events())
+        code, _, err = self.record_branch()
+        self.assertEqual(2, code)
+        self.assertIn("tracker unavailable", err)
+        self.assertEqual(before, len(self.events()))
+
+    def test_record_branch_explicit_worktree_wins(self):
+        self.ready("wf", epic="e", evidence="e; none; feat/x")
+        self.assertEqual(0, self.record_branch("--worktree", str(self.root))[0])
+        self.assertEqual(git(self.root, "rev-parse", "chore/x").strip(), self.head_of_event())
+
+    def test_record_branch_without_the_feature_branch_writes_nothing(self):
+        self.ready("wf", epic="e", evidence="e; none; feat/gone")
+        code, _, err = self.record_branch()
+        self.assertEqual(2, code)
+        self.assertIn(f"feature branch feat/gone does not exist in {self.root}", err)
+        self.assertEqual(["orchestration.ready"], [event.event_type for event in self.events()])
+
+    def test_record_branch_in_team_mode_records_head(self):
+        self.settings = {"team": {"host": "github"}}
+        self.ready("wf", epic="e", evidence="e; none; feat/x")
+        self.assertEqual(0, self.record_branch()[0])
+        self.assertEqual(git(self.root, "rev-parse", "HEAD").strip(), self.head_of_event())
+
+
+class ReviewBranchRouteTests(BranchReviewCase):
+    def route_branch(self, *extra: str, model: str = "haiku", effort: str = "low") -> tuple[int, str, str]:
+        return self.run_main("--base", "main", "--implementer", "claude", "--model", model, "--effort", effort,
+                             "--branch", *extra)
+
+    def test_route_branch_is_independent(self):
+        git(self.root, "checkout", "-q", "-b", "feat/docs", "main")
+        self.commit("docs/guide.md")
+        self.ready("wf", epic="e", evidence="e; none; feat/docs")
+        code, out, err = self.route_branch("--workflow-id", "wf")
+        self.assertEqual((0, ""), (code, err))
+        document = json.loads(out)
+        self.assertEqual(("independent", "haiku", "low"), (document["mode"], document["model"], document["effort"]))
+
+    def test_route_branch_diffs_the_feature_from_another_branch(self):
+        self.ready("wf", epic="e", evidence="e; none; feat/x")
+        code, out, err = self.route_branch("--workflow-id", "wf")
+        self.assertEqual((0, ""), (code, err))
+        document = json.loads(out)
+        self.assertEqual(("independent", "sonnet", "non-docs files changed"),
+                         (document["mode"], document["model"], document["reason"]))
+
+    def test_route_branch_refusals(self):
+        self.ready("wf", epic="e", evidence="e; none; feat/x")
+        for extra, message in ((("--task-id", "t-1"), "--branch cannot be combined with --task-id or --worktree"),
+                               (("--worktree", str(self.root)), "--branch cannot be combined with --task-id or --worktree"),
+                               ((), "cannot find the workflow of this branch")):
+            with self.subTest(extra=extra):
+                code, out, err = self.route_branch(*extra)
+                self.assertEqual((2, ""), (code, out))
+                self.assertIn(message, err)
+        code, _, err = self.run_main("--base", "main", "--implementer", "claude", "--model", "haiku",
+                                     "--workflow-id", "wf")
+        self.assertEqual(2, code)
+        self.assertIn("--workflow-id applies only to --branch", err)
+
+
 class CycleTests(ReviewLogCase):
     def reviewer(self, *extra: str):
         return self.run_main("--base", self.base, "--implementer", "claude", "--model", "sonnet",

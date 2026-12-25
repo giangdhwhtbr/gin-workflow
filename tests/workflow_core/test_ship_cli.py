@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,9 +18,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-from workflow_core import hooks, ship, task_markdown, team_host, worktrees
+from workflow_core import hooks, reviewer, ship, task_markdown, team_host, worktrees
 from workflow_core.cli import main as cli_main
 from workflow_core.events import WorkflowEvent, WorkflowEventStore
+from workflow_core.models import EffectiveConfig
 from tests.workflow_core.specs_fixtures import ADDED_BLOCK, AUTH_SPEC, delta, write_activity
 from tests.workflow_core.team_fixtures import LAUNCHER, SCRIPTS, calls, fake_cli, path_with
 
@@ -284,6 +286,7 @@ class TestBranchReview(ShipCheckCase):
                 ("# unset\n", "--implementer <provider> --model <model> --json", "--effort"),
                 ("harness: claude\n", "--implementer claude --model haiku --effort low --json", None),
                 ("harness: antigravity\n", "--implementer antigravity --model provider_default --json", "--effort")):
+            expected = f"gin reviewer --branch --base main --workflow-id {WORKFLOW} {expected}"
             with self.subTest(config=config):
                 self.write_config(config)
                 self.commit("chore: config")
@@ -294,6 +297,74 @@ class TestBranchReview(ShipCheckCase):
                 self.assertIn(expected, step["next"])
                 if absent:
                     self.assertNotIn(absent, step["next"])
+
+    def test_next_can_be_followed_after_the_merge(self):
+        """Issue #69: the commands of `next:` end in a passing step once the feature is merged and HEAD is elsewhere."""
+        self.write_config("harness: claude\n")
+        self.write("src/app.py", "print('v2')\n")
+        self.commit("feat: change the code")
+        feature_tip = git(self.root, "rev-parse", "feat/login")
+        self.self_checked()
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "-q", "--no-ff", "-m", "Merge feat/login", "feat/login")
+        before_merge = git(self.root, "rev-parse", "main^1")
+        git(self.root, "checkout", "-q", "-b", "chore/x")
+        self.write("docs/note.md", "note\n")
+        self.commit("chore: note")
+        code, payload = self.check_json()
+        self.assertEqual(1, code, payload)
+        step = self.step(payload, "branch review")
+        self.assertIn(f"review {before_merge}...feat/login", step["next"])
+        route = re.search(r'"gin reviewer ([^"]*)"', step["next"]).group(1)
+        record = re.search(r"then gin reviewer record ([^,]*),", step["next"]).group(1)
+
+        def run(*argv: str) -> tuple[int, str]:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli_main(["reviewer", *argv, "--repository", str(self.root)])
+            return code, out.getvalue() + err.getvalue()
+
+        generated = EffectiveConfig({"schema_version": "2.9", "harness": "claude", "routing": {"review": {}}}, self.root)
+        with mock.patch.object(reviewer, "load_effective_config", return_value=generated):
+            code, out = run(*shlex.split(route))
+        self.assertEqual(0, code, out)
+        routed = json.loads(out)
+        self.assertEqual("independent", routed["mode"])
+        self.assertEqual("non-docs files changed", routed["reason"])
+        words = shlex.split(record)
+        for placeholder, value in (("<verdict>", "approved"), ("<actor_id>", routed["routes"][0]["actor_id"])):
+            words = [value if word == placeholder else word for word in words]
+        with mock.patch.object(reviewer, "load_effective_config", return_value=generated):
+            code, out = run("record", *words)
+        self.assertEqual(0, code, out)
+        code, out, _ = self.check()
+        self.assertEqual(0, code, out)
+        self.assertIn(f"ok branch review: approved at {feature_tip}", out)
+
+    def next_of(self) -> str:
+        code, payload = self.check_json()
+        self.assertEqual(1, code, payload)
+        return self.step(payload, "branch review")["next"]
+
+    def test_next_names_the_base_for_an_unmerged_and_a_squash_merged_branch(self):
+        self.self_checked()
+        self.assertIn("review main...feat/login with", self.next_of())
+        self.assertIn("--base main --workflow-id", self.next_of())
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "-q", "--squash", "feat/login")
+        git(self.root, "commit", "-q", "-m", "feat: login")
+        next_step = self.next_of()
+        self.assertIn("review main...feat/login with", next_step)
+        self.assertIn("--base main --workflow-id", next_step)
+
+    def test_next_has_a_placeholder_after_a_fast_forward(self):
+        self.self_checked()
+        git(self.root, "checkout", "-q", "main")
+        git(self.root, "merge", "-q", "--ff-only", "feat/login")
+        self.assertIn("review <commit before the feature>...feat/login with", self.next_of())
+        self.write("src/later.py", "x = 1\n")
+        self.commit("feat: later")
+        self.assertIn("review <commit before the feature>...feat/login with", self.next_of())
 
     def test_branch_review_in_the_json_output(self):
         code, payload = self.check_json()
