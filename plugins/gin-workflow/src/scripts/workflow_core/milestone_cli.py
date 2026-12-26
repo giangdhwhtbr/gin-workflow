@@ -75,7 +75,7 @@ def _config(root: Path) -> dict[str, Any]:
     from .tasks import backend_name
 
     if not (root / ".agent-workflow/config.yaml").is_file():
-        raise MilestoneError("gin setup is required; run /setup once")
+        raise MilestoneError("gin setup is required; run /gin:setup once")
     config = resolve_effective_config(root, write=False).config.to_dict()
     if backend_name(config) != "beads":
         raise MilestoneError("milestones need providers.task_tracking: beads")

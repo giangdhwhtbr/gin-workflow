@@ -21,7 +21,7 @@ No test was removed. `test_review_skill_grades_lean_findings` is now `test_revie
 | 7 | Read `03-ARCHITECTURE.md` when it exists and the topic needs architecture context | `agents/agent-researcher.md:20` | none | kept: `agents/agent-researcher.md:20` |
 | 8 | Prefer official documentation, release notes, registries, and repository evidence over unverified web results | `agents/agent-researcher.md:24` | none | kept: `agents/agent-researcher.md:24` |
 | 9 | Training knowledge is a hypothesis until verified | `agents/agent-researcher.md:25` | none | kept: `agents/agent-researcher.md:25` |
-| 10 | Tag each claim `[VERIFIED: source]`, `[CITED: URL]`, or `[ASSUMED]` | `agents/agent-researcher.md:26-29` | none | kept: `agents/agent-researcher.md:27`] |
+| 10 | Tag each claim `[VERIFIED: source]`, `[CITED: URL]`, or `[ASSUMED]` | `agents/agent-researcher.md:26-29` | none | kept: `agents/agent-researcher.md:27` |
 | 11 | Give a confidence of `HIGH`, `MEDIUM`, or `LOW` | `agents/agent-researcher.md:30` | none | kept: `agents/agent-researcher.md:30` |
 | 12 | Verify a negative claim with an authoritative source before stating it as fact | `agents/agent-researcher.md:31` | none | kept: `agents/agent-researcher.md:31` |
 | 13 | No stack migration advice unless the caller asks for migration research | `agents/agent-researcher.md:32` | none | kept: `agents/agent-researcher.md:32` |
@@ -70,7 +70,7 @@ No test was removed. `test_review_skill_grades_lean_findings` is now `test_revie
 | 46 | Test first: failing test, watch it fail, narrowest change, watch it pass | `agents/developer.md:28` | `test_execute_and_developer_follow_steps_or_derive_them` | kept: `agents/developer.md:28` |
 | 47 | Prefer existing helpers, patterns, and abstractions over new infrastructure | `agents/developer.md:29` | none | kept: `agents/developer.md:29` |
 | 48 | Test by `project.run_at`: `track` runs `verify_commands`; `push` or `host` runs the tests of the change plus configured lint and typecheck | `agents/developer.md:30` | `test_developer_tests_follow_run_at` | kept: `agents/developer.md:31` |
-| 49 | Never mask a failing verification; reproduce, fix, rerun, or report the blocker with evidence | `agents/developer.md:31` | none | kept: `agents/developer.md:30` |
+| 49 | Never mask a failing verification; reproduce, fix, rerun, or report the blocker with evidence | `agents/developer.md:31` | none | kept: `agents/developer.md:30` (the `debugging` skill holds "reproduce", `skills/debugging/SKILL.md:13`) |
 | 50 | Workspace: a `Reads:` repository is read-only; no edit, commit, branch switch, or pull | `agents/developer.md:32` | `test_skills_and_developer_carry_the_reads_repositories` | kept: `agents/developer.md:33` |
 | 51 | Report exactly one of four statuses, each with its evidence | `agents/developer.md:35-40` | `test_developer_agent_reports_normalized_status` | kept: `agents/developer.md:36` |
 | 52 | The handoff has `Changed`, `Verification`, `Risks`, `Learnings`, and `Beads status` | `agents/developer.md:42-47` | `test_learn_comments_from_every_stage` | kept: `agents/developer.md:44` |

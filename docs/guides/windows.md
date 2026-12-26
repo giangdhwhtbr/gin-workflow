@@ -85,7 +85,7 @@ gin-workflow supports two task tracking backends:
 1. Markdown, the default. It needs no extra tools and stores tasks and epics as `.planning/tasks/*.md`. `/gin:setup` asks which backend to use and proposes Markdown by default.
 2. Beads (`bd`). Install the `bd` and `dolt` binaries for Windows and put them on `PATH`.
 
-The `beads-migration` skill moves `.beads` to `~/gin-beads/<repo>` and links it back with a symlink, which is how the gin-workflow repository keeps its database. On Windows, use a junction instead, `cmd /c mklink /J .beads %USERPROFILE%\gin-beads\<repo>`, or a plain copy of the directory.
+The `beads-migration` skill moves `.beads` to `~/gin-beads/<name>` and links it back with a symlink, which is how the gin-workflow repository keeps its database. On Windows, use a junction instead, `cmd /c mklink /J .beads %USERPROFILE%\gin-beads\<name>`, or a plain copy of the directory.
 
 ## Daily use
 

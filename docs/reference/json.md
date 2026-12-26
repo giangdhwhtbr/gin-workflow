@@ -209,7 +209,7 @@ Each section below lists every key a command prints with `--format json` or `--j
 | `epics[].points` | integer or null | The story points; null when none. |
 | `epics[].points_reason` | string or null | Why the points were set; null without points. |
 | `epics[].estimate_source` | string or null | `points`, `days`, or `assumed`; null when no days are planned. |
-| `epics[].actual_days` | integer or null | Working days from start to close; null while open. |
+| `epics[].actual_days` | integer or null | Working days from start to close, counted to today for a started open epic; null when not started, or closed without a close date. |
 | `epics[].actual_days_per_point` | number or null | Actual days over points; null without both. |
 | `epics[].remaining_days` | integer or null | Working days left; null when unestimated. |
 | `epics[].assumed_days` | integer or null | The days planned for an epic without an estimate; null when estimated. |

@@ -77,7 +77,7 @@ def _run(args: argparse.Namespace) -> int:
 
     root = args.repository.resolve()
     if not (root / ".agent-workflow/config.yaml").is_file():
-        raise team_core.TeamError("gin setup is required; run /setup once")
+        raise team_core.TeamError("gin setup is required; run /gin:setup once")
     config = resolve_effective_config(root, write=False).config.to_dict()
     team = team_core.load_team(config)
     if team is None:

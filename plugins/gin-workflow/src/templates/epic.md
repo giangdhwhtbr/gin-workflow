@@ -1,4 +1,4 @@
-<!-- Description of a roadmap epic in Beads; /discuss <epic-id> starts from it. -->
+<!-- Description of a roadmap epic in Beads; /gin:discuss <epic-id> starts from it. -->
 {{goal}}
 
 Scope: {{scope}}

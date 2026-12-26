@@ -210,6 +210,7 @@ class HarnessPackagingTests(unittest.TestCase):
         self.assertTrue((root / "agents/developer.md").is_file())
         dev_text = (root / "agents/developer.md").read_text(encoding="utf-8")
         self.assertIn('tools: ["view", "grep", "glob", "bash", "edit"]', dev_text)
+        self.assertNotIn("Skill", dev_text.split("---", 2)[1])
         codex_dev = (self.dist / "codex/agents/developer.md").read_text(encoding="utf-8")
         self.assertNotIn("tools:", codex_dev.split("---", 2)[1])
         allowed_copilot_tools = {"view", "grep", "glob", "web_fetch", "bash", "edit"}

@@ -19,6 +19,8 @@ CLAUDE_TO_ANTIGRAVITY = {
     "Edit": "replace_file_content",
     "Write": "write_to_file",
 }
+# The harnesses have no skill tool, so the installer drops it from the tools list.
+DROPPED_BY_INSTALLER = ("Skill",)
 
 def _tools(path: Path) -> list[str]:
     m = re.search(r"^tools:\s*(\[[^\]]+\])", path.read_text(encoding="utf-8"), re.MULTILINE)
@@ -90,11 +92,11 @@ class AgentFilesTests(unittest.TestCase):
             with self.subTest(agent=path.relative_to(ROOT).as_posix()):
                 tools = _tools(path)
                 self.assertTrue(tools)
-                self.assertLessEqual(set(tools), set(CLAUDE_TO_ANTIGRAVITY))
+                self.assertLessEqual(set(tools), set(CLAUDE_TO_ANTIGRAVITY) | set(DROPPED_BY_INSTALLER))
 
     def test_agent_tools_declared(self):
         agents = ROOT / "plugins/gin-workflow/src/agents"
-        self.assertLessEqual({"Edit", "Write"}, set(_tools(agents / "developer.md")))
+        self.assertLessEqual({"Edit", "Write", "Skill"}, set(_tools(agents / "developer.md")))
         self.assertIn("Bash", _tools(agents / "agent-researcher.md"))
         self.assertLessEqual({"Bash", "Edit", "Write"}, set(_tools(agents / "docs-writer.md")))
         self.assertIn("Glob", _tools(agents / "code-reviewer.md"))
@@ -102,7 +104,7 @@ class AgentFilesTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "runs the install.sh expressions through sed, a POSIX tool")
     def test_antigravity_template_round_trips_every_source_agent(self):
         forward = _sed_args("template_agents_for_antigravity")
-        self.assertEqual(len(CLAUDE_TO_ANTIGRAVITY), len(forward) // 2)
+        self.assertEqual(len(CLAUDE_TO_ANTIGRAVITY) + len(DROPPED_BY_INSTALLER) * 2, len(forward) // 2)
         inverse = []
         for claude, antigravity in CLAUDE_TO_ANTIGRAVITY.items():
             inverse.extend(["-e", f's/"{antigravity}"/"{claude}"/g'])
@@ -111,12 +113,13 @@ class AgentFilesTests(unittest.TestCase):
             with self.subTest(agent=path.relative_to(ROOT).as_posix()):
                 converted = subprocess.run(["sed", *forward], input=source, text=True,
                                            capture_output=True, check=True).stdout
-                for claude, antigravity in CLAUDE_TO_ANTIGRAVITY.items():
+                for claude in (*CLAUDE_TO_ANTIGRAVITY, *DROPPED_BY_INSTALLER):
                     self.assertNotIn(f'"{claude}"', converted)
                 self.assertIn('"run_command"', converted)
                 back = subprocess.run(["sed", *inverse], input=converted, text=True,
                                       capture_output=True, check=True).stdout
-                self.assertEqual(source, back)
+                dropped = re.sub(r',\s*"Skill"|"Skill",\s*', "", source)
+                self.assertEqual(dropped, back)
 
     @unittest.skipIf(os.name == "nt", "runs the install.sh expressions through sed, a POSIX tool")
     def test_copilot_template_maps_claude_code_names(self):
@@ -124,6 +127,7 @@ class AgentFilesTests(unittest.TestCase):
         converted = subprocess.run(["sed", *_sed_args("template_agents_for_copilot")], input=source, text=True,
                                    capture_output=True, check=True).stdout
         self.assertIn('tools: ["view", "grep", "glob", "bash", "edit"]', converted)
+        self.assertNotIn("Skill", converted.split("---", 2)[1])
 
 
 if __name__ == "__main__":

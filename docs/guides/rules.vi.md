@@ -51,7 +51,7 @@ Pack của dự án thắng framework, rồi language, rồi core. Các rule cho
 
 ## Review chấm điểm phát hiện thế nào { #how-review-grades-findings }
 
-Reviewer kiểm tra các rule `critical` và `high` trước và trích dẫn vi phạm dưới dạng `<pack>#<anchor>`. Một vi phạm `critical` được ghi ở mức `IMPORTANT` trở lên. Các phát hiện `lean` được chấm theo mức tác động: một rule lean `high` ở `IMPORTANT`, các rule khác ở `MINOR`; phát hiện nêu rõ cần cắt gì và thay bằng gì. Một sự đơn giản hóa được đánh dấu bằng comment `simplified:` (nêu giới hạn và đường nâng cấp của nó) thì không bị gắn cờ.
+Reviewer kiểm tra các rule `critical` và `high` trước và trích dẫn vi phạm dưới dạng `<pack>#<anchor>`. Một vi phạm `critical` hoặc `lean` chỉ là `MINOR` trừ khi nó cho thấy hành vi sai, tiêu chí chấp nhận hoặc yêu cầu chưa đạt, lỗ hổng bảo mật hoặc mất dữ liệu; phát hiện nêu rõ cần cắt gì và thay bằng gì. Một sự đơn giản hóa được đánh dấu bằng comment `simplified:` (nêu giới hạn và đường nâng cấp của nó) thì không bị gắn cờ.
 
 ## Bảo trì các pack { #maintaining-packs }
 

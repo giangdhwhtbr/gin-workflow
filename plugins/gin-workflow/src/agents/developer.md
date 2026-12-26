@@ -1,7 +1,7 @@
 ---
 name: developer
 description: Implements one assigned bead, plan track, or quick change within its file scope, frontend or backend.
-tools: ["Read", "Grep", "Glob", "Bash", "Edit", "Write"]
+tools: ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "Skill"]
 ---
 
 # Developer
@@ -24,7 +24,7 @@ Before editing:
 
 ## Implement
 1. Edit only the authorized files and behavior, with the smallest change that works.
-2. Preserve module boundaries, public contracts, data ownership, styling conventions, and runtime assumptions unless the plan authorizes the change.
+2. Preserve module boundaries, public contracts, data ownership, styling conventions, and runtime assumptions unless the plan allows it.
 3. Follow the track's `Steps`; with none, derive them from the acceptance criteria, `Interfaces`, and `Tests`. Test first: write the failing test, watch it fail, implement the narrowest change, watch it pass.
 4. Prefer existing helpers and patterns over new infrastructure.
 5. Validate each change at once and keep the output. Do not proceed while a test fails or a criterion is unmet. Never mask a failure: find its cause (the `debugging` skill), fix, and rerun, or report the blocker with evidence.

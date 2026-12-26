@@ -9,7 +9,7 @@ disable-model-invocation: true
 Specs and plans are in the SDD `docs/` layout. Run only when the user invokes it.
 
 1. Run `gin specs migrate --dry-run` and show the moves, skipped files, and refusals.
-2. Uncommitted changes always stop: ask the user to commit first. An approved but unshipped workflow or an open worktree stops unless the user accepts `--force`.
+2. Uncommitted changes always stop: ask the user to commit first. An approved but unshipped workflow or an open worktree stops unless the user explicitly accepts `--force`.
 3. With the user's explicit approval of the migration: `git switch -c chore/migrate-specs`, `gin specs migrate [--force]`, and commit (`chore(specs): migrate .planning to SDD layout`), never on `main`/`master`.
 4. Ask whether to seed living specs now. If yes:
    - `artifacts.codebase` is empty: stop and ask for `/gin:tech-doc` first.

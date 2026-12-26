@@ -230,7 +230,7 @@ def sdd_config(config: Mapping[str, Any]) -> dict[str, Any]:
 
 def load_config(repository: Path) -> Mapping[str, Any]:
     if not (Path(repository) / ".agent-workflow/config.yaml").is_file():
-        raise SpecsError("gin setup is required; run /setup once")
+        raise SpecsError("gin setup is required; run /gin:setup once")
     return resolve_effective_config(Path(repository), write=False).config.to_dict()
 
 

@@ -140,7 +140,7 @@ def render(repo_path: Path, stage: str, workflow_id: str | None, *, src: Path | 
     from .cli import CLI_VERSION
 
     if not (main_checkout(repo_path) / ".agent-workflow/generated/effective-config.yaml").is_file():
-        return f"Stage brief: {stage}: no effective config. Tell the user to run /setup once, and stop."
+        return f"Stage brief: {stage}: no effective config. Tell the user to run /gin:setup once, and stop."
     src = src or _src()
     warnings: list[str] = []
     pin = version_pin.verdict(CLI_VERSION, repo_path)

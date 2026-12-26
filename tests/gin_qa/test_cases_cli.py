@@ -900,7 +900,7 @@ class TestLegacyAndEnvironment(unittest.TestCase):
         bare.mkdir()
         result = qa_subprocess(bare, gin_workflow_bin(self.base), "check")
         self.assertEqual(2, result.returncode)
-        self.assertIn("run /setup once", result.stderr)
+        self.assertIn("run /gin:setup once", result.stderr)
 
 
 if __name__ == "__main__":

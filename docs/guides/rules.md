@@ -51,7 +51,7 @@ Project packs win over framework, then language, then core. The rules for one ta
 
 ## How review grades findings
 
-The reviewer checks `critical` and `high` rules first and cites violations as `<pack>#<anchor>`. A `critical` violation is recorded at `IMPORTANT` or higher. `lean` findings are graded by impact: a `high` lean rule at `IMPORTANT`, any other at `MINOR`; the finding names what to cut and what replaces it. A simplification marked with a `simplified:` comment (naming its limit and upgrade path) is not flagged.
+The reviewer checks `critical` and `high` rules first and cites violations as `<pack>#<anchor>`. A `critical` or `lean` violation is `MINOR` unless it shows wrong behaviour, an unmet acceptance criterion or requirement, a security defect, or data loss; the finding names what to cut and what replaces it. A simplification marked with a `simplified:` comment (naming its limit and upgrade path) is not flagged.
 
 ## Maintaining packs
 

@@ -571,7 +571,7 @@ def doctor(repository: Path, *, current: Path | None = None, **_: Any) -> dict[s
             hook_actions = [f"hooks: {action}" for action in found]
         detected = detect_project(root)
         if settings.stage == "greenfield" and detected["stage"] == "brownfield":
-            checks_details["project_stage"] = {"suggestion": "project now has a manifest/sources; run /setup configure to set project.stage=brownfield"}
+            checks_details["project_stage"] = {"suggestion": "project now has a manifest/sources; run /gin:setup configure to set project.stage=brownfield"}
         graph = dict(detected["codegraph"])
         if not graph["installed"]:
             graph["suggestion"] = ("codegraph is not installed (optional); see "

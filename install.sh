@@ -261,6 +261,8 @@ template_agents_for_antigravity() {
       -e 's/"Bash"/"run_command"/g' \
       -e 's/"Edit"/"replace_file_content"/g' \
       -e 's/"Write"/"write_to_file"/g' \
+      -e '/^tools:/ s/,[[:space:]]*"Skill"//' \
+      -e '/^tools:/ s/"Skill",[[:space:]]*//' \
       "$src" > "$dest"
 }
 
@@ -281,6 +283,8 @@ template_agents_for_copilot() {
       -e 's/"Bash"/"bash"/g' \
       -e 's/"Edit"/"edit"/g' \
       -e 's/"Write"/"edit"/g' \
+      -e 's/,[[:space:]]*"Skill"//' \
+      -e 's/"Skill",[[:space:]]*//' \
       -e ':a' \
       -e 's/"edit",[[:space:]]*"edit"/"edit"/g' \
       -e 'ta' \

@@ -181,7 +181,7 @@ class BriefTests(StageCase):
         self.git_repo()
         code, out, _ = self.stage("ship", "--repository", str(self.root))
         self.assertEqual(0, code)
-        self.assertEqual("Stage brief: ship: no effective config. Tell the user to run /setup once, and stop.\n", out)
+        self.assertEqual("Stage brief: ship: no effective config. Tell the user to run /gin:setup once, and stop.\n", out)
 
     def test_no_bound_workflow_prints_the_hint_and_makes_no_bd_call(self):
         self.init()

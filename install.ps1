@@ -216,6 +216,7 @@ function Convert-AntigravityAgents {
         $content = $content.Replace('"Bash"', '"run_command"')
         $content = $content.Replace('"Edit"', '"replace_file_content"')
         $content = $content.Replace('"Write"', '"write_to_file"')
+        $content = [regex]::Replace($content, '(?m)^(tools:.*?)(?:,\s*"Skill"|"Skill",\s*)', '$1')
         if ($Link -and $null -ne $agent.LinkType) {
             Remove-Item -LiteralPath $agent.FullName -Force
         }
@@ -255,6 +256,7 @@ function Convert-CopilotAgents {
             $toolsLine = $toolsLine.Replace('"Bash"', '"bash"')
             $toolsLine = $toolsLine.Replace('"Edit"', '"edit"')
             $toolsLine = $toolsLine.Replace('"Write"', '"edit"')
+            $toolsLine = [regex]::Replace($toolsLine, ',\s*"Skill"|"Skill",\s*', '')
             while ($toolsLine -match '"edit",\s*"edit"') {
                 $toolsLine = [regex]::Replace($toolsLine, '"edit",\s*"edit"', '"edit"')
             }

@@ -85,7 +85,7 @@ gin-workflow hỗ trợ hai backend theo dõi task:
 1. Markdown, là lựa chọn mặc định. Nó không cần công cụ nào thêm và lưu task và epic dưới dạng `.planning/tasks/*.md`. `/gin:setup` hỏi bạn dùng backend nào và đề xuất Markdown theo mặc định.
 2. Beads (`bd`). Cài các binary `bd` và `dolt` cho Windows và đặt chúng trên `PATH`.
 
-Skill `beads-migration` chuyển `.beads` sang `~/gin-beads/<repo>` và liên kết ngược lại bằng một symlink, đó là cách repository gin-workflow giữ cơ sở dữ liệu của nó. Trên Windows, hãy dùng junction thay thế, `cmd /c mklink /J .beads %USERPROFILE%\gin-beads\<repo>`, hoặc một bản sao thông thường của thư mục.
+Skill `beads-migration` chuyển `.beads` sang `~/gin-beads/<name>` và liên kết ngược lại bằng một symlink, đó là cách repository gin-workflow giữ cơ sở dữ liệu của nó. Trên Windows, hãy dùng junction thay thế, `cmd /c mklink /J .beads %USERPROFILE%\gin-beads\<name>`, hoặc một bản sao thông thường của thư mục.
 
 ## Dùng hằng ngày { #daily-use }
 

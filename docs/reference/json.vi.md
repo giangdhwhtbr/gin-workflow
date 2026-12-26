@@ -209,7 +209,7 @@ Mỗi mục bên dưới liệt kê mọi key mà một lệnh in ra với `--fo
 | `epics[].points` | số nguyên hoặc null | Story point; null khi không có. |
 | `epics[].points_reason` | chuỗi hoặc null | Lý do đặt point; null khi không có point. |
 | `epics[].estimate_source` | chuỗi hoặc null | `points`, `days`, hoặc `assumed`; null khi không có ngày nào được xếp. |
-| `epics[].actual_days` | số nguyên hoặc null | Số ngày làm việc từ lúc bắt đầu đến lúc đóng; null khi còn mở. |
+| `epics[].actual_days` | số nguyên hoặc null | Số ngày làm việc từ lúc bắt đầu đến lúc đóng, tính đến hôm nay với epic đã bắt đầu còn mở; null khi chưa bắt đầu, hoặc đã đóng mà không có ngày đóng. |
 | `epics[].actual_days_per_point` | số hoặc null | Số ngày thực tế chia point; null khi thiếu một trong hai. |
 | `epics[].remaining_days` | số nguyên hoặc null | Số ngày làm việc còn lại; null khi chưa ước lượng. |
 | `epics[].assumed_days` | số nguyên hoặc null | Số ngày được xếp cho epic chưa có ước lượng; null khi đã ước lượng. |
