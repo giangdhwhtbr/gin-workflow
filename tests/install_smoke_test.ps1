@@ -247,6 +247,7 @@ try {
         $antigravityContent = [IO.File]::ReadAllText($antigravityAgent)
         Assert-Contains $antigravityContent '"view_file"'
         Assert-True (-not $antigravityContent.Contains('"Read"', [StringComparison]::Ordinal)) 'Antigravity agent was not templated'
+        Assert-Contains $antigravityContent 'tools: ["view_file", "grep_search", "list_dir", "run_command", "replace_file_content", "write_to_file"]'
         # The strip step replaces the linked skill with a real file and leaves the source alone.
         $antigravityPlan = Join-Path $linkProject '.agents/skills/plan/SKILL.md'
         Assert-True ($null -eq (Get-Item -LiteralPath $antigravityPlan).LinkType) 'Antigravity plan skill remained a source symlink'
@@ -474,6 +475,7 @@ try {
     Assert-Exists (Join-Path $copilotDist 'hooks/hooks.json')
     Assert-Contains ([IO.File]::ReadAllText((Join-Path $copilotDist 'hooks/hooks.json'))) '/scripts/safety_check.py\"; if [ -f \"$s\" ]; then exec python3 \"$s\"'
     Assert-Exists (Join-Path $copilotDist 'agents/developer.md')
+    Assert-Contains ([IO.File]::ReadAllText((Join-Path $copilotDist 'agents/developer.md'))) 'tools: ["view", "grep", "glob", "bash", "edit"]'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $copilotDist 'commands'))) 'Copilot bundle has commands'
 
     Set-Content -LiteralPath $mockLog -Value '' -NoNewline

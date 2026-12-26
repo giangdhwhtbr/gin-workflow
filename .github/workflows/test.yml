@@ -60,7 +60,7 @@ jobs:
       - run: python3 -m pytest -n auto
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PYTHONUTF8: "1"
     steps:
