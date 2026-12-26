@@ -16,7 +16,7 @@ Epic `gin-workflow-skill-audit` (2026-12-22) rewrote every skill, agent, and lin
 - Stage skills may not hold mode wording ("in this session", "natively", "In team mode"); it belongs in `templates/stage` (`test_no_harness_or_workspace_wording_is_left_in_the_skills`).
 - A skill need not repeat what the CLI refuses or prints itself: `gin setup is required`, the refusals of `gin specs assets add`, and the branch line of `gin commit`.
 - `review-ledger.py init` needs `--review-ref` (`refs/gin/review/<bead-id>`) and `--actor-id`. The project test command is the key `verify.checks.test`; `gin state` shows it under `project.verify_commands`.
-- Open follow-ups are in `gin-workflow-jnw3`.
+- The follow-ups outside the track files were done in `gin-workflow-jnw3` (2026-12-26). `/gin:milestone-close` now opens a pull request whenever `team.approvals.roadmap` has a policy, roles or `host`, as `/gin:roadmap` does (user decision).
 
 **References**
 - `.planning/specs/2026-12-22-skill-audit-design.md`, `.planning/plans/2026-12-22-skill-audit.md`, `.planning/reviews/gin-workflow-skill-audit/` (inventories, `measurement.md`)
