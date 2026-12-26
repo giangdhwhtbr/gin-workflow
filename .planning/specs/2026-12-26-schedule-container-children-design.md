@@ -23,6 +23,7 @@ Out of scope:
 - Queueing a container with one command, or closing it when its last child closes.
 - Listing in `gin schedule list` the children it leaves out: most are tracks.
 - `gin state --workflow-id <epic>` binds the session with an event, and an epic with any event moves from `waiting` to `needs_you`. That stays for every epic except a container with an open child.
+- `gin execute prepare` takes an open child outside the plan for a track and exits 2 with `track '<bead>' not found in manifest`, which stops every track of the epic (seen in a throwaway repository on 2026-12-26). That is a separate defect of `prepare`.
 - Changes to `execute`, `scheduled.md`, or `ship`. A trial in a throwaway repository on 2026-12-26 claimed a child of a plain epic, recorded it as its own epic, resolved its route, made its worktree on `feat/<bead-id>`, reviewed it, closed it, and ran `gin ship merge`: `shipped` was recorded for the child and the parent stayed open. Only the review went to the wrong workflow.
 
 This replaces one rule of `.planning/specs/2026-12-08-schedule-queue-design.md`, that a standalone bead "has no parent". The rest of that spec stands. The alternatives rejected: a label that marks an epic as a container, because each epic then needs a manual step; and better refusal texts alone, because grouped work would still have no way into the queue.
@@ -54,7 +55,7 @@ A container with at least one open child is in `waiting`, with no next command a
 1. `labelled prep` or `labelled roadmap`.
 2. The parent is not an epic, or is not in the tracker: `child of <parent>, which is not an epic`.
 3. The parent is a closed epic that is not a container: `child of <epic>, which is closed; run /gin:execute <bead>`.
-4. The parent is orchestrated: `orchestration_ready` is recorded, or a child of it is a track: `child of <epic>: queue the epic`.
+4. The parent is orchestrated: `orchestration_ready` is recorded, or a child of it is a track. A bead that is a track gets `child of <epic>: queue the epic`. A bead that is not, for example a bug found during the work, gets `child of <epic>, but not in its plan; run /gin:execute <bead>`. It is not an item, because a scheduled run would branch it from the base, and the code it is about may exist only on the epic's branch.
 5. The parent is any other epic that is not a container: `child of <epic>, which needs <command>`, with the command of its first missing gate: `/gin:discuss <epic>`, `/gin:plan`, or `/gin:orchestrate`.
 6. `has no description or acceptance criteria`.
 
@@ -88,6 +89,7 @@ As the maintainer, I want `gin schedule add` to name the reason for each refused
 Acceptance criteria:
 - A `prep` bead is refused with `labelled prep`, and a `roadmap` bead that is not an epic with `labelled roadmap`.
 - A track of an orchestrated epic is refused with `child of <epic>: queue the epic`.
+- A child of an orchestrated epic without a track marker is refused with `child of <epic>, but not in its plan; run /gin:execute <bead>`.
 - A child of an epic that has no confirmed spec and is labelled `kind:capability` is refused with `child of <epic>, which needs /gin:discuss <epic>`.
 - A child of a closed epic that had a workflow is refused with `child of <epic>, which is closed; run /gin:execute <bead>`.
 - A child of a task is refused with `child of <task>, which is not an epic`.
