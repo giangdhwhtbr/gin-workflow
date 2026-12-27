@@ -249,7 +249,10 @@ def _select(open_tracks: Mapping[str, Mapping[str, Any]], held: set[str], late: 
     for bead, track in open_tracks.items():
         answers, asked = _answers(comments, bead)
         cycle = _cycles_used(events, bead) + 1
-        if bead in held:
+        description = str(track.get("description") or "")
+        if track_lane(description) is None and lane_bead(description) is None:
+            left.append(_left(bead, track, "not_in_plan", epic))
+        elif bead in held:
             gate = "human_gate" if HUMAN_GATE in (track.get("labels") or []) else "depends_on_human_gate"
             left.append(_left(bead, track, gate, epic))
         elif bead in late or (bead not in ready and (team or track.get("status") != "in_progress")):

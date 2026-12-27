@@ -16,6 +16,7 @@ from workflow_core.events import WorkflowEvent  # noqa: E402
 
 def bead(name: str, status: str = "open", labels: tuple[str, ...] = (), blocks: tuple[str, ...] = ()) -> dict:
     return {"id": name, "title": name.upper(), "status": status, "labels": list(labels),
+            "description": "Plan: plan.md, Track 1",
             "dependencies": [{"depends_on_id": dep, "type": "blocks"} for dep in blocks]}
 
 
@@ -52,6 +53,21 @@ class SelectTests(unittest.TestCase):
                           ("capped", "review_cap"), ("held", "blocked"), ("waits", "open_dependency")],
                          [(item["id"], item["reason"]) for item in left])
         self.assertEqual("runs after free", left[-1]["next"])
+
+    def test_a_child_outside_the_plan_is_left_whatever_its_state(self):
+        outside = {"description": "Found while working."}
+        tracks = {name: {**bead(name, **fields), **outside, "held": False} for name, fields in {
+            "plain": {}, "doing": {"status": "in_progress"}, "gate": {"labels": ("human-gate",)}}.items()}
+        selected, left = select(tracks, ready=("plain", "doing", "gate"))
+        self.assertEqual([], selected)
+        self.assertEqual([("plain", "not_in_plan"), ("doing", "not_in_plan"), ("gate", "not_in_plan")],
+                         [(item["id"], item["reason"]) for item in left])
+        self.assertEqual("/gin:execute plain", left[0]["next"])
+
+    def test_a_lane_bead_is_not_left_as_outside_the_plan(self):
+        tracks = {"lane": {**bead("lane"), "description": "Plan: plan.md, Lane api", "held": False}}
+        selected, left = select(tracks, ready=("lane",))
+        self.assertEqual((["lane"], []), ([item[0] for item in selected], left))
 
 
 class SelectionTests(Base):
