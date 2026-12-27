@@ -623,11 +623,13 @@ A standalone bead, recorded as its own epic, also runs in the session, with the 
 
 A track is a candidate when it is `in_progress`, or when it is open and every bead that blocks it is closed.
 Prep beads, lane beads, and `external:` placeholders are never tracks.
+An open child of the epic without a `Plan: <path>, Track <N>` line, such as a bug logged under the epic, is not a track either: it goes to `left`.
 The selected tracks come in dependency order.
 Each open track that is not selected goes to `left` with a `reason` and a `next` step:
 
 | `reason` | Why the track is left | `next` |
 |---|---|---|
+| `not_in_plan` | the child has no `Plan: <path>, Track <N>` line and is not a lane bead | `/gin:execute <id>` |
 | `human_gate` | it is labelled `human-gate` | `/gin:execute <id>` |
 | `depends_on_human_gate` | it depends on such a track | `/gin:execute <id>` |
 | `open_dependency` | a bead that blocks it is still open, or the track is neither `open` nor `in_progress` | `runs after <ids>` with the open blockers; `/gin:execute <id>` when none is open |

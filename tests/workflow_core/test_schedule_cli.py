@@ -95,6 +95,18 @@ class OnBeads(unittest.TestCase):
         epics = [item for item in groups["unattended"] if item["id"] == self.epic]
         self.assertEqual([item["workflow_id"] for item in epics], [WORKFLOW])
 
+    def test_list_ignores_a_child_outside_the_plan(self):
+        def epic_row() -> dict:
+            code, out, _ = run(self.root, "list", "--format", "json")
+            self.assertEqual(code, 0)
+            return next(item for items in json.loads(out).values() for item in items if item["id"] == self.epic)
+
+        before = epic_row()
+        orchestrate._tracker(self.root, ["create", "Logged bug", "-d", "Found while working.", "-t", "task",
+                                         "--parent", self.epic])
+        after = epic_row()
+        self.assertEqual((before["tracks"], before["reason"]), (after["tracks"], after["reason"]))
+
     def test_add_labels_and_refuses_with_exit_1(self):
         ready = self.standalone("Ready bead")
         code, out, _ = run(self.root, "add", ready, "nosuch-id")

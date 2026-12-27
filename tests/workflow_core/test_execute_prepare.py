@@ -194,6 +194,28 @@ class Shared:
         self.assertEqual(f"/gin:execute {self.ids[5]}", left[self.ids[5]]["next"])
         self.assertEqual("Deploy", left[self.ids[4]]["title"])
 
+    def extra_child(self) -> str:
+        """An open child of the epic without a Plan/Track line, such as a bug logged under the epic."""
+        made = self.tracker("create", "Logged bug", "-d", "Found while working.", "--parent", self.epic)
+        return (made[0] if isinstance(made, list) else made)["id"]
+
+    def test_a_child_outside_the_plan_is_left_and_the_tracks_run(self):
+        extra = self.extra_child()
+        code, payload = self.prepare()
+        self.assertEqual((0, "ready"), (code, payload["status"]), payload)
+        self.assertEqual({1, 2, 3}, {entry["number"] for entry in payload["tracks"]})
+        left = self.left(payload)
+        self.assertEqual(("not_in_plan", f"/gin:execute {extra}"), (left[extra]["reason"], left[extra]["next"]))
+        shown = self.tracker("show", extra)
+        self.assertEqual("open", (shown[0] if isinstance(shown, list) else shown)["status"])
+
+    def test_only_a_child_outside_the_plan_is_open(self):
+        extra = self.extra_child()
+        self.close(*range(1, 7))
+        code, payload = self.prepare()
+        self.assertEqual((0, "nothing_ready"), (code, payload["status"]), payload)
+        self.assertEqual("not_in_plan", self.left(payload)[extra]["reason"])
+
     def test_selects_an_in_progress_track_again(self):
         self.ready()
         self.close(1)
