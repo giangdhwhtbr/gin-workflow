@@ -507,6 +507,40 @@ def line_with(text: str, *needles: str) -> str:
     return next((line for line in text.splitlines() if all(n in line for n in needles)), "")
 
 
+class BatchDiscussTests(unittest.TestCase):
+    def test_batch_discuss_calls_prepare_workflow_and_close_in_order(self):
+        text = read("skills/batch-discuss/SKILL.md")
+        names = ("gin batch prepare --stage spec --suggest", "gin batch prepare --stage spec <ids>", "gin:batch-draft",
+                 "gin batch close --stage spec --results")
+        at = [text.index(n) for n in names]
+        self.assertEqual(at, sorted(at))
+        self.assertIn("gin batch close --stage spec --epics", text)
+        self.assertIn("`in-session.md`", text)
+        self.assertNotIn("](in-session.md)", text)
+
+    def test_batch_discuss_records_from_the_worktree(self):
+        line = line_with(read("skills/batch-discuss/SKILL.md"), "gin record requirement-confirmed")
+        self.assertIn("--repository <worktree>", line)
+        self.assertIn("--workflow-id <epic>", line)
+
+    def test_batch_discuss_next_lines(self):
+        text = read("skills/batch-discuss/SKILL.md")
+        self.assertIn("Next: /clear, then /gin:batch-discuss", text)
+        self.assertIn("Next: /clear, then /gin:batch-plan", text)
+
+    def test_discuss_and_plan_leave_out_batch_tags(self):
+        for rel in ("skills/discuss/SKILL.md", "skills/plan/SKILL.md"):
+            text = read(rel)
+            for needle in ("[gin batch]", "[gin correction]", "spec-*"):
+                with self.subTest(file=rel, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_discuss_resumes_from_a_draft(self):
+        line = line_with(read("skills/discuss/SKILL.md"), ".planning/worktrees/<id>")
+        self.assertIn("[gin answer] spec-*", line)
+        self.assertIn("plan", line_with(read("skills/plan/SKILL.md"), ".planning/worktrees/<id>"))
+
+
 class ScheduledRunTests(unittest.TestCase):
     def test_scheduled_flag_routes_to_the_scheduled_page(self):
         self.assertIn("--scheduled", line_with(read("templates/stage/execute.native.md"), "scheduled.md"))

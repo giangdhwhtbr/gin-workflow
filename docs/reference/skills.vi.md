@@ -24,6 +24,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `quick` | Thay đổi nhỏ, rủi ro thấp không cần plan hay bead: xác nhận, triển khai, kiểm chứng theo rigor, báo cáo. Trong team mode, khi bắt đầu từ nhánh base, skill push `quick/<slug>`, mở pull request kèm các case bao phủ và dòng nhắc ship approval, rồi ghi comment `[gin quick]` lên một epic hoặc milestone đang active |
 | `progress` | Báo cáo trạng thái task, blocker, waiver đang mở và công việc sẵn sàng kế tiếp mà không thay đổi gì; với milestone, nó liệt kê các epic bằng `task list --parent <milestone-id>` |
 | `schedule` | Xếp hàng công việc đang mở mà agent tự hoàn thành được và chạy chúng không cần người ngay trong session trên Claude Code, kèm một `/goal` in ra để tiếp tục ([lệnh](cli.md#gin-schedule)) |
+| `batch-discuss` | Soạn spec cho nhiều epic trong một lần chạy, hỏi các câu còn mở trong một danh sách, và ghi `requirement_confirmed` cho các epic bạn duyệt; cần Beads, layout legacy và không dùng team mode ([lệnh](cli.md#gin-batch)) |
 | `setup` | Cấu hình repository lần đầu và bảo trì setup khi được yêu cầu |
 
 ## gin: các skill hỗ trợ { #gin-supporting-skills }

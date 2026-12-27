@@ -116,6 +116,22 @@ With the Beads backend, `state` warns when `implementation_complete` holds and t
 
 Every stage posts what it learns as `[gin learn] <stage> <track-id|->: <fact>. Evidence: <ref>` on the bead. Before a bead exists, it writes the line under `## Learnings` of the spec or plan. `ship` writes the knowledge records before it offers the options.
 
+## Batch discuss
+
+`/gin:batch-discuss` runs the discuss stage for several epics in one sitting. It needs Beads, the legacy layout, and no team mode. Each epic gets its own worktree and branch, so the epics do not share files.
+
+A run drafts each spec in a separate agent and sorts every open point into one of three classes:
+
+- Evidence: the agent answers it and cites a file line, a command output, or a bead id. A second agent reopens each citation, and a citation that does not show the answer turns the point into a question.
+- Assumed: the agent decides it and writes the decision under the spec's assumptions.
+- Asked: the agent offers two or three options with its recommendation first, and you answer it.
+
+You get one question list for all epics. Answer with one reply, and any question you leave out takes its recommended option. The next run redrafts the epics whose answers or corrections are newer than the draft. Once no question is open, a review table shows each spec, its assumptions, and its citations. You approve all, approve all except some, or correct a spec.
+
+The gate stays with you. `requirement_confirmed` is recorded for each approved epic, from that epic's worktree, with you as the actor. An agent never records it.
+
+`gin batch report` sums what each run measured: the points in each class, the rejected citations, and the corrections and answers you changed in review. Commands, steps, and output: [`gin batch`](../reference/cli.md#gin-batch).
+
 ## The quick path
 
 `/quick` is for a small, low-risk change: no spec, plan, beads, or gates. `gin quick-check --changed-files N --modules M` decides:

@@ -395,6 +395,15 @@ class BeadsLinesTests(PrimeCase):
         ]
         self.assertEqual(["t-2: keep the old flag?"], prime.open_questions(comments))
 
+    def test_open_questions_lists_spec_questions_apart(self):
+        comments = [
+            {"text": "[gin question] spec-1: which port?", "created_at": "2026-11-01T00:00:00Z"},
+            {"text": "[gin question] spec-2: keep the flag?", "created_at": "2026-11-01T00:00:01Z"},
+            {"text": "[gin answer] spec-1: 8080", "created_at": "2026-11-02T00:00:00Z"},
+        ]
+        self.assertEqual(["spec-2: keep the flag?"], prime.open_questions(comments))
+        self.assertEqual(["spec-1: which port?", "spec-2: keep the flag?"], prime.open_questions(comments[:2]))
+
     def comment_calls(self, **answers):
         calls = []
 

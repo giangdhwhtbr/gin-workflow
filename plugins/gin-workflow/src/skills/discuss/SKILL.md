@@ -17,7 +17,8 @@ This ends with a design the user has confirmed, written as a spec and recorded a
 - Stop if the id is missing, not an epic, or closed; warn if its dependencies are still open. Pass `--workflow-id <epic-id>` to every `state` and `record` call and never create another epic.
 - With comments, before any clarifying question: read the description, then each comment in `created_at` order (`author`, `created_at`, `text`), and summarise the goal, the scope, what the comments changed, and dependencies that shipped or changed.
 - Ask the user to confirm or correct that summary; this does not count against `project.max_questions`. Never ask which comments to keep.
-- Write no comment except `[gin learn]` per `learn`, and leave those out of the summary and of `Comments considered:`.
+- Write no comment except `[gin learn]` per `learn`, and leave those, `[gin batch]`, `[gin correction]`, and the `spec-*` and `plan-*` questions and answers out of the summary and of `Comments considered:`.
+- When `.planning/worktrees/<id>` exists, work there. If a spec naming the epic is there, start from it and its `[gin answer] spec-*` comments, not from the first question.
 - The markdown task backend has no comments: say so in one sentence and continue.
 - Run `gin task list --parent <id> --label prep --all --json`: warn about each open prep task (title, assignee) and continue, and use the outputs that closed ones name in their close reason.
 - Read the epic's kind (`kind:` label, default `capability`) and follow [epic kinds](../../references/epic-kinds.md).

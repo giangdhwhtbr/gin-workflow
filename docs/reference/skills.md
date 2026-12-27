@@ -24,6 +24,7 @@ Run these in order for a feature. `workflow` picks the next one for you.
 | `quick` | Small, low-risk change without plan or beads: confirm, implement, verify per rigor, report. In team mode, started on the base branch, it pushes `quick/<slug>`, opens a pull request with the covering cases and the ship approval line, and records a `[gin quick]` comment on an epic or the active milestone |
 | `progress` | Report task status, blockers, open waivers, and next ready work without changing anything; for a milestone it lists the epics with `task list --parent <milestone-id>` |
 | `schedule` | Queue open work an agent can finish alone and run it unattended in the same session on Claude Code, with a `/goal` printed to resume ([commands](cli.md#gin-schedule)) |
+| `batch-discuss` | Draft the specs of several epics in one run, ask their open questions in one list, and record `requirement_confirmed` for the epics you approve; needs Beads, the legacy layout, and no team mode ([commands](cli.md#gin-batch)) |
 | `setup` | First-time repository configuration and requested setup maintenance |
 
 ## gin: supporting skills

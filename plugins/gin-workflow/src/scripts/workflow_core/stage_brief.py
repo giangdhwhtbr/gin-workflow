@@ -31,6 +31,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "progress": ("State and gates", "Handoff"),
     "quick": _ALL,
     "gin": ("Handoff",),
+    "batch-discuss": ("State and gates", "Evidence", "Approvals", "Git", "Handoff"),
 }
 PROJECT_KEYS: dict[str, tuple[str, ...]] = {
     "discuss": ("max_questions", "layout", "spec_review", "team"),
@@ -43,6 +44,7 @@ PROJECT_KEYS: dict[str, tuple[str, ...]] = {
     "progress": ("layout", "review_ledger", "team"),
     "quick": ("layout", "run_at", "rigor", "quick_max_files", "team"),
     "gin": ("team", "auto_execute"),
+    "batch-discuss": ("max_questions", "layout", "team"),
 }
 
 
@@ -119,10 +121,11 @@ def _state(repo_path: Path, stage: str, workflow_id: str | None) -> tuple[list[s
     """(state lines, warnings, remedies, modes) of the brief; raises when the state cannot be read."""
     from .lifecycle_cli import state_payload
 
-    found, how = _workflow(repo_path, workflow_id)
+    batch = stage.startswith("batch-")
+    found, how = (None, "") if batch else _workflow(repo_path, workflow_id)
     payload, _ = state_payload(repo_path, found or "default-workflow", start=repo_path, bind=bool(workflow_id))
     project = payload.get("project") or {}
-    lines = [f"Workflow: {found} ({how})" if found else "Workflow: none bound; pass --workflow-id <id>"]
+    lines = [] if batch else [f"Workflow: {found} ({how})" if found else "Workflow: none bound; pass --workflow-id <id>"]
     if found:
         lines.append(f"Stage: {payload.get('stage')}; decision: {payload.get('decision')}")
         lines.append("Gates: " + ", ".join(f"{gate}={(payload.get('gates') or {}).get(gate, 'unknown')}"
