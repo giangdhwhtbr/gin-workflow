@@ -28,6 +28,7 @@ class CloseBase(Base):
         super().setUp()
         self.payload = self.ready()  # claims the tracks and writes the run file
         self.count = 0
+        self.started = git(self.root, "rev-parse", "HEAD").strip()  # where `prepare` started the tracks
 
     # helpers
 
@@ -125,9 +126,78 @@ class Shared:
         self.assertEqual("in_progress", self.status(1))
         self.assertEqual("none", payload["next"])
 
-    def test_refuses_a_summary_without_commits(self):
+    def test_closes_an_approved_track_whose_summary_lists_no_commit(self):
+        sha = self.commit()
+        self.approve(1, sha)
         code, payload, _ = self.run_close(self.done(1, []))
-        self.assertEqual((1, "no commit listed"), (code, self.detail(payload, 1)))
+        self.assertEqual((0, {self.ids[1]: "closed"}), (code, self.actions(payload)), payload)
+        self.assertTrue(self.detail(payload, 1).startswith(f"commits {sha}; "), payload)
+        self.assertEqual("closed", self.status(1))
+
+    def test_close_names_every_commit_since_the_start_in_order(self):
+        first, second = self.commit(), self.commit()
+        self.approve(1, second)
+        code, payload, _ = self.run_close(self.done(1, [second]))
+        self.assertEqual(0, code, payload)
+        self.assertTrue(self.detail(payload, 1).startswith(f"commits {second}, {first}; "), payload)
+
+    def test_refuses_a_track_without_a_commit_since_its_start(self):
+        self.approve(1, self.started)
+        code, payload, _ = self.run_close(self.done(1, []))
+        self.assertEqual((1, f"no commit since its review base {self.started[:7]}"), (code, self.detail(payload, 1)))
+        self.assertEqual("in_progress", self.status(1))
+
+    def test_refuses_a_track_without_a_commit_when_no_review_is_recorded(self):
+        code, payload, _ = self.run_close(self.done(1, []))
+        self.assertEqual((1, "no approved review recorded"), (code, self.detail(payload, 1)))
+
+    def test_a_sibling_commit_is_not_a_commit_of_the_track(self):
+        sha = self.commit()
+        self.approve(1, sha)
+        self.approve(3, sha)  # track 3 committed nothing; its review head is the sibling's commit
+        code, payload, _ = self.run_close(self.done(1, []), self.done(3, []))
+        self.assertEqual((1, {self.ids[1]: "closed", self.ids[3]: "refused"}), (code, self.actions(payload)), payload)
+        self.assertEqual(f"no commit since its review base {self.started[:7]}", self.detail(payload, 3))
+
+    def test_a_sibling_commit_in_the_summary_is_not_a_commit_of_the_track(self):
+        sha = self.commit()
+        self.approve(1, sha)
+        code, payload, _ = self.run_close(
+            self.done(1, []), self.done(3, [sha], state="failed", cause="tests fail"))
+        self.assertEqual((1, "refused"), (code, self.actions(payload)[self.ids[1]]), payload)
+
+    def test_a_later_sibling_commit_does_not_refuse_a_reviewed_track(self):
+        first = self.commit()
+        self.approve(1, first)
+        second = self.commit("src/tiny.py")
+        self.approve(3, second)
+        code, payload, _ = self.run_close(self.done(1, []), self.done(3, []))
+        self.assertEqual((0, {self.ids[1]: "closed", self.ids[3]: "closed"}), (code, self.actions(payload)), payload)
+        self.assertTrue(self.detail(payload, 1).startswith(f"commits {first}; "), payload)
+        self.assertTrue(self.detail(payload, 3).startswith(f"commits {second}; "), payload)
+
+    def test_a_track_worktree_refuses_a_commit_made_after_the_review(self):
+        path = self.worktree(1)
+        run_file = self.root / self.payload["run_file"]
+        run = json.loads(run_file.read_text(encoding="utf-8"))
+        next(item for item in run["tracks"] if item["id"] == self.ids[1]).update(worktree=str(path),
+                                                                                  branch="feat/demo-t1")
+        run_file.write_text(json.dumps(run), encoding="utf-8")
+        (path / "a.py").write_text("1\n", encoding="utf-8")
+        git(path, "add", "a.py")
+        git(path, "commit", "-q", "-m", "a")
+        reviewed = git(path, "rev-parse", "--short", "HEAD").strip()
+        self.approve(1, reviewed)
+        (path / "b.py").write_text("2\n", encoding="utf-8")
+        git(path, "add", "b.py")
+        git(path, "commit", "-q", "-m", "b")
+        later = git(path, "rev-parse", "--short", "HEAD").strip()
+        code, payload, _ = self.run_close(self.done(1, []))
+        self.assertEqual((1, True), (code, self.detail(payload, 1).startswith(f"commit {later}")), payload)
+        self.assertIn("is newer than the approved review", self.detail(payload, 1))
+        self.assertEqual("in_progress", self.status(1))
+        self.approve(1, later)
+        self.assertEqual(0, self.run_close(self.done(1, []))[0])
 
     def test_refuses_without_an_approved_review_event(self):
         sha = self.commit()
@@ -152,9 +222,18 @@ class Shared:
         self.approve(2, sha, mode="self_check")
         code, payload, _ = self.run_close(self.done(2, [sha]))
         self.assertEqual((1, "self check recorded on a diff with non-docs files"), (code, self.detail(payload, 2)))
+
+    def test_refuses_a_self_check_when_an_unlisted_commit_has_non_docs_files(self):
+        self.commit("src/guide.py")
         docs = self.commit("docs/guide.md")
         self.approve(2, docs, mode="self_check")
-        self.assertEqual(0, self.run_close(self.done(2, [docs]))[0])
+        code, payload, _ = self.run_close(self.done(2, [docs]))
+        self.assertEqual((1, "self check recorded on a diff with non-docs files"), (code, self.detail(payload, 2)))
+
+    def test_closes_a_self_check_on_docs_files(self):
+        docs = self.commit("docs/guide.md")
+        self.approve(2, docs, mode="self_check")
+        self.assertEqual(0, self.run_close(self.done(2, []))[0])
 
     def test_refusal_closes_the_other_tracks_and_exits_1(self):
         sha = self.commit()

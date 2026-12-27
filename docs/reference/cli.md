@@ -728,17 +728,22 @@ It is returned in `detail` and printed in the text output.
 
 An `approved` track is closed only when both checks hold.
 The first check is git, in the repository of the track's worktree.
-The summary must list at least one commit, and each commit must be an ancestor of the track's branch.
-The refusal is `no commit listed` or `commit <sha> is not on <branch>`.
+Each commit the summary lists must be an ancestor of the track's branch, else the refusal is `commit <sha> is not on <branch>`.
+The summary may list no commit.
+`close` also reads the commits from git: those after the commit where `prepare` started the track, up to the `head` of the review event.
+Tracks that share a worktree share a start, so the range begins after the latest review `head` of another track, or commit that another summary entry lists, inside it.
+The track needs at least one commit, listed or read, else the refusal is `no commit since its review base <sha>`.
 The second check is the review.
 The latest `review.completed` event of the workflow for this track with `scope: track` must have `spec` and `code` both `approved`.
 Each listed commit must be an ancestor of, or equal to, the `head` of that event.
-When the event is a `self_check` and the track's `review.reason` in `run_file` is `docs_only`, every file of the listed commits must also be documentation.
+In the track's own worktree, a commit on the branch after that `head` is refused too.
+When the event is a `self_check` and the track's `review.reason` in `run_file` is `docs_only`, every file of the listed and the read commits must also be documentation.
 The refusal is `no approved review recorded`, `commit <sha> is newer than the approved review`, or `self check recorded on a diff with non-docs files`.
 
 A refused track stays `in_progress`, and the other tracks of the summary are still handled.
 The bead is closed as `gin task close` closes it, so the review ledger guard applies; a guard refusal is a refusal of the track.
 The close reason is `commits <sha, ...>; tests <n> passed: <commands>; spec approved, code approved; cycle <n>; reviewer <actor>`.
+The commits are the listed ones and those read from git.
 The cycle and the actor come from the review event, not from the summary, and a self check has `self_check` in place of the actor.
 
 For a track in `changes_requested`, `failed`, or `blocked`, `close` appends one `execute.held` event with the payload `task_id`, `state`, and `cause`, and the `idempotency_key` `<id>:<state>:<cause>`.

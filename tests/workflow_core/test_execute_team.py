@@ -390,6 +390,16 @@ class CloseTests(TeamBase):
         self.assertEqual({"worktree": str(self.worktree), "branch": "feat/demo-api",
                           "command": f"git -C {self.worktree} push -u origin feat/demo-api"}, result["push"])
 
+    def test_close_reads_the_lane_commits_from_git_and_not_a_sibling_commit(self):
+        sha = self.commit(self.worktree, "services/auth/login.py")
+        self.approve(1, sha)
+        self.approve(3, sha)  # track 3 of the lane committed nothing
+        code, result = self.close(self.entry(1), self.entry(3))
+        self.assertEqual({self.ids[1]: "closed", self.ids[3]: "refused"},
+                         {item["id"]: item["action"] for item in result["tracks"]}, result)
+        self.assertTrue(result["tracks"][0]["detail"].startswith(f"commits {sha}; "), result)
+        self.assertTrue(result["tracks"][1]["detail"].startswith("no commit since its review base"), result)
+
     def test_close_without_a_closed_track_names_no_push(self):
         code, result = self.close(self.entry(1, "failed", cause="tests fail"))
         self.assertEqual((0, "left_in_progress", None), (code, result["tracks"][0]["action"], result["push"]))
