@@ -12,7 +12,7 @@ from typing import Any, Sequence
 CLI_VERSION = "3.6.2"
 TOP_COMMANDS = ("setup", "state", "unblock", "record", "quick-check", "rules", "specs", "docs", "team",
                 "reviewer", "hooks", "evidence", "ship", "task", "routes", "paths", "goal", "commit", "worktree", "workspace", "milestone",
-                "points", "attach", "version", "prime", "orchestrate", "stage", "execute", "schedule")
+                "points", "attach", "version", "prime", "orchestrate", "stage", "execute", "schedule", "batch")
 UNPINNED = ("paths", "version", "prime", "stage")  # commands that run whatever .ginrc says; prime and stage check it themselves
 
 
@@ -218,6 +218,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if argv[0] == "schedule":
             from .schedule_cli import main as schedule_main
             return schedule_main(argv[1:])
+        if argv[0] == "batch":
+            from .batch_cli import main as batch_main
+            return batch_main(argv[1:])
         if argv[0] == "points":
             from .points_cli import main as points_main
             return points_main(argv[1:])

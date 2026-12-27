@@ -569,6 +569,133 @@ In team mode the goal covers only the tracks assigned to you. `--lane NAME` pick
 
 Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is unavailable.
 
+## `gin batch`
+
+```
+gin batch prepare --stage spec|plan (--suggest | ID...) [--skills DIR] [--json] [--repository PATH]
+```
+
+`prepare` gives the step of each epic in one batch discuss run, and the input of the `batch-draft` workflow for each epic to draft.
+It reads the epics, their comments and labels, the event log, and the branches of the main checkout.
+It writes no state file.
+
+It first runs these checks, in this order, and stops at the first that fails:
+
+| Case | Message | Exit |
+|---|---|---|
+| `--stage plan` | `error: --stage plan comes with part 2` | 2 |
+| `artifacts.layout` is not `legacy` | `error: batch discuss supports the legacy layout only` | 1 |
+| The task backend is not Beads | `error: batch discuss needs Beads` | 1 |
+| Team mode is on | `error: batch discuss in team mode comes with part 2` | 1 |
+| An id is unknown, not an epic, or neither `open` nor `in_progress` | `error: <id> is not an open epic` | 1 |
+
+### Steps and specs
+
+The step of an epic is the first row that applies:
+
+| Step | When |
+|---|---|
+| `confirmed` | `requirement_confirmed` is recorded in the event log, under the epic id as workflow, or in the `gates` metadata of the epic |
+| `spec_questions` | a `[gin question] spec-<n>:` comment has no newer `[gin answer] spec-<n>:` comment |
+| `spec_redraft` | a `[gin answer] spec-<n>:` or `[gin correction] spec:` comment is newer than the draft time of the spec |
+| `spec_review` | a spec names the epic |
+| `no_spec` | none of the above |
+
+The spec of an epic is a `.planning/specs/<date>-<topic>-design.md` file with the line `Epic: <id>`.
+`prepare` looks for it in the working tree of the main checkout, then at the tip of each local `feat/*`, `spec/*`, and `plan/*` branch.
+The same path on several branches is one spec.
+It is read from `feat/<topic>`, `spec/<topic>`, or `plan/<topic>` when one of them holds it, else from the main checkout.
+Two different paths fail the epic with `two specs name <id>: <path>, <path>`.
+The draft time is the committer date of the last commit that changed the spec on that branch, or on `HEAD` for the main checkout.
+Without a draft time, every answer and correction counts as newer.
+
+The topic of an epic is the `<topic>` of its spec's file name.
+Without a spec, it is the first five words of the title, in lower case and joined by `-`.
+A suffix `-2`, `-3`, and so on is added while a branch `feat/<topic>` or `spec/<topic>` exists that is not the branch of the epic's worktree.
+
+### Suggestion
+
+`--suggest` lists the epics to discuss and writes nothing: no lock, label, worktree, or comment.
+It lists each epic that is `open` or `in_progress`, has no `requirement_confirmed`, and is not a container as [`gin schedule`](#gin-schedule) defines it.
+Each of its dependencies must also be closed or have `requirement_confirmed`.
+The dependencies are the Beads `blocks` dependencies and the ids on the `Depends on:` line of the epic's roadmap entry.
+The roadmap entry is the `### ` block of `.planning/roadmap.md` that holds the line `Epic: <id>`.
+
+Epics of an `active` milestone come first, then epics labelled `roadmap`, then the others.
+Within each group they are sorted by priority, then id.
+The text output prints `<epic>: <step> (<group>) <title>` per epic.
+With `--json` it prints `stage` and `suggestions`, a list of objects with `epic`, `title`, `step`, and `group` (`active`, `roadmap`, or `other`).
+
+### A run with ids
+
+With ids, each epic lands in exactly one list: `draft`, `pending`, `skipped`, or `failed`.
+An epic is skipped in these cases, checked in this order:
+
+| `reason` | Case | `next` |
+|---|---|---|
+| `held by another run` | the epic is labelled `batch:drafting` | `gin batch close --abandon <id> if that run stopped` |
+| `too_large` | the epic is labelled `batch:too-large` | `/gin:discuss <id>` |
+| `failed_twice` | two `[gin batch] spec: failed <cause>` comments came after the last `[gin batch] spec: evidence=` comment, or with none | `/gin:discuss <id>` |
+| `spec confirmed` | the step is `confirmed` | `/gin:batch-plan <id>` |
+
+An epic at `no_spec` or `spec_redraft` goes to `draft`.
+An epic at `spec_questions` or `spec_review` goes to `pending`, with its open questions.
+Both get the worktree `.planning/worktrees/<id>` on `feat/<topic>`.
+An existing worktree on that branch is reused.
+Otherwise the branch is checked out when it exists locally or on `origin`, else created from the default branch (`origin/HEAD`, else `main`).
+Nothing is pushed.
+A worktree on another branch fails the epic with `worktree .planning/worktrees/<id> is on <branch>, not feat/<topic>`.
+
+`prepare` takes a lock on `.agent-workflow/runtime/batch.lock` and reads the labels and comments inside it.
+It then labels each epic of `draft` `batch:drafting`.
+When the lock stays held for 60 seconds, it exits 1 with `error: another batch prepare or close is running`.
+An epic whose spec search, worktree, or label fails goes to `failed` with its `cause`; `prepare` writes no comment.
+
+Drafting needs `--skills DIR`, the plugin's `skills/` folder, from which `prepare` reads `roadmap/references/story-points.md`.
+When the folder has no such file, it exits 2 with `error: --skills <dir> has no roadmap/references/story-points.md`.
+Without `--skills`, an epic to draft makes it exit 2 with `error: drafting needs --skills DIR`.
+Neither error writes a label or a worktree.
+
+`--json` prints one object:
+
+| Key | Value |
+|---|---|
+| `stage` | `spec` |
+| `results_file` | `.agent-workflow/runtime/batch/spec.results.json`, relative to the main checkout |
+| `in_session` | why the drafts run in the session, else `null`: the main harness is not `claude`, or Claude Code workflows are disabled as [`gin execute`](#gin-execute) describes |
+| `rules` | `drafter` and `checker`, the texts of `templates/batch/spec-drafter.md` and `templates/batch/checker.md` of the plugin |
+| `draft` | the epics to draft |
+| `pending` | each epic with `epic`, `title`, `step`, `branch`, `worktree`, `file`, and `questions`, each with `key`, `text`, `options`, and `rejected` |
+| `skipped` | each epic with `epic`, `reason`, and `next` |
+| `failed` | each epic with `epic` and `cause` |
+| `warnings` | a list of strings |
+
+Each `draft` item holds these keys:
+
+| Key | Value |
+|---|---|
+| `epic`, `title`, `text` | the epic, its title, and its description |
+| `roadmap_entry` | the roadmap entry of the epic, or `null` |
+| `comments` | every comment except `[gin batch]`, `[gin correction]`, `[gin learn]`, and the `spec-<n>` and `plan-<n>` questions and answers |
+| `answers`, `corrections` | each `key`, `question`, and `answer` of a `spec-<n>` answer, and the text of each `spec` correction |
+| `step`, `topic`, `branch`, `worktree` | the step, the topic, `feat/<topic>`, and the absolute path of the worktree |
+| `file`, `output` | the spec path relative to the worktree, or `null`; and `.planning/specs/<today>-<topic>-design.md` |
+| `templates` | the texts of the `design-spec.md` and `user-story.md` templates, a project override in `.agent-workflow/templates/` first |
+| `points_guide` | the text of `story-points.md` |
+| `next_question`, `max_questions` | the highest `spec-<n>` question number plus 1 (1 when none), and `clarify.max_questions` (default 8) |
+| `technical` | `true` |
+| `check` | `gin specs lint --spec <file or output>` |
+| `drafter`, `checker` | the `model` and `effort` of each agent |
+
+The drafter gets the strongest model of the main harness's catalog, with effort `high` when the catalog lists it.
+The checker gets the weakest model, with effort `low` when the catalog lists it.
+A harness without a catalog gives both a `null` model and effort.
+
+Without `--json`, it prints one line per epic.
+That line is `<epic>: <step>` for `draft` and `pending`, `<epic>: <reason>; <next>` for `skipped`, and `<epic>: failed <cause>` for `failed`.
+
+Exit codes: 0 ok, also when epics are skipped or failed; 1 for the checks above, the lock, a failed tracker read, event log read, or branch list, or an unreadable roadmap, rule text, or template; 2 for a usage error, `--stage plan`, a `--skills` error, or an invalid configuration.
+
 ## `gin schedule`
 
 ```
