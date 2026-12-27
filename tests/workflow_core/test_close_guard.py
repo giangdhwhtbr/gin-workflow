@@ -10,7 +10,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "plugins/gin-workflow/src/script
 sys.path.insert(0, str(SCRIPTS))
 
 from workflow_core import close_guard  # noqa: E402
-from workflow_core.events import WorkflowEventStore  # noqa: E402
+from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
 from tests.workflow_core.test_tasks import ENV, gw  # noqa: E402
 
 
@@ -52,6 +52,22 @@ class CloseGuardTests(unittest.TestCase):
         self.assertEqual([("ep-1.1", "ep-1", "spike, no code", "u")],
                          [(e.task_id, e.workflow_id, e.payload["reason"], e.actor)
                           for e in events if e.event_type == "review.waived"])
+
+    def waived_workflow(self, workflow, epic):
+        WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").append(WorkflowEvent.create(
+            event_type="orchestration.ready", workflow_id=workflow, actor="a", payload={"epic": epic}))
+        closed = gw(self.root, "task", "close", "ep-1.1", "--waive-review", "spike", "--actor", "u")
+        self.assertEqual(0, closed.returncode, closed.stderr)
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        return [e.workflow_id for e in events if e.event_type == "review.waived"]
+
+    def test_the_waiver_of_a_child_recorded_as_its_own_epic_goes_to_the_child(self):
+        self.init(ledger=True)
+        self.assertEqual(["ep-1.1"], self.waived_workflow("ep-1.1", "ep-1.1"))
+
+    def test_the_waiver_of_a_track_goes_to_the_workflow_of_its_epic(self):
+        self.init(ledger=True)
+        self.assertEqual(["wf"], self.waived_workflow("wf", "ep-1"))
 
     def git(self, *argv, cwd=None):
         return subprocess.run(["git", *argv], cwd=cwd or self.root, env=ENV, check=True, capture_output=True,

@@ -283,7 +283,7 @@ def record(
     if task_id is not None:
         head = _git_head(worktree or checkout or close_guard.bead_worktree(root, task_id) or root)
         epic = _track_epic(root, task_id)
-        workflow = workflow_id or _ready_workflow(_read_events(root), lambda payload: payload.get("epic") == epic) or epic
+        workflow = workflow_id or close_guard.review_workflow(_read_events(root), task_id, epic)
     elif worktree is not None:  # resolved before the store is opened, so a refusal creates nothing
         head = _git_head(worktree)
         workflow = _branch_workflow(_read_events(root), worktree, workflow_id)

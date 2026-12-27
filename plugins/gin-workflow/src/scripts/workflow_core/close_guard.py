@@ -65,15 +65,20 @@ def bead_worktree(root: Path, bead: str) -> Path | None:
         return None
 
 
+def review_workflow(events: Sequence["WorkflowEvent"], bead: str, epic: str) -> str:
+    """Workflow of the latest `orchestration.ready` event whose `epic` is the bead or `epic`, else `epic`."""
+    return next((event.workflow_id for event in reversed(events)
+                 if event.event_type == "orchestration.ready" and isinstance(event.payload, Mapping)
+                 and event.payload.get("epic") in (bead, epic)), epic)
+
+
 def _record_waiver(root: Path, bead: str, epic: str, reason: str, actor: str, head: str) -> None:
     from .events import WorkflowEvent
     from .lifecycle_cli import _get_event_store
 
     store = _get_event_store(root)
     with store.transaction() as tx:
-        workflow = next((event.workflow_id for event in reversed(tx.events)
-                         if event.event_type == "orchestration.ready"
-                         and isinstance(event.payload, Mapping) and event.payload.get("epic") == epic), epic)
+        workflow = review_workflow(tx.events, bead, epic)
         tx.append(WorkflowEvent.create(event_type=REVIEW_WAIVED, workflow_id=workflow, task_id=bead,
                                        actor=actor, payload={"reason": reason, **({"head": head} if head else {})},
                                        idempotency_key=f"{bead}:{REVIEW_WAIVED}:{reason}"))

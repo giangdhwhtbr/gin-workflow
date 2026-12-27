@@ -324,6 +324,21 @@ class RecordTests(ReviewLogCase):
                          dict(event.payload))
         self.assertEqual(("wf-epic", "track", 1, head), (printed["workflow_id"], printed["scope"], printed["cycle"], printed["head"]))
 
+    def test_a_child_recorded_as_its_own_epic_keeps_its_review(self):
+        self.ready("t-1", epic="t-1")
+        code, out, _ = self.record("--task-id", "t-1", "--mode", "independent", "--spec", "approved",
+                                   "--code", "approved", "--actor", ACTOR)
+        self.assertEqual(0, code)
+        self.assertEqual("t-1", json.loads(out)["workflow_id"])
+
+    def test_the_latest_ready_event_of_the_bead_or_its_parent_wins(self):
+        for order, expected in ((("t-1", "wf-epic"), "wf-epic"), (("wf-epic", "t-1"), "t-1")):
+            with self.subTest(order=order):
+                self.setUp()
+                for wf in order:
+                    self.ready(wf, epic="t-1" if wf == "t-1" else "epic-1")
+                self.assertEqual(expected, json.loads(self.track()[1])["workflow_id"])
+
     def test_the_epic_is_the_workflow_when_no_ready_event_names_it(self):
         self.assertEqual(0, self.track()[0])
         self.assertEqual("epic-1", self.events()[0].workflow_id)
