@@ -178,7 +178,7 @@ To keep Markdown tasks, set `providers.task_tracking=markdown` the same way.
 Cause: Claude Code reads the workflows of a plugin when its process starts, and `/clear` keeps that process and its list. A session that started before the installed gin had `workflows/run-tracks.js` does not know the name.
 
 1. Run `/reload-plugins`, or restart Claude Code, to make the name known.
-2. Until then, `/gin:execute` and `/gin:schedule` copy `run-tracks.js` into `.agent-workflow/runtime/` and start it by path, so no action is needed.
+2. Until then, `/gin:execute` and `/gin:schedule` copy `run-tracks.js` into `.agent-workflow/runtime/` under the session's working directory, start it by path, and delete the copy, so no action is needed.
 
 ## `gin <version> is older than this project needs`
 

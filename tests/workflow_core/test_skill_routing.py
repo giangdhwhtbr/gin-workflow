@@ -44,7 +44,7 @@ class SkillRoutingTests(unittest.TestCase):
 
     def test_workflow_path_copies_the_script_when_the_name_is_not_found(self):
         step = line_with(read("skills/execute/workflow.md"), "`Workflow`")
-        for needle in ("not found", "workflows/run-tracks.js", ".agent-workflow/runtime/", "`scriptPath`", "/reload-plugins"):
+        for needle in ("not found", "workflows/run-tracks.js", ".agent-workflow/runtime/", "`scriptPath`", "under the session's working directory", "Delete the copy", "/reload-plugins"):
             self.assertIn(needle, step)
 
     def test_workflow_path_falls_back_on_in_session(self):
