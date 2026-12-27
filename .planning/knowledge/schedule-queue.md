@@ -33,9 +33,17 @@ The queue held three throwaway items, none of them to be merged:
 **Fixes before ship**
 All four beads were fixed on `feat/schedule-queue` before the merge: `gin-workflow-vcda` (`dd5c188e`, the goal says a blocked item counts as handled), `gin-workflow-706y` (`64a8bc2d`, `34c3ffa1`), `gin-workflow-9y93` (`03f68727`), and `gin-workflow-l56m` (`67d880ee`). The live run was not repeated after the fixes.
 
+**Children of a container epic (2026-12-26, epic `gin-workflow-10c9`)**
+- A child bead of an epic that only groups work is a standalone item. This replaces the rule of the 2026-12-08 spec that a standalone bead has no parent. `schedule._is_container` holds the rule, and `schedule._not_an_item` gives the one reason that `add` prints and `show` lists under `stale`.
+- An epic with a track among its children, open or closed, is no container. Events are local to a machine, so on another machine the track children and the `gates` metadata are the only signs that the epic was orchestrated.
+- Beads does not report a child ready while a bead blocks its parent, so the schedule adds the parent's blockers to those of the child (`schedule._depends_on`). Beads refuses a descendant as a blocker of its own epic.
+- A child recorded as its own epic keeps its reviews and waivers in its own workflow (`close_guard.review_workflow`). Written to the parent, they gave the container a workflow.
+- A bug found during an orchestrated epic is not an item: a run would branch it from the base, and the code it is about may exist only on the epic's branch. It is run with `/gin:execute <bead>`.
+
 **References**
 - Beads: `gin-workflow-schedule-queue.5`, the queue `gin-workflow-yp7h`, `gin-workflow-58zn`, `gin-workflow-9bc1`, the bugs `gin-workflow-vcda`, `gin-workflow-706y`, `gin-workflow-9y93`, `gin-workflow-l56m`
 - `plugins/gin-workflow/src/skills/schedule/SKILL.md`, `plugins/gin-workflow/src/skills/execute/scheduled.md`, `plugins/gin-workflow/src/scripts/workflow_core/schedule.py`
+- Specs: `.planning/specs/2026-12-08-schedule-queue-design.md`, and the container rule in `.planning/specs/2026-12-26-schedule-container-children-design.md`
 
 **Scope**
 `gin schedule`, `/gin:schedule`, and `/gin:execute --scheduled` on Claude Code.
