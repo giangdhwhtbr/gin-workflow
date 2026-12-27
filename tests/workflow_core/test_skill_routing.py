@@ -526,7 +526,7 @@ class BatchDiscussTests(unittest.TestCase):
     def test_batch_discuss_next_lines(self):
         text = read("skills/batch-discuss/SKILL.md")
         self.assertIn("Next: /clear, then /gin:batch-discuss", text)
-        self.assertIn("Next: /clear, then /gin:batch-plan", text)
+        self.assertIn("Next: /clear, then /gin:plan <epic>", text)
 
     def test_discuss_and_plan_leave_out_batch_tags(self):
         for rel in ("skills/discuss/SKILL.md", "skills/plan/SKILL.md"):
