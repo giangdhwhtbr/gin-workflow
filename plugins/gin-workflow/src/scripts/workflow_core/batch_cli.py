@@ -1,9 +1,13 @@
-"""`gin batch prepare`: the epics of one batch discuss run, each with its step, and the input of the `batch-draft`
-workflow. Exit 0 ok, 1 refused or failed, 2 usage.
+"""`gin batch prepare`, `close`, and `report`: the epics of one batch discuss run, each with its step, and the input
+of the `batch-draft` workflow; the close of a run; and the sums of the measurement comments. Exit 0 ok, 1 refused or
+failed, 2 usage.
 
 `--suggest` lists the epics ready to discuss and writes nothing. With ids, `prepare` takes the batch lock, gives each
 epic to draft, or at a question or review step, its worktree `.planning/worktrees/<epic>` on `feat/<topic>`, and
-labels each epic to draft `batch:drafting`. An error of one epic fails that epic only; it gets no comment."""
+labels each epic to draft `batch:drafting`. An error of one epic fails that epic only; it gets no comment.
+
+`close` checks each reported commit and spec, writes the question, measurement, and failure comments, removes the
+label, and prints the question list or the review table."""
 
 from __future__ import annotations
 
@@ -20,14 +24,14 @@ import subprocess
 import sys
 from typing import Any, Iterator, Mapping, Sequence
 
-from . import (batch, checkout, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file, schedule,
+from . import (batch, batch_schemas, checkout, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file, schedule,
                schedule_cli, tasks, team_beads, workspace, worktrees)
 from .catalog import catalog_for
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import WorkflowEvent
 from .project import project_settings
 from .project_detect import detect_project
-from .specs import SpecsError, plugin_templates_dir, template_text
+from .specs import SpecsError, lint_design_spec, plugin_templates_dir, template_text
 from .team import load_team
 
 LOCK = ".agent-workflow/runtime/batch.lock"
@@ -426,6 +430,188 @@ def suggestions(root: Path, stage: str) -> list[dict[str, str]]:
     return found
 
 
+def _ancestor(main: Path, sha: str, branch: str) -> bool:
+    """True when `sha` is reachable from `branch`; an unknown commit is not."""
+    try:
+        done = subprocess.run(["git", "merge-base", "--is-ancestor", sha, branch], cwd=main, capture_output=True,
+                              check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise BatchError(f"git merge-base: {error}") from error
+    return done.returncode == 0
+
+
+def _refusal(ctx: _Context, item: Mapping[str, Any]) -> str | None:
+    """Why a drafted epic fails: a commit off its branch, or a spec outside its worktree or failing lint."""
+    epic = item["epic"]
+    worktree = ctx.main / ".planning/worktrees" / epic
+    branch = _worktree_branch(ctx.main, epic)
+    if branch is None:
+        return f"worktree .planning/worktrees/{epic} is missing"
+    for sha in item["commits"]:
+        if not _ancestor(ctx.main, sha, branch):
+            return f"commit {sha} is not on {branch}"
+    if not item["file"]:
+        return "spec lint: no file reported"
+    path = (worktree / item["file"]).resolve()
+    if not path.is_relative_to(worktree.resolve()):
+        return f"spec lint: {item['file']} is outside the worktree"
+    try:
+        errors = lint_design_spec(path, worktree.resolve())
+    except (OSError, UnicodeDecodeError) as error:
+        return f"spec lint: cannot read {item['file']}: {error}"
+    return f"spec lint: {errors[0]}" if errors else None
+
+
+def _counts(questions: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """The measurement of a draft: `evidence` counts the claims the drafter made, so a rejected citation is in
+    `evidence` and `citations_rejected`, and the checker's move to `asked` puts it in `asked` as well."""
+    rejected = sum(1 for item in questions if item["rejected"])
+    return {"evidence": sum(1 for item in questions if item["class"] == "evidence") + rejected,
+            "assumed": sum(1 for item in questions if item["class"] == "assumed"),
+            "asked": sum(1 for item in questions if item["class"] == "asked"), "citations_rejected": rejected}
+
+
+def _record(ctx: _Context, stage: str, item: Mapping[str, Any],
+            record: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """Write the comments of one reported epic. Returns `("failed", cause)`, `("too_large", None)`, or
+    `(None, None)`."""
+    epic = item["epic"]
+    cause = (item["cause"] or "no cause reported") if item["state"] == "failed" else _refusal(ctx, item)
+    if cause is not None:
+        _tracker(ctx.main, ["comments", "add", epic, f"[gin batch] {stage}: failed {cause}"])
+        return "failed", cause
+    asked = [entry for entry in item["questions"] if entry["class"] == "asked"]
+    if len(asked) > project_settings(ctx.config).max_questions:
+        _tracker(ctx.main, ["update", epic, "--add-label", batch.TOO_LARGE])
+        _tracker(ctx.main, ["comments", "add", epic, f"[gin batch] {stage}: too large, split"])
+        return "too_large", None
+    number = batch.next_number(tuple(record.get("comments") or ()), stage)
+    for entry in asked:
+        if entry["tq"] is not None:
+            continue
+        text = entry["text"] + (batch.REJECTED if entry["rejected"] else "")
+        _tracker(ctx.main, ["comments", "add", epic,
+                            " | ".join((f"[gin question] {stage}-{number}: {text}", *entry["options"]))])
+        number += 1
+    _tracker(ctx.main, ["comments", "add", epic, batch.measurement_comment(stage, _counts(item["questions"]))])
+    return None, None
+
+
+def _goal(path: Path) -> str:
+    """The first three non-empty lines of `## Goal and scope`, each cut at 160 characters, on one line."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    found: list[str] = []
+    inside = False
+    for line in lines:
+        if line.startswith("## "):
+            inside = line.strip() == "## Goal and scope"
+        elif inside and line.strip():
+            found.append(line.strip()[:160])
+    return " ".join(found[:3])
+
+
+def _show(ctx: _Context, stage: str, ids: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]],
+                                                                   list[dict[str, str]]]:
+    """The open questions and the review rows of `ids`, derived from fresh reads, and the epics whose spec search
+    failed."""
+    records = _records(ctx.main, list(ids))
+    branches = _taken_branches(ctx.main)
+    questions: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+    for epic in ids:
+        view = _view(ctx, epic, records[epic])
+        try:
+            spec = _spec(ctx, view, branches)
+        except (ValueError, RuntimeError, OSError) as error:
+            failed.append({"epic": epic, "cause": str(error)})
+            continue
+        view = dataclasses.replace(view, spec=spec.path, spec_time=spec.time)
+        step = batch.spec_step(view)
+        if step == "spec_questions":
+            questions.extend({"epic": epic, "key": q.key, "text": q.text, "options": list(q.options),
+                              "rejected": q.rejected} for q in batch.open_questions(view.comments, stage))
+        elif step == "spec_review":
+            counts = batch.latest_measurement(view.comments, stage)
+            rows.append({"epic": epic, "step": step, "file": spec.path,
+                         "summary": _goal(ctx.main / ".planning/worktrees" / epic / spec.path),
+                         "assumptions": counts["assumed"] if counts else None,
+                         "citations": counts["evidence"] - counts["citations_rejected"] if counts else None})
+    return questions, rows, failed
+
+
+def _open_epics(ctx: _Context, ids: Sequence[str]) -> list[str]:
+    ids = list(dict.fromkeys(ids))
+    for bead in ids:
+        row = ctx.beads.get(bead) or {}
+        if row.get("issue_type") != "epic" or row.get("status") not in _OPEN:
+            raise BatchError(f"{bead} is not an open epic")
+    return ids
+
+
+def close(root: Path, stage: str, summary: Mapping[str, Any] | None, epics: Sequence[str]) -> dict[str, Any]:
+    """Close a run, or with no `summary` only show the epics `epics`. Raises BatchError (code 2 for an invalid
+    summary) before anything is written, or when the batch lock is held. The result holds `stage`, `view`
+    (`questions` or `review`), `questions`, `review`, `failed`, and `too_large`."""
+    if summary is not None:
+        try:
+            batch_schemas.validate_summary(summary)
+        except ValueError as error:
+            raise BatchError(str(error), 2) from error
+        if summary["stage"] != stage:
+            raise BatchError(f"the summary is for stage {summary['stage']}, not {stage}", 2)
+    ctx = _context(root, stage)
+    reported = list(summary["epics"]) if summary else []
+    ids = _open_epics(ctx, [*epics, *(item["epic"] for item in reported), *(summary["pending"] if summary else [])])
+    failed: list[dict[str, str]] = []
+    too_large: list[str] = []
+    if summary is not None:
+        with _lock(ctx.main):
+            records = _records(ctx.main, ids)
+            for item in reported:
+                outcome, cause = _record(ctx, stage, item, records[item["epic"]])
+                if outcome == "failed":
+                    failed.append({"epic": item["epic"], "cause": str(cause)})
+                elif outcome == "too_large":
+                    too_large.append(item["epic"])
+                _tracker(ctx.main, ["update", item["epic"], "--remove-label", batch.DRAFTING])
+    out_of_view = {item["epic"] for item in failed} | set(too_large)
+    questions, rows, unreadable = _show(ctx, stage, [bead for bead in ids if bead not in out_of_view])
+    return {"stage": stage, "view": "questions" if questions else "review", "questions": questions,
+            "review": rows, "failed": failed + unreadable, "too_large": too_large}
+
+
+def abandon(root: Path, ids: Sequence[str]) -> list[str]:
+    """Remove `batch:drafting` from each epic that has it, and nothing else; returns those it was removed from.
+    Raises BatchError for an id that is no bead."""
+    ctx = _context(root, batch.SPEC)
+    ids = list(dict.fromkeys(ids))
+    for bead in ids:
+        if bead not in ctx.beads:
+            raise BatchError(f"{bead} is not a bead")
+    with _lock(ctx.main):
+        removed = [bead for bead, record in _records(ctx.main, ids).items()
+                   if batch.DRAFTING in (record.get("labels") or [])]
+        for bead in removed:
+            _tracker(ctx.main, ["update", bead, "--remove-label", batch.DRAFTING])
+    return removed
+
+
+def batch_report(root: Path, ids: Sequence[str]) -> dict[str, Any]:
+    """`batch.report` of the given beads, or of every bead with a `[gin batch]` comment when none are given."""
+    ctx = _context(root, batch.SPEC)
+    ids = list(dict.fromkeys(ids))
+    for bead in ids:
+        if bead not in ctx.beads:
+            raise BatchError(f"{bead} is not a bead")
+    records = _records(ctx.main, ids or list(ctx.beads))
+    return batch.report({bead: record.get("comments") or [] for bead, record in records.items()
+                         if ids or any("[gin batch]" in str(item.get("text")) for item in record.get("comments") or [])})
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gin batch")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -436,6 +622,18 @@ def _parser() -> argparse.ArgumentParser:
     item.add_argument("--skills", type=Path, default=None, metavar="DIR")
     item.add_argument("--json", action="store_true")
     item.add_argument("--repository", type=Path, default=None)
+    done = sub.add_parser("close")
+    done.add_argument("--stage", choices=(batch.SPEC, batch.PLAN))
+    what = done.add_mutually_exclusive_group(required=True)
+    what.add_argument("--results", type=Path, metavar="FILE")
+    what.add_argument("--epics", nargs="+", metavar="ID")
+    what.add_argument("--abandon", nargs="+", metavar="ID")
+    done.add_argument("--json", action="store_true")
+    done.add_argument("--repository", type=Path, default=None)
+    summed = sub.add_parser("report")
+    summed.add_argument("ids", nargs="*", metavar="ID")
+    summed.add_argument("--json", action="store_true")
+    summed.add_argument("--repository", type=Path, default=None)
     return parser
 
 
@@ -451,13 +649,68 @@ def _print(result: Mapping[str, Any]) -> None:
         print(f"warning: {warning}", file=sys.stderr)
 
 
+def _print_close(result: Mapping[str, Any]) -> None:
+    stage = result["stage"]
+    if result["view"] == "questions":
+        print(batch.question_list([(item["epic"], batch.Question(stage, int(item["key"].rpartition("-")[2]),
+                                                                  item["text"], tuple(item["options"])))
+                                   for item in result["questions"]]))
+    elif result["review"]:
+        print(batch.review_table(result["review"]))
+    for epic in result["too_large"]:
+        print(f"{epic}: too large, split")
+    for item in result["failed"]:
+        print(f"{item['epic']}: failed {item['cause']}")
+
+
+def _print_report(result: Mapping[str, Any]) -> None:
+    columns = ("runs", "evidence", "assumed", "asked", "citations_rejected", "corrected", "answers_changed")
+    rows = [(f"{epic} {stage}", counts) for epic, stages in result["epics"].items() for stage, counts in stages.items()]
+    rows += [(f"stage {stage}", counts) for stage, counts in result["stages"].items()]
+    rows.append(("Total", result["total"]))
+    print("| Scope | " + " | ".join(columns) + " |")
+    print("|" + "---|" * (len(columns) + 1))
+    for name, counts in rows:
+        print(f"| {name} | " + " | ".join(str(counts[column]) for column in columns) + " |")
+
+
+def _results(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise BatchError(f"cannot read {path}: {error}", 2) from error
+
+
+def _close_main(args: argparse.Namespace, root: Path) -> int:
+    if args.abandon:
+        removed = abandon(root, args.abandon)
+        for epic in args.abandon:
+            print(f"{epic}: {'abandoned' if epic in removed else 'not held'}")
+        return 0
+    if args.stage is None:
+        raise BatchError("close needs --stage", 2)
+    summary = _results(args.results) if args.results else None
+    result = close(root, args.stage, summary, args.epics or [])
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        _print_close(result)
+    return 0
+
+
 def main(argv: Sequence[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.suggest == bool(args.ids):
+    if args.command == "prepare" and args.suggest == bool(args.ids):
         parser.error("give --suggest or epic ids")
     root = workspace.repository_root(args.repository)
     try:
+        if args.command == "close":
+            return _close_main(args, root)
+        if args.command == "report":
+            result = batch_report(root, args.ids)
+            print(json.dumps(result, indent=2)) if args.json else _print_report(result)
+            return 0
         if args.suggest:
             found = suggestions(root, args.stage)
             if args.json:

@@ -205,6 +205,48 @@ def measurement_comment(stage: str, counts: Mapping[str, int]) -> str:
             f"asked={counts['asked']} citations_rejected={counts['citations_rejected']}")
 
 
+def latest_measurement(comments: Sequence[Mapping[str, Any]], stage: str) -> dict[str, int] | None:
+    """The counts of the newest `[gin batch] <stage>: evidence=...` comment, or None when there is none."""
+    found = None
+    for item in _ordered(comments):
+        match = _MEASURE.match(item["text"].strip())
+        if match and match.group(1) == stage and match.group(2) is None and "evidence=" in match.group(3):
+            found = {k: int(v) for k, v in _PAIR.findall(match.group(3)) if k in _COUNT_KEYS}
+    return found
+
+
+def question_list(questions: Sequence[tuple[str, Question]]) -> str:
+    """The open questions as `(epic, question)` pairs, grouped by epic in first-seen order: each question as
+    `<epic>-<n>: <text>`, then its numbered options with the first marked `(recommended)`."""
+    groups: dict[str, list[Question]] = {}
+    for epic, question in questions:
+        groups.setdefault(epic, []).append(question)
+    blocks = []
+    for epic, items in groups.items():
+        lines = [epic]
+        for question in items:
+            lines.append(f"{epic}-{question.n}: {question.text}")
+            lines.extend(f"  {number}. {option}{' (recommended)' if number == 1 else ''}"
+                         for number, option in enumerate(question.options, 1))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+_COLUMNS = (("Epic", "epic"), ("Step", "step"), ("File", "file"), ("Summary", "summary"),
+            ("Assumptions", "assumptions"), ("Citations", "citations"))
+
+
+def review_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    """A markdown table, one row per epic at review; a missing value shows as `-`."""
+    def cell(value: Any) -> str:
+        text = "-" if value is None or value == "" else str(value)
+        return " ".join(text.replace("|", "/").split())
+
+    lines = ["| " + " | ".join(title for title, _ in _COLUMNS) + " |", "|" + "---|" * len(_COLUMNS)]
+    lines.extend("| " + " | ".join(cell(row.get(key)) for _, key in _COLUMNS) + " |" for row in rows)
+    return "\n".join(lines)
+
+
 def _zero() -> dict[str, int]:
     return {**{key: 0 for key in _COUNT_KEYS}, "runs": 0}
 

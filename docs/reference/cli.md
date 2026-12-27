@@ -573,6 +573,9 @@ Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is un
 
 ```
 gin batch prepare --stage spec|plan (--suggest | ID...) [--skills DIR] [--json] [--repository PATH]
+gin batch close --stage spec|plan (--results FILE | --epics ID...) [--json] [--repository PATH]
+gin batch close --abandon ID... [--repository PATH]
+gin batch report [--json] [ID...] [--repository PATH]
 ```
 
 `prepare` gives the step of each epic in one batch discuss run, and the input of the `batch-draft` workflow for each epic to draft.
@@ -700,6 +703,65 @@ That line is `<epic>: <step>` for `draft` and `pending`, `<epic>: <reason>; <nex
 Exit codes: 0 ok, also when epics are skipped or failed.
 It exits 1 for a failed check other than `--stage plan`, the lock, or a failed read of the tracker, event log, branches, roadmap, rule texts, or templates.
 It exits 2 for a usage error, `--stage plan`, a `--skills` error, or an invalid configuration.
+
+### Closing a run
+
+`close --results FILE` reads the summary the `batch-draft` workflow wrote, and writes the comments of each epic in it.
+The summary is checked against its schema first.
+An invalid summary, or one whose `stage` differs from `--stage`, exits 2 and changes nothing.
+The checks of `prepare` run next, then every epic of the summary and its `pending` list must be an open epic, else it exits 1 with `error: <id> is not an open epic`.
+`close` takes the same lock as `prepare`.
+
+For each epic of the summary, in order:
+
+| Case | Comments written |
+|---|---|
+| `state` is `failed` | `[gin batch] spec: failed <cause>` |
+| A commit is not on the branch of the epic's worktree | `[gin batch] spec: failed commit <sha> is not on <branch>` |
+| The spec fails `gin specs lint` | `[gin batch] spec: failed spec lint: <first error>` |
+| More than `clarify.max_questions` questions have class `asked` | `[gin batch] spec: too large, split`, and the epic gets the label `batch:too-large`; no question comment |
+| Otherwise | one `[gin question] spec-<n>: <text> \| <option> \| ...` per `asked` question whose `tq` is `null`, then `[gin batch] spec: evidence=<n> assumed=<n> asked=<n> citations_rejected=<n>` |
+
+The number `<n>` runs on from the highest `spec-<n>` question of the epic, answered or not.
+A question whose citation the checker rejected gets the text ` (citation rejected)` after its question.
+In the measurement, `evidence` counts the claims the drafter made, so it includes the rejected ones, and `asked` includes them too.
+Every epic of the summary loses the label `batch:drafting`, failed or not.
+
+`--epics ID...` writes nothing and takes no lock.
+It prints the same view for those epics, which the skill uses when `prepare` returned no `draft` entries.
+
+### What close prints
+
+After it writes, `close` derives the step of each epic of the summary, its `pending` list, and `--epics` again from fresh reads.
+When any is at `spec_questions`, it prints the question list.
+Each epic is a heading line, and each question is `<epic>-<n>: <text>` followed by its options, numbered, with the first marked `(recommended)`.
+Otherwise it prints the review table, a row per epic at `spec_review`:
+
+| Column | Value |
+|---|---|
+| File | the spec path relative to the epic's worktree |
+| Summary | the first three non-empty lines of `## Goal and scope`, each cut at 160 characters |
+| Assumptions, Citations | `assumed`, and `evidence` minus `citations_rejected`, from the latest `[gin batch] spec: evidence=` comment; `-` without one |
+
+Epics that failed or are too large are printed last, as `<epic>: failed <cause>` and `<epic>: too large, split`.
+With `--json`, `close` prints `stage`, `view` (`questions` or `review`), `questions` (`epic`, `key`, `text`, `options`, `rejected`), `review` (`epic`, `step`, `file`, `summary`, `assumptions`, `citations`), `failed` (`epic`, `cause`), and `too_large` (epic ids).
+
+### Abandoning a held epic
+
+`close --abandon ID...` removes the label `batch:drafting` from each epic that has it, under the same lock, and changes nothing else.
+It prints `<id>: abandoned` or `<id>: not held` per epic, and exits 1 with `error: <id> is not a bead` for an unknown id.
+It needs no `--stage`.
+
+### Report
+
+`report` sums the `[gin batch]` measurement and review comments, per epic and stage, per stage, and in total.
+Without ids it reads every bead that has such a comment.
+Each sum holds `evidence`, `assumed`, `asked`, `citations_rejected`, `corrected`, `answers_changed`, and `runs`, the number of comments summed.
+The text output is one table; with `--json` it prints `epics`, `stages`, and `total`.
+It runs the same checks as `prepare` and exits 1 with `error: <id> is not a bead` for an unknown id.
+
+`close` and `report` exit 0 when epics fail, and 1 for a failed check, an unknown id, a held lock, or a failed read of the tracker.
+`close` exits 2 for an invalid or unreadable summary, a usage error, or `--stage plan`.
 
 ## `gin schedule`
 

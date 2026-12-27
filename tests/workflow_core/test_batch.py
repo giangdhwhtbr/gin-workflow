@@ -167,5 +167,42 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(rep["total"]["runs"], 4)
 
 
+class RendererTests(unittest.TestCase):
+    def test_question_list_groups_by_epic_and_marks_recommended(self):
+        q = batch.parse_question
+        text = batch.question_list([
+            ("e1", q("[gin question] spec-1: Which store? | sqlite | files")),
+            ("e2", q("[gin question] spec-3: Name it? (citation rejected) | a | b | c")),
+            ("e1", q("[gin question] spec-2: Retry?  | yes | no"))])
+        self.assertEqual(text, "e1\ne1-1: Which store?\n  1. sqlite (recommended)\n  2. files\n"
+                               "e1-2: Retry?\n  1. yes (recommended)\n  2. no\n\n"
+                               "e2\ne2-3: Name it? (citation rejected)\n  1. a (recommended)\n  2. b\n  3. c")
+        self.assertEqual(batch.question_list([]), "")
+
+    def test_review_table_columns(self):
+        table = batch.review_table([
+            {"epic": "e1", "step": "spec_review", "file": ".planning/specs/x-design.md", "summary": "A | B",
+             "assumptions": 2, "citations": 5},
+            {"epic": "e2", "step": "spec_review", "file": None, "summary": "", "assumptions": None,
+             "citations": None}])
+        self.assertEqual(table.splitlines(), [
+            "| Epic | Step | File | Summary | Assumptions | Citations |", "|---|---|---|---|---|---|",
+            "| e1 | spec_review | .planning/specs/x-design.md | A / B | 2 | 5 |",
+            "| e2 | spec_review | - | - | - | - |"])
+
+    def test_latest_measurement_ignores_review_and_other_stage(self):
+        m = batch.measurement_comment
+        comments = [comment(m(SPEC, {"evidence": 1, "assumed": 0, "asked": 0, "citations_rejected": 0}),
+                            "2026-01-01T00:00:00Z"),
+                    comment(m(SPEC, {"evidence": 3, "assumed": 2, "asked": 1, "citations_rejected": 1}),
+                            "2026-01-02T00:00:00Z"),
+                    comment("[gin batch] spec review: corrected=1 answers_changed=0", "2026-01-03T00:00:00Z"),
+                    comment(m(PLAN, {"evidence": 9, "assumed": 9, "asked": 9, "citations_rejected": 9}),
+                            "2026-01-04T00:00:00Z")]
+        self.assertEqual(batch.latest_measurement(comments, SPEC),
+                         {"evidence": 3, "assumed": 2, "asked": 1, "citations_rejected": 1})
+        self.assertIsNone(batch.latest_measurement([], SPEC))
+
+
 if __name__ == "__main__":
     unittest.main()
