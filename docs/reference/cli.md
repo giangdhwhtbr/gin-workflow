@@ -604,14 +604,15 @@ The step of an epic is the first row that applies:
 The spec of an epic is a `.planning/specs/<date>-<topic>-design.md` file with the line `Epic: <id>`.
 `prepare` looks for it in the working tree of the main checkout, then at the tip of each local `feat/*`, `spec/*`, and `plan/*` branch.
 The same path on several branches is one spec.
-It is read from `feat/<topic>`, `spec/<topic>`, or `plan/<topic>` when one of them holds it, else from the main checkout.
+It is read from `feat/<topic>`, `spec/<topic>`, or `plan/<topic>` when one of them holds it.
+Otherwise it is read from the main checkout when the file is there, else from the first branch in name order that holds it.
 Two different paths fail the epic with `two specs name <id>: <path>, <path>`.
 The draft time is the committer date of the last commit that changed the spec on that branch, or on `HEAD` for the main checkout.
 Without a draft time, every answer and correction counts as newer.
 
 The topic of an epic is the `<topic>` of its spec's file name.
 Without a spec, it is the first five words of the title, in lower case and joined by `-`.
-A suffix `-2`, `-3`, and so on is added while a branch `feat/<topic>` or `spec/<topic>` exists that is not the branch of the epic's worktree.
+A suffix `-2`, `-3`, and so on is added while a branch `feat/<topic>` or `spec/<topic>` exists, locally or on `origin`, that is not the branch of the epic's worktree.
 
 ### Suggestion
 
@@ -625,6 +626,7 @@ Epics of an `active` milestone come first, then epics labelled `roadmap`, then t
 Within each group they are sorted by priority, then id.
 The text output prints `<epic>: <step> (<group>) <title>` per epic.
 With `--json` it prints `stage` and `suggestions`, a list of objects with `epic`, `title`, `step`, and `group` (`active`, `roadmap`, or `other`).
+The step is `failed` when the spec search fails, for example when two specs name the epic; `prepare` with the id gives the cause.
 
 ### A run with ids
 
@@ -643,6 +645,7 @@ An epic at `spec_questions` or `spec_review` goes to `pending`, with its open qu
 Both get the worktree `.planning/worktrees/<id>` on `feat/<topic>`.
 An existing worktree on that branch is reused.
 Otherwise the branch is checked out when it exists locally or on `origin`, else created from the default branch (`origin/HEAD`, else `main`).
+So an epic without a spec gets a new branch unless its worktree exists, because its topic skips every existing branch.
 Nothing is pushed.
 A worktree on another branch fails the epic with `worktree .planning/worktrees/<id> is on <branch>, not feat/<topic>`.
 
@@ -694,7 +697,9 @@ A harness without a catalog gives both a `null` model and effort.
 Without `--json`, it prints one line per epic.
 That line is `<epic>: <step>` for `draft` and `pending`, `<epic>: <reason>; <next>` for `skipped`, and `<epic>: failed <cause>` for `failed`.
 
-Exit codes: 0 ok, also when epics are skipped or failed; 1 for the checks above, the lock, a failed tracker read, event log read, or branch list, or an unreadable roadmap, rule text, or template; 2 for a usage error, `--stage plan`, a `--skills` error, or an invalid configuration.
+Exit codes: 0 ok, also when epics are skipped or failed.
+It exits 1 for a failed check other than `--stage plan`, the lock, or a failed read of the tracker, event log, branches, roadmap, rule texts, or templates.
+It exits 2 for a usage error, `--stage plan`, a `--skills` error, or an invalid configuration.
 
 ## `gin schedule`
 

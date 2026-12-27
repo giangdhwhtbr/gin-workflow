@@ -140,10 +140,17 @@ def _view(ctx: _Context, epic: str, record: Mapping[str, Any] | None = None) -> 
     return batch.EpicView(
         id=epic, title=str(row.get("title") or ""), status=str(row.get("status") or ""),
         priority=int(row.get("priority", 2)), labels=frozenset(str(label) for label in labels),
-        in_active_milestone=parent is not None and milestone.status(ctx.beads[parent], date.today()) == "active",
+        in_active_milestone=parent is not None and _active(ctx.beads[parent]),
         container=schedule._is_container(ctx.snapshot, epic), blockers=tuple(dict.fromkeys(blockers)),
         comments=tuple((record or {}).get("comments") or ()), requirement_confirmed=confirmed,
         plan_approved=approved, orchestration_ready=ready, spec=None, spec_time=None)
+
+
+def _active(row: Mapping[str, Any]) -> bool:
+    try:
+        return milestone.status(row, date.today()) == "active"
+    except ValueError:  # a malformed `kickoff` date: the milestone has not started
+        return False
 
 
 def _records(main: Path, ids: Sequence[str]) -> dict[str, Mapping[str, Any]]:
@@ -161,6 +168,14 @@ def _records(main: Path, ids: Sequence[str]) -> dict[str, Mapping[str, Any]]:
 def _branches(main: Path) -> list[str]:
     return _git(main, "for-each-ref", "--format=%(refname:short)", "refs/heads/feat", "refs/heads/spec",
                 "refs/heads/plan").split()
+
+
+def _taken_branches(main: Path) -> frozenset[str]:
+    """The `feat/*` and `spec/*` branches that exist locally or on `origin`, named without `origin/`: a topic must
+    not reuse one, because `epic_worktree` checks out an `origin` branch as well."""
+    listed = _git(main, "for-each-ref", "--format=%(refname)", "refs/heads/feat", "refs/heads/spec",
+                  "refs/remotes/origin/feat", "refs/remotes/origin/spec").split()
+    return frozenset(name.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/") for name in listed)
 
 
 def find_files(main: Path, epic: str, kind: str) -> list[tuple[str, str]]:
@@ -220,7 +235,7 @@ class _Spec:
     topic: str
 
 
-def _spec(ctx: _Context, view: batch.EpicView, refs: Sequence[str]) -> _Spec:
+def _spec(ctx: _Context, view: batch.EpicView, branches: frozenset[str]) -> _Spec:
     """The epic's spec, its draft time, and the topic. Raises ValueError for two specs, and as `find_files` does."""
     files = find_files(ctx.main, view.id, batch.SPEC)
     if len(files) > 1:
@@ -231,9 +246,10 @@ def _spec(ctx: _Context, view: batch.EpicView, refs: Sequence[str]) -> _Spec:
         return _Spec(path, time, _KINDS[batch.SPEC][1].fullmatch(Path(path).name).group(1))
     mine = _worktree_branch(ctx.main, view.id)
 
-    # No spec on any branch names this epic, so a branch with the topic is taken unless this epic's worktree holds it.
+    # No local branch holds a spec of this epic, so a branch with the topic is taken unless this epic's worktree
+    # holds it. simplified: an `origin` branch is not searched for a spec, so it is taken even when it holds one.
     def taken(topic: str) -> bool:
-        return any(branch in refs and branch != mine for branch in (f"feat/{topic}", f"spec/{topic}"))
+        return any(branch in branches and branch != mine for branch in (f"feat/{topic}", f"spec/{topic}"))
 
     return _Spec(None, None, batch.derive_topic(view.title, taken))
 
@@ -334,7 +350,7 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
     with _lock(ctx.main):
         records = _records(ctx.main, ids)
         try:
-            refs = _branches(ctx.main)
+            branches = _taken_branches(ctx.main)
         except RuntimeError as error:
             raise BatchError(str(error)) from error
         for bead in ids:
@@ -344,7 +360,7 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
                 result["skipped"].append(skipped)
                 continue
             try:
-                spec = _spec(ctx, view, refs)
+                spec = _spec(ctx, view, branches)
             except (ValueError, RuntimeError, OSError) as error:
                 result["failed"].append({"epic": bead, "cause": str(error)})
                 continue
@@ -395,14 +411,14 @@ def suggestions(root: Path, stage: str) -> list[dict[str, str]]:
     chosen = batch.suggest(epics, batch.SPEC, lambda bead: _settled(ctx, bead))
     records = _records(ctx.main, [view.id for view in chosen])
     try:
-        refs = _branches(ctx.main)
+        branches = _taken_branches(ctx.main)
     except RuntimeError as error:
         raise BatchError(str(error)) from error
     found = []
     for listed in chosen:
         view = _view(ctx, listed.id, records[listed.id])
         try:
-            spec = _spec(ctx, view, refs)
+            spec = _spec(ctx, view, branches)
             step = batch.spec_step(dataclasses.replace(view, spec=spec.path, spec_time=spec.time))
         except (ValueError, RuntimeError, OSError):
             step = "failed"  # prepare reports the cause

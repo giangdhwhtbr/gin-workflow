@@ -177,6 +177,12 @@ class OnBeads(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out.splitlines()[0], f"{active}: no_spec (active) Active")
 
+    def test_malformed_kickoff_is_not_active(self):
+        made = self.tracker("create", "M2", "-t", "milestone", "--metadata", '{"kickoff": "soon"}')
+        epic = self.epic("Under a broken milestone")
+        self.tracker("update", epic, "--parent", (made[0] if isinstance(made, list) else made)["id"])
+        self.assertEqual([(item["epic"], item["group"]) for item in self.suggest()], [(epic, "other")])
+
     def test_suggest_leaves_out_open_unconfirmed_dependency(self):
         open_dep = self.epic("Open dependency")
         confirmed_dep = self.epic("Confirmed dependency")
@@ -241,6 +247,20 @@ class OnBeads(unittest.TestCase):
         self.assertEqual((entry["topic"], entry["branch"]), ("demo-2", "feat/demo-2"))
         self.assertEqual(entry["output"], f".planning/specs/{date.today().isoformat()}-demo-2-design.md")
         self.assertEqual(self.branch_of(Path(entry["worktree"])), "feat/demo-2")
+
+    def test_topic_suffix_when_branch_is_only_on_origin(self):
+        origin = self.root.parent / "origin.git"
+        git(self.root.parent, "init", "-q", "--bare", str(origin))
+        git(self.root, "remote", "add", "origin", str(origin))
+        commit_on(self.root, "feat/schedule-queue", "old.txt", "another epic's old work\n")
+        git(self.root, "push", "-q", "origin", "feat/schedule-queue")
+        git(self.root, "branch", "-q", "-D", "feat/schedule-queue")
+        epic = self.epic("Schedule queue")
+        [entry] = self.prepare(epic)["draft"]
+        self.assertEqual((entry["topic"], entry["branch"]), ("schedule-queue-2", "feat/schedule-queue-2"))
+        worktree = Path(entry["worktree"])
+        self.assertEqual(self.branch_of(worktree), "feat/schedule-queue-2")
+        self.assertFalse((worktree / "old.txt").exists())
 
     def test_creates_then_reuses_worktree(self):
         epic = self.epic("Widget")
