@@ -286,7 +286,7 @@ execution_strategy:
     4. Question list: show it, and take one reply `<epic>-<n>: <option or text>`; a question left out takes its recommended option. Write each answer with `gin task comment <epic> "[gin answer] spec-<n>: <answer>"`. When an answered question was `rejected` and the answer is not its first option, count it as `answers_changed`.
     5. Review table: take one reply, `ok all`, `ok all except <epic>...`, or a correction per epic. A correction becomes `gin task comment <epic> "[gin correction] spec: <text>"`. For each approved epic, from its worktree: `gin record requirement-confirmed --evidence <spec path relative to the worktree> --actor <user> --workflow-id <epic> --repository <worktree>`, then `gin points <epic> <n> --stage discuss --reason "<reason>"` from the spec's `Points:` line.
     6. When the reply holds a correction or an `answers_changed` answer, write `[gin batch] spec review: corrected=<n> answers_changed=<n>` per epic.
-    7. End with `Next: /clear, then /gin:batch-discuss` while an epic of the batch is not `confirmed`, else `Next: /clear, then /gin:batch-plan`.
+    7. End with `Next: /clear, then /gin:batch-discuss` while an epic of the batch is not `confirmed`, else `Next: /clear, then /gin:plan <epic>`. Part 1 names `/gin:plan` because `test_skill_visibility.py::test_slash_names_carry_the_plugin_prefix` fails on a `/gin:<name>` with no `skills/<name>/SKILL.md`; Track 8 changes it to `/gin:batch-plan` (changed 2026-12-27 during execute).
   - `in-session.md` (at most 3,000 characters, named in backticks, never linked): for each `draft` entry, one after another, follow `rules.drafter` with the entry as input. Then, for its `evidence` questions, follow `rules.checker` as a separate pass and move unsupported ones to `asked` with `rejected: true`. Build the summary of `SUMMARY` in `batch_schemas.py` and continue at the skill's close step. It names both stages, so Track 8 reuses it unchanged.
   - `discuss/SKILL.md`: extend the sentence at line 20 so it leaves out `[gin learn]`, `[gin batch]`, `[gin correction]`, and the `spec-*`/`plan-*` `[gin question]` and `[gin answer]` comments. Add one bullet under **Roadmap epic**: when `.planning/worktrees/<id>` exists, work there; when a spec naming the epic exists there, start from it and its `[gin answer] spec-*` comments instead of asking from the start. The total addition is at most 400 characters.
   - `plan/SKILL.md:20`: "other than `[gin learn]`" becomes the same tag list. Add one sentence: an epic with a plan in `.planning/worktrees/<id>` starts from that plan. The total addition is at most 400 characters.
@@ -352,6 +352,7 @@ execution_strategy:
 - **Dependencies**: Track 7
 - **Files**:
   - Create `plugins/gin-workflow/src/skills/batch-plan/SKILL.md`
+  - Modify `plugins/gin-workflow/src/skills/batch-discuss/SKILL.md` (step 7: `else Next: /clear, then /gin:batch-plan`, and `test_batch_discuss_next_lines` to match)
   - Modify `plugins/gin-workflow/src/scripts/workflow_core/budget.py:10` (`"batch-plan"` in `STAGES`)
   - Modify `plugins/gin-workflow/src/scripts/workflow_core/stage_brief.py:23-46` (`SECTIONS` and `PROJECT_KEYS` for `batch-plan`)
   - Modify `plugins/gin-workflow/src/skills/execute/scheduled.md:6` (reuse `.planning/worktrees/<epic>` on `feat/<topic>`)
