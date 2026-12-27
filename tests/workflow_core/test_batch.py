@@ -1,0 +1,171 @@
+"""`workflow_core.batch`: comment grammar, spec steps, holds, suggestion, topic, measurement."""
+
+from __future__ import annotations
+
+import unittest
+
+from workflow_core import batch
+from workflow_core.batch import DRAFTING, PLAN, SPEC, TOO_LARGE, EpicView
+
+
+def comment(text: str, at: str) -> dict:
+    return {"text": text, "created_at": at}
+
+
+def view(epic_id: str = "e1", **over) -> EpicView:
+    fields = dict(id=epic_id, title="Epic", status="open", priority=2, labels=frozenset(),
+                  in_active_milestone=False, container=False, blockers=(), comments=(),
+                  requirement_confirmed=False, plan_approved=False, orchestration_ready=False,
+                  spec=None, spec_time=None)
+    fields.update(over)
+    return EpicView(**fields)
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse_question_reads_key_and_options(self):
+        q = batch.parse_question("[gin question] spec-2: Which store? | sqlite | postgres | files")
+        self.assertEqual((q.stage, q.n, q.key, q.text), ("spec", 2, "spec-2", "Which store?"))
+        self.assertEqual(q.options, ("sqlite", "postgres", "files"))
+        self.assertFalse(q.rejected)
+        plain = batch.parse_question("[gin question] plan-1: Why?")
+        self.assertEqual(plain.options, ())
+        self.assertIsNone(batch.parse_question("[gin answer] spec-1: yes"))
+        self.assertIsNone(batch.parse_question("just a note"))
+        rejected = batch.parse_question("[gin question] spec-3: Why?" + batch.REJECTED)
+        self.assertTrue(rejected.rejected)
+
+    def test_open_questions_drop_answered_keys(self):
+        comments = [
+            comment("[gin question] spec-1: a | x", "2026-01-01T00:00:00Z"),
+            comment("[gin question] spec-2: b | y", "2026-01-01T00:01:00Z"),
+            comment("[gin question] plan-1: c | z", "2026-01-01T00:02:00Z"),
+            comment("[gin answer] spec-1: x", "2026-01-01T00:03:00Z"),
+        ]
+        self.assertEqual([q.key for q in batch.open_questions(comments, SPEC)], ["spec-2"])
+
+    def test_next_number_keeps_increasing_across_redrafts(self):
+        comments = []
+        for n in (1, 2, 3):
+            comments.append(comment(f"[gin question] spec-{n}: q", f"2026-01-01T00:0{n}:00Z"))
+            comments.append(comment(f"[gin answer] spec-{n}: a", f"2026-01-01T00:1{n}:00Z"))
+        self.assertEqual(batch.next_number(comments, SPEC), 4)
+        self.assertEqual(batch.next_number(comments, PLAN), 1)
+
+    def test_answers_and_corrections(self):
+        comments = [
+            comment("[gin question] spec-1: Which? | x", "2026-01-01T00:00:00Z"),
+            comment("[gin answer] spec-1: x", "2026-01-01T00:01:00Z"),
+            comment("[gin correction] spec: use y", "2026-01-01T00:02:00Z"),
+            comment("[gin correction] plan: other", "2026-01-01T00:03:00Z"),
+        ]
+        self.assertEqual(batch.answers(comments, SPEC), [{"key": "spec-1", "question": "Which?", "answer": "x"}])
+        self.assertEqual(batch.corrections(comments, SPEC), ["use y"])
+
+
+class StepTests(unittest.TestCase):
+    def test_spec_steps_in_order(self):
+        q = comment("[gin question] spec-1: q | a", "2026-01-02T00:00:00Z")
+        newer_answer = comment("[gin answer] spec-1: a", "2026-01-04T00:00:00Z")
+        newer_fix = comment("[gin correction] spec: fix", "2026-01-04T00:00:00Z")
+        old_answer = comment("[gin answer] spec-1: a", "2026-01-02T12:00:00Z")
+        base = dict(spec="s", spec_time="2026-01-03T00:00:00Z")
+        self.assertEqual(batch.spec_step(view(requirement_confirmed=True, comments=(q,), **base)), "confirmed")
+        self.assertEqual(batch.spec_step(view(comments=(q,), **base)), "spec_questions")
+        self.assertEqual(batch.spec_step(view(comments=(q, newer_answer), **base)), "spec_redraft")
+        self.assertEqual(batch.spec_step(view(comments=(newer_fix,), **base)), "spec_redraft")
+        self.assertEqual(batch.spec_step(view(comments=(q, old_answer), **base)), "spec_review")
+        self.assertEqual(batch.spec_step(view()), "no_spec")
+
+    def test_redraft_without_draft_time(self):
+        ans = comment("[gin answer] spec-1: a", "2026-01-01T00:00:00Z")
+        self.assertEqual(batch.spec_step(view(comments=(ans,), spec="s", spec_time=None)), "spec_redraft")
+
+    def test_draft_steps(self):
+        self.assertEqual(batch.DRAFT_STEPS, frozenset({"no_spec", "spec_redraft"}))
+
+
+class HoldTests(unittest.TestCase):
+    def test_holds(self):
+        self.assertEqual(batch.hold(view(labels=frozenset({DRAFTING})), SPEC),
+                         ("held", "held by another run; gin batch close --abandon e1 if that run stopped"))
+        self.assertEqual(batch.hold(view(labels=frozenset({TOO_LARGE})), SPEC), ("too_large", "/gin:discuss e1"))
+        fail = "[gin batch] spec: failed boom"
+        two = (comment(fail, "2026-01-01T00:00:00Z"), comment(fail, "2026-01-01T00:01:00Z"))
+        self.assertEqual(batch.hold(view(comments=two), SPEC), ("failed_twice", "/gin:discuss e1"))
+        self.assertEqual(batch.hold(view(comments=two), PLAN), None)
+        mid = (two[0], comment("[gin batch] spec: evidence=1 assumed=0 asked=0 citations_rejected=0",
+                               "2026-01-01T00:00:30Z"), two[1])
+        self.assertIsNone(batch.hold(view(comments=mid), SPEC))
+        self.assertIsNone(batch.hold(view(), SPEC))
+
+    def test_plan_hold_names_plan_command(self):
+        self.assertEqual(batch.hold(view(labels=frozenset({TOO_LARGE})), PLAN), ("too_large", "/gin:plan e1"))
+
+
+class SuggestTests(unittest.TestCase):
+    def test_suggest_filters_and_orders(self):
+        epics = [
+            view("c", container=True),
+            view("blocked", blockers=("open1",)),
+            view("ok-blocker", blockers=("conf",), priority=1),
+            view("done", requirement_confirmed=True),
+            view("closed", status="closed"),
+            view("rest-p1", priority=1),
+            view("rest-p0", priority=0),
+            view("road", labels=frozenset({"roadmap"}), priority=3),
+            view("mile", in_active_milestone=True, priority=4),
+            view("mile-a", in_active_milestone=True, priority=4),
+        ]
+        settled = lambda dep: dep == "conf"  # noqa: E731
+        got = [e.id for e in batch.suggest(epics, SPEC, settled)]
+        self.assertEqual(got, ["mile", "mile-a", "road", "rest-p0", "ok-blocker", "rest-p1"])
+
+
+class RefusalTests(unittest.TestCase):
+    def test_refusals_name_the_other_command(self):
+        self.assertEqual(batch.refusal(view(requirement_confirmed=True), SPEC),
+                         "e1: spec confirmed; /gin:batch-plan e1")
+        self.assertIsNone(batch.refusal(view(), SPEC))
+        self.assertEqual(batch.refusal(view(), PLAN), "e1: spec not confirmed; /gin:batch-discuss e1")
+        self.assertIsNone(batch.refusal(view(requirement_confirmed=True), PLAN))
+
+
+class TopicTests(unittest.TestCase):
+    def test_derive_topic_truncates_and_suffixes(self):
+        title = "Milestone specs drafted in one run!"
+        self.assertEqual(batch.derive_topic(title, lambda t: False), "milestone-specs-drafted-in-one")
+        taken = {"milestone-specs-drafted-in-one"}
+        self.assertEqual(batch.derive_topic(title, taken.__contains__), "milestone-specs-drafted-in-one-2")
+
+
+class MeasurementTests(unittest.TestCase):
+    def test_measurement_comment(self):
+        counts = {"evidence": 3, "assumed": 2, "asked": 1, "citations_rejected": 0}
+        self.assertEqual(batch.measurement_comment(SPEC, counts),
+                         "[gin batch] spec: evidence=3 assumed=2 asked=1 citations_rejected=0")
+
+    def test_report_sums_per_epic_stage_and_total(self):
+        m = batch.measurement_comment
+        by_epic = {
+            "a": [comment(m(SPEC, {"evidence": 2, "assumed": 1, "asked": 1, "citations_rejected": 0}), "t1"),
+                  comment("[gin batch] spec review: corrected=1 answers_changed=2", "t2"),
+                  comment(m(PLAN, {"evidence": 4, "assumed": 0, "asked": 0, "citations_rejected": 1}), "t3")],
+            "b": [comment(m(SPEC, {"evidence": 1, "assumed": 1, "asked": 0, "citations_rejected": 0}), "t1"),
+                  comment("unrelated", "t2")],
+        }
+        rep = batch.report(by_epic)
+        self.assertEqual(rep["epics"]["a"]["spec"]["evidence"], 2)
+        self.assertEqual(rep["epics"]["a"]["spec"]["corrected"], 1)
+        self.assertEqual(rep["epics"]["a"]["spec"]["runs"], 2)
+        self.assertEqual(rep["epics"]["a"]["plan"]["citations_rejected"], 1)
+        self.assertEqual(rep["epics"]["b"]["spec"]["evidence"], 1)
+        self.assertEqual(rep["stages"]["spec"]["evidence"], 3)
+        self.assertEqual(rep["stages"]["spec"]["answers_changed"], 2)
+        self.assertEqual(rep["stages"]["plan"]["evidence"], 4)
+        self.assertEqual(rep["total"]["evidence"], 7)
+        self.assertEqual(rep["total"]["assumed"], 2)
+        self.assertEqual(rep["total"]["runs"], 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

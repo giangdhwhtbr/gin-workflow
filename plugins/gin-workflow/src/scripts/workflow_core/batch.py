@@ -1,0 +1,234 @@
+"""Batch discuss and plan core: comment grammar, spec steps, holds, suggestion, topic, measurement.
+
+Pure functions over epic data the caller has already read. Nothing here runs a process,
+reads a file, or calls the tracker.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import re
+from typing import Any, Callable, Mapping, Sequence
+
+SPEC = "spec"
+PLAN = "plan"
+DRAFTING = "batch:drafting"
+TOO_LARGE = "batch:too-large"
+REJECTED = " (citation rejected)"
+
+DRAFT_STEPS = frozenset({"no_spec", "spec_redraft"})
+
+_COUNT_KEYS = ("evidence", "assumed", "asked", "citations_rejected", "corrected", "answers_changed")
+_QUESTION = re.compile(r"^\[gin question\] ([a-z]+)-(\d+): (.*)$", re.DOTALL)
+_ANSWER = re.compile(r"^\[gin answer\] ([a-z]+-\d+): (.*)$", re.DOTALL)
+_CORRECTION = re.compile(r"^\[gin correction\] ([a-z]+): (.*)$", re.DOTALL)
+_MEASURE = re.compile(r"^\[gin batch\] ([a-z]+)(?: (review))?: (.*)$", re.DOTALL)
+_PAIR = re.compile(r"(\w+)=(\d+)")
+
+
+@dataclass(frozen=True)
+class Question:
+    stage: str
+    n: int
+    text: str
+    options: tuple[str, ...]
+
+    @property
+    def key(self) -> str:
+        return f"{self.stage}-{self.n}"
+
+    @property
+    def rejected(self) -> bool:
+        return self.text.endswith(REJECTED)
+
+
+@dataclass(frozen=True)
+class EpicView:
+    id: str
+    title: str
+    status: str
+    priority: int
+    labels: frozenset[str]
+    in_active_milestone: bool
+    container: bool
+    blockers: tuple[str, ...]
+    comments: tuple[Mapping[str, Any], ...]
+    requirement_confirmed: bool
+    plan_approved: bool
+    orchestration_ready: bool
+    spec: str | None
+    spec_time: str | None
+    plan: str | None = None
+    plan_time: str | None = None
+    open_tqs: tuple[str, ...] = ()
+
+
+def _time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _ordered(comments: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    return sorted(comments, key=lambda c: _time(c["created_at"]))
+
+
+def parse_question(text: str) -> Question | None:
+    match = _QUESTION.match(text.strip())
+    if not match:
+        return None
+    stage, n, body = match.group(1), int(match.group(2)), match.group(3)
+    rejected = body.endswith(REJECTED)
+    if rejected:
+        body = body[: -len(REJECTED)]
+    parts = [part.strip() for part in body.split("|")]
+    question = parts[0] + (REJECTED if rejected else "")
+    return Question(stage, n, question, tuple(part for part in parts[1:] if part))
+
+
+def open_questions(comments: Sequence[Mapping[str, Any]], stage: str) -> list[Question]:
+    asked: dict[str, Question] = {}
+    for item in _ordered(comments):
+        text = item["text"]
+        question = parse_question(text)
+        if question and question.stage == stage:
+            asked[question.key] = question
+            continue
+        answer = _ANSWER.match(text.strip())
+        if answer:
+            asked.pop(answer.group(1), None)
+    return sorted(asked.values(), key=lambda q: q.n)
+
+
+def next_number(comments: Sequence[Mapping[str, Any]], stage: str) -> int:
+    numbers = [q.n for q in (parse_question(c["text"]) for c in comments) if q and q.stage == stage]
+    return max(numbers, default=0) + 1
+
+
+def answers(comments: Sequence[Mapping[str, Any]], stage: str) -> list[dict[str, str]]:
+    asked: dict[str, str] = {}
+    found: list[dict[str, str]] = []
+    for item in _ordered(comments):
+        text = item["text"].strip()
+        question = parse_question(text)
+        if question:
+            asked[question.key] = question.text
+            continue
+        answer = _ANSWER.match(text)
+        if answer and answer.group(1).startswith(f"{stage}-"):
+            key = answer.group(1)
+            found.append({"key": key, "question": asked.get(key, ""), "answer": answer.group(2)})
+    return found
+
+
+def corrections(comments: Sequence[Mapping[str, Any]], stage: str) -> list[str]:
+    found = []
+    for item in _ordered(comments):
+        match = _CORRECTION.match(item["text"].strip())
+        if match and match.group(1) == stage:
+            found.append(match.group(2))
+    return found
+
+
+def _newer_input(epic: EpicView, stage: str, since: str | None) -> bool:
+    """True when an answer or correction of the stage is newer than the draft."""
+    limit = _time(since) if since else None
+    for item in epic.comments:
+        text = item["text"].strip()
+        answer = _ANSWER.match(text)
+        correction = _CORRECTION.match(text)
+        mine = (answer and answer.group(1).startswith(f"{stage}-")) or (correction and correction.group(1) == stage)
+        if mine and (limit is None or _time(item["created_at"]) > limit):
+            return True
+    return False
+
+
+def spec_step(epic: EpicView) -> str:
+    if epic.requirement_confirmed:
+        return "confirmed"
+    if open_questions(epic.comments, SPEC):
+        return "spec_questions"
+    if _newer_input(epic, SPEC, epic.spec_time):
+        return "spec_redraft"
+    if epic.spec:
+        return "spec_review"
+    return "no_spec"
+
+
+def hold(epic: EpicView, stage: str) -> tuple[str, str] | None:
+    command = f"/gin:{'discuss' if stage == SPEC else 'plan'} {epic.id}"
+    if DRAFTING in epic.labels:
+        return ("held", f"held by another run; gin batch close --abandon {epic.id} if that run stopped")
+    if TOO_LARGE in epic.labels:
+        return ("too_large", command)
+    failures = 0
+    for item in _ordered(epic.comments):
+        text = item["text"].strip()
+        if text.startswith(f"[gin batch] {stage}: evidence="):
+            failures = 0
+        elif text.startswith(f"[gin batch] {stage}: failed "):
+            failures += 1
+    return ("failed_twice", command) if failures >= 2 else None
+
+
+def suggest(epics: Sequence[EpicView], stage: str, settled: Callable[[str], bool]) -> list[EpicView]:
+    if stage != SPEC:
+        raise ValueError(f"suggest supports only the {SPEC} stage")
+    chosen = [e for e in epics
+              if e.status in ("open", "in_progress") and not e.requirement_confirmed and not e.container
+              and all(settled(blocker) for blocker in e.blockers)]
+
+    def group(e: EpicView) -> int:
+        return 0 if e.in_active_milestone else 1 if "roadmap" in e.labels else 2
+
+    return sorted(chosen, key=lambda e: (group(e), e.priority, e.id))
+
+
+def refusal(epic: EpicView, stage: str) -> str | None:
+    if stage == SPEC and epic.requirement_confirmed:
+        return f"{epic.id}: spec confirmed; /gin:batch-plan {epic.id}"
+    if stage == PLAN and not epic.requirement_confirmed:
+        return f"{epic.id}: spec not confirmed; /gin:batch-discuss {epic.id}"
+    return None
+
+
+def derive_topic(title: str, taken: Callable[[str], bool]) -> str:
+    topic = "-".join(re.findall(r"[a-z0-9]+", title.lower())[:5])
+    candidate, n = topic, 1
+    while taken(candidate):
+        n += 1
+        candidate = f"{topic}-{n}"
+    return candidate
+
+
+def measurement_comment(stage: str, counts: Mapping[str, int]) -> str:
+    return (f"[gin batch] {stage}: evidence={counts['evidence']} assumed={counts['assumed']} "
+            f"asked={counts['asked']} citations_rejected={counts['citations_rejected']}")
+
+
+def _zero() -> dict[str, int]:
+    return {**{key: 0 for key in _COUNT_KEYS}, "runs": 0}
+
+
+def _add(target: dict[str, int], counts: Mapping[str, int]) -> None:
+    for key, value in counts.items():
+        target[key] += value
+    target["runs"] += 1
+
+
+def report(comments_by_epic: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, Any]:
+    epics: dict[str, dict[str, dict[str, int]]] = {}
+    stages: dict[str, dict[str, int]] = {}
+    total = _zero()
+    for epic_id, comments in comments_by_epic.items():
+        for item in comments:
+            match = _MEASURE.match(item["text"].strip())
+            if not match:
+                continue
+            stage, _, body = match.groups()
+            counts = {k: int(v) for k, v in _PAIR.findall(body) if k in _COUNT_KEYS}
+            if not counts:
+                continue
+            _add(epics.setdefault(epic_id, {}).setdefault(stage, _zero()), counts)
+            _add(stages.setdefault(stage, _zero()), counts)
+            _add(total, counts)
+    return {"epics": epics, "stages": stages, "total": total}
