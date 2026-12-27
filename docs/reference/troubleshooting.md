@@ -173,6 +173,13 @@ gin setup configure --set providers.task_tracking=beads --approve
 
 To keep Markdown tasks, set `providers.task_tracking=markdown` the same way.
 
+## `Workflow "gin:run-tracks" not found`
+
+Cause: Claude Code reads the workflows of a plugin when its process starts, and `/clear` keeps that process and its list. A session that started before the installed gin had `workflows/run-tracks.js` does not know the name.
+
+1. Run `/reload-plugins`, or restart Claude Code, to make the name known.
+2. Until then, `/gin:execute` and `/gin:schedule` copy `run-tracks.js` into `.agent-workflow/runtime/` and start it by path, so no action is needed.
+
 ## `gin <version> is older than this project needs`
 
 Cause: `.ginrc` in the project pins a gin version higher than the one installed, so every `gin` command that reads the project stops, `gin hooks run` included. The git commit and push hooks fail with it.
