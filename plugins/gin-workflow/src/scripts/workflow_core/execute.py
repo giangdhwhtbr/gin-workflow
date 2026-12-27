@@ -547,33 +547,101 @@ def _review_event(events: Sequence[WorkflowEvent], workflow_id: str, task_id: st
     return found
 
 
+def _marks(events: Sequence[WorkflowEvent], workflow_id: str, bead: str, listed: Sequence[str]) -> list[str]:
+    """The commits of other tracks: the head of each of their track reviews recorded before the latest review of this
+    track, since a track reviewed earlier made its commits before this track's run, and the commits `listed` in the
+    summary."""
+    heads: list[str] = []
+    before: list[str] = []
+    for event in events:
+        payload = event.payload or {}
+        if event.event_type != REVIEW_COMPLETED or payload.get("scope") != "track":
+            continue
+        if (event.task_id or payload.get("task_id")) != bead:
+            heads.append(str(payload.get("head") or ""))
+        elif event.workflow_id == workflow_id:
+            before = list(heads)
+    return [mark for mark in (*before, *listed) if mark]
+
+
+def _owns_worktree(root: Path, bead: str, path: Path) -> bool:
+    """Whether `path` is the track's own worktree, not one that other tracks share."""
+    try:
+        return worktrees._target(root, bead) == path.resolve()
+    except (ValueError, RuntimeError):
+        return False
+
+
+def _since(path: Path, base: str, head: str, marks: Sequence[str]) -> list[str] | str:
+    """The commits after `base` up to `head`, oldest first, as `<sha>`; or why git could not list them. A mark is a
+    commit of another track (its review head or a commit it listed) and starts the range after the latest one that
+    lies between `base` and `head`."""
+    for mark in marks:
+        if _is_ancestor(path, base, mark) and _is_ancestor(path, mark, head):
+            base = mark
+    listed = orchestrate._git(path, "log", "--reverse", "--format=%H %h", f"{base}..{head}")
+    if listed.returncode:
+        return f"cannot list the commits since {base[:7]}: {listed.stderr.strip()}"
+    return listed.stdout.splitlines()
+
+
+def _commits(path: Path, review: Mapping[str, Any], base: str | None, marks: Sequence[str],
+             listed: Sequence[str]) -> tuple[list[str], str | None]:
+    """The commits of the track, the listed ones first and then those since its start that the list leaves out; or
+    why they cannot be read."""
+    found = list(listed)
+    head, shown = str(review.get("head") or ""), None
+    if base and head:
+        # simplified: another track's commit that no review head, listed commit, or summary entry marks is taken as the
+        # track's own; the upgrade path is a commit trailer or a per-track branch
+        shown = _since(path, base, head, marks)
+        if isinstance(shown, str):
+            return found, shown
+        found += [short for full, short in map(str.split, shown) if not any(full.startswith(item) for item in listed)]
+    if not found:
+        return found, "no commit since its review base" + (f" {base[:7]}" if base else "")
+    return found, None
+
+
 def _refusal(path: Path, branch: str, commits: Sequence[str], review: Mapping[str, Any] | None,
-             docs_only: bool) -> str | None:
-    """Why an `approved` track may not close: a commit missing from its branch, or no approving review of them."""
-    if not commits:
-        return "no commit listed"
+             docs_only: bool, base: str | None = None, marks: Sequence[str] = (), own: bool = False
+             ) -> tuple[list[str], str | None]:
+    """The commits of an `approved` track, and why it may not close: a commit missing from its branch, no approving
+    review of them, or no commit at all since the track started. `base` is where the track started and `marks` are
+    the commits of other tracks; `own` is a worktree of the track alone, where a commit after the review is refused."""
     for commit in commits:
         if not _is_ancestor(path, commit, branch):
-            return f"commit {commit} is not on {branch}"
+            return list(commits), f"commit {commit} is not on {branch}"
     if review is None or review.get("spec") != "approved" or review.get("code") != "approved":
-        return "no approved review recorded"
+        return list(commits), "no approved review recorded"
     head = str(review.get("head") or "")
     for commit in commits:
         if not head or not _is_ancestor(path, commit, head):
-            return f"commit {commit} is newer than the approved review"
+            return list(commits), f"commit {commit} is newer than the approved review"
+    found, why = _commits(path, review, base, marks, commits)
+    if why:
+        return found, why
+    if head and not _is_ancestor(path, head, branch):
+        return found, f"commit {head[:7]} of the approved review is not on {branch}"
+    if own:
+        later = orchestrate._git(path, "log", "--reverse", "--format=%h", f"{head}..{branch}")
+        if later.returncode:
+            return found, f"cannot list the commits after the review: {later.stderr.strip()}"
+        if later.stdout.strip():
+            return found, f"commit {later.stdout.split()[0]} is newer than the approved review"
     if review.get("mode") == "self_check" and docs_only:
-        for commit in commits:
+        for commit in found:
             shown = orchestrate._git(path, "show", "--name-only", "--format=", commit)
             if shown.returncode or not all(is_docs(name) for name in shown.stdout.splitlines()):
-                return "self check recorded on a diff with non-docs files"
-    return None
+                return found, "self check recorded on a diff with non-docs files"
+    return found, None
 
 
-def _reason(entry: Mapping[str, Any], review: Mapping[str, Any]) -> str:
+def _reason(entry: Mapping[str, Any], review: Mapping[str, Any], commits: Sequence[str]) -> str:
     passed = [test["command"] for test in entry["tests"] if test.get("status") == "passed"]
     actor = "self_check" if review.get("mode") == "self_check" else review.get("actor")
     tests = f"tests {len(passed)} passed" + (f": {', '.join(passed)}" if passed else "")
-    return (f"commits {', '.join(entry['commits'])}; {tests}; spec approved, code approved; "
+    return (f"commits {', '.join(commits)}; {tests}; spec approved, code approved; "
             f"cycle {review.get('cycle')}; reviewer {actor}")
 
 
@@ -692,16 +760,19 @@ def _preflight(root: Path, workflow_id: str, results: Path
 
 def _handle(root: Path, workflow_id: str, epic: str, entry: Mapping[str, Any], track: Mapping[str, Any],
             events: Sequence[WorkflowEvent], comments: Sequence[Any], seen: set[str],
-            markdown: bool) -> tuple[str, str]:
+            markdown: bool, others: Sequence[str]) -> tuple[str, str]:
     """The action taken on one open track of the summary, and its detail."""
     bead, state = entry["id"], entry["state"]
     action, detail = "left_in_progress", ""
     if state == "approved":
         review = _review_event(events, workflow_id, bead)
         docs_only = (track.get("review") or {}).get("reason") == "docs_only"
-        why = _refusal(Path(track["worktree"]), str(track["branch"]), entry["commits"], review, docs_only)
+        path = Path(track["worktree"])
+        commits, why = _refusal(path, str(track["branch"]), entry["commits"], review, docs_only,
+                                _started_base(events, workflow_id, bead) or (track.get("review") or {}).get("base"),
+                                _marks(events, workflow_id, bead, others), _owns_worktree(root, bead, path))
         if why is None:
-            detail = _reason(entry, review or {})
+            detail = _reason(entry, review or {}, commits)
             why = _close_bead(root, bead, detail)
         action, detail = ("closed", detail) if why is None else ("refused", why)
     elif state == "needs_clarification":
@@ -757,8 +828,9 @@ def close(root: Path, workflow_id: str, results: Path) -> tuple[dict[str, Any], 
         if closed[entry["id"]]:
             action, detail = "already_closed", "the bead is already closed"
         else:
+            others = [commit for item in summary["tracks"] if item is not entry for commit in item["commits"]]
             action, detail = _handle(root, workflow_id, epic, entry, tracks[entry["id"]], events, comments, seen,
-                                     markdown)
+                                     markdown, others)
         out.append({"id": entry["id"], "state": entry["state"], "action": action, "detail": detail})
     refused = any(item["action"] == "refused" for item in out)
     opened = any(item["action"] == "closed" for item in out)
