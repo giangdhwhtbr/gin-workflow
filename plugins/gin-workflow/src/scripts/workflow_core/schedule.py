@@ -5,16 +5,16 @@ the queue; and write the `/goal` line. Nothing here runs a process or reads a fi
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Mapping, Sequence
 
-from . import execute
+from . import execute, team_beads, team_pending
 from .goal import HUMAN_GATE
 
 QUEUED = "schedule:queued"
 BLOCKED = "schedule:blocked"
 GROUPS = ("unattended", "needs_you", "waiting", "queued", "blocked")
 _OPEN = ("open", "in_progress")
-_NOT_AN_ITEM_LABELS = ("roadmap", "prep")
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,11 @@ class Snapshot:
     comments: Mapping[str, Sequence[Any]]
     runnable_beads: frozenset[str]
     member: str | None
+
+    @cached_property
+    def track_parents(self) -> frozenset[str]:
+        """The parents that have a track among their children, open or closed."""
+        return frozenset(str(row["parent"]) for row in self.beads.values() if row.get("parent") and _is_track(row))
 
 
 @dataclass(frozen=True)
@@ -86,20 +91,83 @@ def _other_member(snapshot: Snapshot, row: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _open_blockers(snapshot: Snapshot, row: Mapping[str, Any]) -> list[str]:
-    return [dep for dep in execute._blocks(row) if dep in snapshot.beads and snapshot.beads[dep].get("status") != "closed"]
+def _depends_on(snapshot: Snapshot, bead: str) -> list[str]:
+    """The blockers of a bead and, for a child that is not an epic, those of its parent."""
+    row = snapshot.beads[bead]
+    found = list(execute._blocks(row))
+    parent = str(row.get("parent") or "")
+    if not _is_epic(row) and parent in snapshot.beads:
+        found += [dep for dep in execute._blocks(snapshot.beads[parent]) if dep not in found]
+    return found
+
+
+def _open_blockers(snapshot: Snapshot, bead: str) -> list[str]:
+    return [dep for dep in _depends_on(snapshot, bead)
+            if dep in snapshot.beads and snapshot.beads[dep].get("status") != "closed"]
 
 
 def _unanswered(snapshot: Snapshot, bead: str) -> bool:
     return execute._thread(snapshot.comments.get(bead, ()), bead)[1] is not None
 
 
-def _is_item(row: Mapping[str, Any]) -> bool:
-    """An epic, or a standalone bead: a described bead that is not an epic, a roadmap or prep bead, or a child."""
-    if _is_epic(row):
-        return True
-    return (not any(label in _NOT_AN_ITEM_LABELS for label in _labels(row)) and not row.get("parent")
-            and bool(row.get("description") or row.get("acceptance_criteria")))
+def _is_track(row: Mapping[str, Any]) -> bool:
+    return any(label.startswith(("track:", "lane:")) for label in _labels(row)) \
+        or team_pending.track_lane(str(row.get("description") or "")) is not None
+
+
+def _recorded_gates(snapshot: Snapshot, epic: str) -> tuple[bool, bool, bool]:
+    """Requirement confirmed, plan approved, orchestration ready: in the event log or the `gates` metadata."""
+    gates = _gates(snapshot, epic)
+    shared = team_beads.gates_of(snapshot.beads[epic]) if epic in snapshot.beads else {}
+    return (gates.requirement_confirmed or "requirement_confirmed" in shared,
+            gates.plan_approved or "plan_approved" in shared,
+            gates.orchestration_ready or "orchestration_ready" in shared)
+
+
+def _is_container(snapshot: Snapshot, epic: str) -> bool:
+    """An epic that only groups beads: no roadmap, `kind:` or `workflow:` label, no recorded gate, no track child."""
+    row = snapshot.beads.get(epic)
+    if row is None or not _is_epic(row):
+        return False
+    labels = _labels(row)
+    return "roadmap" not in labels and not any(label.startswith(("kind:", "workflow:")) for label in labels) \
+        and not any(_recorded_gates(snapshot, epic)) and epic not in snapshot.track_parents
+
+
+_GATE_STEPS = ("/gin:discuss {epic}", "/gin:plan", "/gin:orchestrate")
+
+
+def _not_an_item(snapshot: Snapshot, bead: str) -> str | None:
+    """Why a bead that is not an epic is no item of the schedule; None when it is one."""
+    row = snapshot.beads[bead]
+    labels = _labels(row)
+    for label in ("prep", "roadmap"):
+        if label in labels:
+            return f"labelled {label}"
+    parent = str(row.get("parent") or "")
+    if parent:
+        epic = snapshot.beads.get(parent)
+        if epic is None or not _is_epic(epic):
+            return f"child of {parent}, which is not an epic"
+        if not _is_container(snapshot, parent):
+            if epic.get("status") == "closed":
+                return f"child of {parent}, which is closed; run /gin:execute {bead}"
+            recorded = _recorded_gates(snapshot, parent)
+            if recorded[2] or parent in snapshot.track_parents:
+                if _is_track(row):
+                    return f"child of {parent}: queue the epic"
+                return f"child of {parent}, but not in its plan; run /gin:execute {bead}"
+            for done, step in zip(recorded, _GATE_STEPS):
+                if not done:
+                    return f"child of {parent}, which needs {step.format(epic=parent)}"
+    if not (row.get("description") or row.get("acceptance_criteria")):
+        return "has no description or acceptance criteria"
+    return None
+
+
+def _is_item(snapshot: Snapshot, bead: str) -> bool:
+    """An epic, or a standalone bead: see `_not_an_item`."""
+    return _is_epic(snapshot.beads[bead]) or _not_an_item(snapshot, bead) is None
 
 
 def _runnable(snapshot: Snapshot, bead: str) -> bool:
@@ -121,6 +189,11 @@ def _item(snapshot: Snapshot, bead: str, reason: str, next_step: str | None = No
 
 
 def _epic_group(snapshot: Snapshot, bead: str) -> tuple[str, str, str | None]:
+    if _is_container(snapshot, bead):
+        open_children = sum(1 for row in snapshot.beads.values() if row.get("parent") == bead
+                            and row.get("status") in _OPEN and "prep" not in _labels(row))
+        if open_children:
+            return "waiting", f"groups {open_children} open bead(s): queue them, not the epic", None
     gates = _gates(snapshot, bead)
     labelled = "roadmap" in _labels(snapshot.beads[bead])
     if labelled or gates.workflow_id is not None or gates.requirement_confirmed or gates.plan_approved \
@@ -158,7 +231,7 @@ def _bead_group(snapshot: Snapshot, bead: str) -> tuple[str, str, str | None]:
         return "needs_you", "human_gate", f"/gin:execute {bead}"
     if bead in snapshot.runnable_beads:
         return "unattended", "ready", None
-    blockers = _open_blockers(snapshot, snapshot.beads[bead])
+    blockers = _open_blockers(snapshot, bead)
     return "waiting", f"waits on {', '.join(blockers)}" if blockers else "not ready", None
 
 
@@ -170,7 +243,7 @@ def classify(snapshot: Snapshot) -> dict[str, list[Item]]:
     """Each open item in exactly one group; an item held by another member is in none."""
     groups: dict[str, list[Item]] = {name: [] for name in GROUPS}
     for bead, row in snapshot.beads.items():
-        if row.get("status") not in _OPEN or not _is_item(row) or _other_member(snapshot, row):
+        if row.get("status") not in _OPEN or not _is_item(snapshot, bead) or _other_member(snapshot, row):
             continue
         labels = _labels(row)
         if BLOCKED in labels:
@@ -196,7 +269,7 @@ def check_add(snapshot: Snapshot, ids: Sequence[str]) -> tuple[list[str], dict[s
         elif other := _other_member(snapshot, row):
             refused[bead] = f"assigned to {other}"
         elif bead not in placed:
-            refused[bead] = "closed" if row.get("status") not in _OPEN else "not an item the schedule can run"
+            refused[bead] = "closed" if row.get("status") not in _OPEN else str(_not_an_item(snapshot, bead))
         elif (name := placed[bead][0]) == "unattended" or (name == "blocked" and _runnable(snapshot, bead)):
             accepted.append(bead)
         elif name == "blocked":
@@ -221,7 +294,7 @@ def _stale_reason(snapshot: Snapshot, bead: str) -> str | None:
     if HUMAN_GATE in _labels(row):
         return "given human-gate"
     if not _is_epic(row):
-        return None
+        return _not_an_item(snapshot, bead)
     if not _gates(snapshot, bead).orchestration_ready:
         return "no orchestration_ready"
     selection = snapshot.selections.get(bead)
@@ -234,10 +307,6 @@ def _stale_reason(snapshot: Snapshot, bead: str) -> str | None:
             if entry["reason"] != "open_dependency":
                 return f"track {entry['id']}: {entry['reason']}"
     return None
-
-
-def _depends_on(snapshot: Snapshot, bead: str) -> list[str]:
-    return execute._blocks(snapshot.beads[bead])
 
 
 def show(snapshot: Snapshot) -> Show:

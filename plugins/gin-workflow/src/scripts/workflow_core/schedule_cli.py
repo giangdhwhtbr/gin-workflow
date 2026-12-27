@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 from pathlib import Path
 import sys
@@ -85,8 +86,18 @@ def snapshot(root: Path, detailed: Callable[[Mapping[str, Any]], bool] = lambda 
         raise ScheduleError(str(error)) from error
     gates: dict[str, schedule.Gates] = {}
     selections: dict[str, execute.Selection] = {}
-    items = {bead: row for bead, row in beads.items()
-             if row.get("status") in ("open", "in_progress") and schedule._is_item(row) and detailed(row)}
+    open_rows = {bead: row for bead, row in beads.items() if row.get("status") in ("open", "in_progress")}
+    wanted = {bead for bead, row in open_rows.items() if row.get("issue_type") == "epic" and detailed(row)}
+    wanted |= {str(row["parent"]) for row in open_rows.values()
+               if row.get("issue_type") != "epic" and str(row.get("parent") or "") in beads}
+    for bead in wanted:
+        workflow_id = _workflow_id(events, bead)
+        state = lifecycle_cli._process_gate_state(events, workflow_id)
+        has_event = any(event.workflow_id == workflow_id for event in events)
+        gates[bead] = schedule.Gates(workflow_id if has_event else None, bool(state["requirement_confirmed"]),
+                                     bool(state["plan_approved"]), bool(state["orchestration_ready"]))
+    shot = schedule.Snapshot(beads, gates, {}, {}, frozenset(), None)
+    items = {bead: row for bead, row in open_rows.items() if schedule._is_item(shot, bead) and detailed(row)}
     standalone = [row for row in items.values() if row.get("issue_type") != "epic"]
     comments = _comments(root, standalone)
     ready = tasks.query(root, ["ready", "--limit", "0"]) if standalone else []
@@ -95,21 +106,18 @@ def snapshot(root: Path, detailed: Callable[[Mapping[str, Any]], bool] = lambda 
     status: dict[str, Any] = {bead: row.get("status") for bead, row in beads.items()}
     for bead, row in items.items():
         if row.get("issue_type") == "epic":
-            workflow_id = _workflow_id(events, bead)
-            state = lifecycle_cli._process_gate_state(events, workflow_id)
-            has_event = any(event.workflow_id == workflow_id for event in events)
-            gates[bead] = schedule.Gates(workflow_id if has_event else None, bool(state["requirement_confirmed"]),
-                                         bool(state["plan_approved"]), bool(state["orchestration_ready"]))
-            if state["orchestration_ready"]:
+            if gates[bead].orchestration_ready:
+                workflow_id = _workflow_id(events, bead)
                 try:
                     selections[bead] = execute.selection(root, workflow_id)
                 except execute.PrepareError as error:
                     selections[bead] = execute.Selection(workflow_id, bead, (), (), (), None, None,
                                                          str(error))
         elif row.get("status") == "in_progress" and all(
-                orchestrate._blocker_closed(root, dep, status) for dep in execute._blocks(row)):
+                orchestrate._blocker_closed(root, dep, status) for dep in schedule._depends_on(shot, bead)):
             runnable.add(bead)
-    return schedule.Snapshot(beads, gates, selections, comments, frozenset(runnable), _member(root))
+    return dataclasses.replace(shot, selections=selections, comments=comments, runnable_beads=frozenset(runnable),
+                               member=_member(root))
 
 
 def _line(item: schedule.Item) -> str:

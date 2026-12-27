@@ -190,6 +190,81 @@ class OnBeads(unittest.TestCase):
         self.assertEqual(self.reads("block", bead, "--cause", "x")[0], [beads])
         self.assertEqual(self.reads("remove", bead)[0], [beads])
 
+    def create(self, title: str, *flags: str) -> str:
+        made = orchestrate._tracker(self.root, ["create", title, "-d", "Do the thing.", *flags])
+        return (made[0] if isinstance(made, list) else made)["id"]
+
+    def container(self, count: int = 2) -> tuple[str, list[str]]:
+        epic = self.create("Group", "-t", "epic")
+        return epic, [self.create(f"Child {n}", "-t", "task", "--parent", epic) for n in range(count)]
+
+    def gin(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli_main([*argv, "--repository", str(self.root)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_children_of_a_container_are_listed_queued_and_named_in_the_goal(self):
+        epic, children = self.container()
+        groups = json.loads(run(self.root, "list", "--format", "json")[1])
+        self.assertTrue(set(children) <= {item["id"] for item in groups["unattended"]})
+        waiting = {item["id"]: item["reason"] for item in groups["waiting"]}
+        self.assertEqual("groups 2 open bead(s): queue them, not the epic", waiting[epic])
+        code, out, _ = run(self.root, "add", *children)
+        self.assertEqual((code, out), (0, "".join(f"queued {child}\n" for child in children)))
+        order = [item["id"] for item in json.loads(run(self.root, "show", "--format", "json")[1])["order"]]
+        self.assertEqual(sorted(children), sorted(order))
+        goal = run(self.root, "goal")[1]
+        for child in children:
+            self.assertIn(f"`{child}` ({child})", goal)
+
+    def test_a_container_still_waits_after_gin_state(self):
+        epic, _ = self.container()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "schedule-session"}):
+            self.assertEqual(0, self.gin("state", "--workflow-id", epic)[0])
+        events = WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").read_all()
+        self.assertTrue([e for e in events if e.event_type == "session.bound" and e.workflow_id == epic])
+        waiting = {item["id"]: item["reason"] for item in json.loads(run(self.root, "list", "--format", "json")[1])["waiting"]}
+        self.assertEqual("groups 2 open bead(s): queue them, not the epic", waiting[epic])
+
+    def test_add_refuses_a_track_and_a_bug_of_an_orchestrated_epic(self):
+        ready = self.standalone("Ready bead")
+        rows = orchestrate._tracker(self.root, ["list", "--all", "--limit", "0"])
+        track = next(row["id"] for row in rows if row.get("parent") == self.epic)
+        bug = self.create("Bug", "-t", "bug", "--parent", self.epic)
+        code, out, _ = run(self.root, "add", track, bug, ready)
+        self.assertEqual(code, 1)
+        self.assertIn(f"refused {track}: child of {self.epic}: queue the epic", out)
+        self.assertIn(f"refused {bug}: child of {self.epic}, but not in its plan; run /gin:execute {bug}", out)
+        self.assertIn(f"queued {ready}", out)
+        self.assertIn(schedule_cli.schedule.QUEUED, labels(self.root)[ready][0])
+
+    def test_a_queued_child_is_stale_after_its_epic_gets_a_spec(self):
+        epic, children = self.container(1)
+        self.assertEqual(0, run(self.root, "add", children[0])[0])
+        self.assertEqual(0, self.gin("record", "requirement-confirmed", "--evidence", SPEC_PATH, "--workflow-id",
+                                     epic, "--actor", "t@t")[0])
+        code, _, err = run(self.root, "show")
+        self.assertEqual(code, 0)
+        self.assertIn(f"warning: {children[0]} no longer qualifies: child of {epic}, which needs /gin:plan", err)
+
+    def test_a_child_of_a_blocked_container_waits(self):
+        epic, children = self.container(1)
+        blocker = self.standalone("Blocker")
+        orchestrate._tracker(self.root, ["dep", "add", epic, blocker])
+        waiting = {item["id"]: item["reason"]
+                   for item in json.loads(run(self.root, "list", "--format", "json")[1])["waiting"]}
+        self.assertIn(blocker, waiting[children[0]])
+        orchestrate._tracker(self.root, ["update", children[0], "--status", "in_progress"])
+        waiting = {item["id"]: item["reason"]
+                   for item in json.loads(run(self.root, "list", "--format", "json")[1])["waiting"]}
+        self.assertIn(blocker, waiting[children[0]])
+
+    def test_tracker_reads_do_not_grow_with_the_parents(self):
+        one = self.reads("add", *self.container()[1])[0]  # two children of one container
+        two = self.reads("add", self.container(1)[1][0], self.container(1)[1][0])[0]  # one of each of two containers
+        self.assertEqual(one, two)
+
     def test_a_queued_epic_is_shown_with_its_tracks(self):
         self.assertEqual(run(self.root, "add", self.epic)[0], 0)
         code, out, _ = run(self.root, "show", "--format", "json")

@@ -43,7 +43,7 @@ Comments considered: 1, latest 2026-12-07T10:16:57Z
 
 ### Items and selection
 
-An item is an epic or a standalone bead of the current repository. A standalone bead is open or `in_progress`, not an epic, not labelled `roadmap` or `prep`, has no parent, and has a description or acceptance criteria.
+An item is an epic or a standalone bead of the current repository. A standalone bead is open or `in_progress`, not an epic, not labelled `roadmap` or `prep`, has no parent, and has a description or acceptance criteria. `2026-12-26-schedule-container-children-design.md` replaces the rule that it has no parent.
 
 An epic's **runnable tracks** are the tracks the read-only selection of `prepare` would select: open tracks whose blockers are all closed, plus `in_progress` tracks it resumes, leaving out tracks labelled `human-gate` or depending on one, tracks with an unanswered `[gin question]`, tracks at the review cycle cap, tracks held by `execute.held`, and in team mode tracks outside the member's lane or waiting on another lane. A standalone bead is **runnable** when every blocking dependency is closed by the rule of `gin task ready` (`external:` dependencies included) and it has no `[gin question] <bead>:` comment newer than its last `[gin answer] <bead>:` comment.
 

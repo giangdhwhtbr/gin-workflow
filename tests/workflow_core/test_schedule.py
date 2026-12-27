@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 from workflow_core import execute, schedule
@@ -12,10 +13,10 @@ ANSWER = '[gin answer] {0}: ...'
 
 
 def row(name, *, epic=False, status="open", labels=(), blocks=(), priority=2, description="work", parent=None,
-        assignee=None):
+        assignee=None, metadata=None):
     return {"id": name, "title": name.upper(), "status": status, "issue_type": "epic" if epic else "task",
             "labels": list(labels), "priority": priority, "description": description, "parent": parent,
-            "assignee": assignee,
+            "assignee": assignee, **({"metadata": metadata} if metadata is not None else {}),
             "dependencies": [{"depends_on_id": dep, "type": "blocks"} for dep in blocks]}
 
 
@@ -110,6 +111,92 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual([], groups["queued"])
 
 
+def child(name="c", parent="e", **kwargs):
+    return row(name, parent=parent, **kwargs)
+
+
+def groups_of(shot, name):
+    return [group for group, items in schedule.classify(shot).items() if name in ids(items)]
+
+
+class ContainerTests(unittest.TestCase):
+    def test_child_of_a_container_is_unattended(self):
+        for status in ("open", "closed"):
+            with self.subTest(status=status):
+                shot = snap([row("e", epic=True, status=status), child()], runnable={"c"})
+                self.assertEqual(["unattended"], groups_of(shot, "c"))
+
+    def test_each_container_condition_alone_ends_it(self):
+        cases = {"roadmap": dict(labels=("roadmap",)), "kind": dict(labels=("kind:capability",)),
+                 "workflow": dict(labels=("workflow:x",))}
+        for gate in ("requirement_confirmed", "plan_approved", "orchestration_ready"):
+            cases[f"meta {gate}"] = dict(metadata={"gates": {gate: {"actor": "a"}}})
+            cases[f"json {gate}"] = dict(metadata={"gates": json.dumps({gate: {"actor": "a"}})})
+        for index, args in enumerate(((True, False, False), (False, True, False), (False, False, True))):
+            cases[f"log {index}"] = dict(gates={"e": Gates("wf", *args)})
+        for status in ("open", "closed"):
+            cases[f"track label {status}"] = dict(sibling=row("s", parent="e", status=status, labels=("track:1",)))
+            cases[f"lane label {status}"] = dict(sibling=row("s", parent="e", status=status, labels=("lane:be",)))
+            cases[f"plan line {status}"] = dict(sibling=row("s", parent="e", status=status,
+                                                            description="Plan: p.md, Track 1"))
+        for name, case in cases.items():
+            with self.subTest(name):
+                epic = row("e", epic=True, labels=case.get("labels", ()), metadata=case.get("metadata"))
+                rows = [epic, child()] + ([case["sibling"]] if "sibling" in case else [])
+                shot = snap(rows, gates=case.get("gates"), runnable={"c"})
+                self.assertEqual([], groups_of(shot, "c"))
+
+    def test_other_events_do_not_end_a_container(self):
+        shot = snap([row("e", epic=True), child()], gates={"e": Gates("e", False, False, False)}, runnable={"c"})
+        self.assertEqual(["unattended"], groups_of(shot, "c"))
+
+    def test_a_container_waits_and_counts_its_open_children(self):
+        rows = [row("e", epic=True), child("a"), child("b", status="in_progress"), child("d", status="closed"),
+                child("p", labels=("prep",))]
+        shot = snap(rows, gates={"e": Gates("e", False, False, False)})
+        waiting = {item.id: item for item in schedule.classify(shot)["waiting"]}
+        reason = "groups 2 open bead(s): queue them, not the epic"
+        self.assertEqual((reason, None), (waiting["e"].reason, waiting["e"].next))
+        self.assertEqual({"e": reason}, {k: v for k, v in schedule.check_add(shot, ["e"])[1].items()})
+
+    def test_a_container_without_an_open_child_is_placed_as_before(self):
+        shot = snap([row("e", epic=True), child(status="closed")])
+        waiting = {item.id: item for item in schedule.classify(shot)["waiting"]}
+        self.assertEqual("no spec and no workflow yet", waiting["e"].reason)
+
+    def test_a_child_follows_the_rules_of_a_standalone_bead(self):
+        rows = [row("e", epic=True), child("hg", labels=("human-gate",)), child("q", labels=(QUEUED,)),
+                child("b", labels=(BLOCKED,)), child("ask"), child("mine", assignee="other@x"), child("free")]
+        comments = {"ask": [{"text": "[gin question] ask: which?"}]}
+        shot = snap(rows, comments=comments, runnable={"hg", "ask", "free", "mine"}, member="me@x")
+        self.assertEqual(["needs_you"], groups_of(shot, "hg"))
+        self.assertEqual(["needs_you"], groups_of(shot, "ask"))
+        self.assertEqual(["queued"], groups_of(shot, "q"))
+        self.assertEqual(["blocked"], groups_of(shot, "b"))
+        self.assertEqual([], groups_of(shot, "mine"))
+        self.assertEqual(["unattended"], groups_of(shot, "free"))
+
+    def test_a_child_waits_on_the_blocker_of_its_parent(self):
+        shot = snap([row("e", epic=True, blocks=("x",)), row("x"), child()])
+        waiting = {item.id: item for item in schedule.classify(shot)["waiting"]}
+        self.assertIn("x", waiting["c"].reason)
+
+    def test_show_orders_a_child_after_the_blocker_of_its_parent(self):
+        rows = [row("e", epic=True, blocks=("x",)), row("x", labels=(QUEUED,)), child(labels=(QUEUED,))]
+        self.assertEqual(["x", "c"], ids(schedule.show(snap(rows)).order))
+        rows[1] = row("x")
+        shown = schedule.show(snap(rows))
+        self.assertEqual(([], ["c"]), (ids(shown.order), ids(shown.waiting)))
+
+    def test_a_queued_child_of_a_former_container_is_stale(self):
+        shot = snap([row("e", epic=True), child(labels=(QUEUED,))], gates={"e": Gates("e", True, False, False)})
+        shown = schedule.show(shot)
+        self.assertEqual(["c"], ids(shown.stale))
+        self.assertEqual("child of e, which needs /gin:plan", shown.stale[0].reason)
+        self.assertNotIn("(c)", schedule.goal_line(shot, shown).split("No goal")[0])
+        self.assertEqual([], shown.order)
+
+
 class AddTests(unittest.TestCase):
     def test_add_refuses_an_epic_without_runnable_track_and_accepts_the_rest(self):
         accepted, refused = schedule.check_add(fixture(), ["ready", "gate", "bead", "waits", "nope", "q"])
@@ -140,6 +227,34 @@ class AddTests(unittest.TestCase):
         back = snap(rows, comments={"a": answered}, runnable={"a"}, gates=gates,
                     selections={"e": sel("e", open=("t",), tracks=("t",))})
         self.assertEqual(["a", "e"], schedule.check_add(back, ["a", "e"])[0])
+
+    def test_add_names_the_reason_of_each_bead_that_is_not_an_item(self):
+        orchestrated = {"e": Gates("e", True, True, True)}
+        cases = [
+            ("labelled prep", [row("b", labels=("prep",))], None),
+            ("labelled roadmap", [row("b", labels=("roadmap",))], None),
+            ("child of t, which is not an epic", [row("t"), child("b", "t")], None),
+            ("child of gone, which is not an epic", [child("b", "gone")], None),
+            ("child of e, which is closed; run /gin:execute b",
+             [row("e", epic=True, status="closed", labels=("kind:capability",)), child("b")], None),
+            ("child of e: queue the epic", [row("e", epic=True), child("b", labels=("track:1",))], orchestrated),
+            ("child of e, but not in its plan; run /gin:execute b", [row("e", epic=True), child("b")], orchestrated),
+            ("child of e, which needs /gin:discuss e", [row("e", epic=True, labels=("kind:x",)), child("b")], None),
+            ("child of e, which needs /gin:plan", [row("e", epic=True, labels=("kind:x",)), child("b")],
+             {"e": Gates("e", True, False, False)}),
+            ("child of e, which needs /gin:orchestrate", [row("e", epic=True, labels=("kind:x",)), child("b")],
+             {"e": Gates("e", True, True, False)}),
+            ("has no description or acceptance criteria", [row("b", description="")], None),
+        ]
+        for reason, rows, gates in cases:
+            with self.subTest(reason):
+                self.assertEqual({"b": reason}, schedule.check_add(snap(rows, gates=gates, runnable={"b"}), ["b"])[1])
+
+    def test_the_first_reason_wins(self):
+        rows = [row("e", epic=True), child("p", labels=("prep",))]
+        self.assertEqual("labelled prep", schedule.check_add(snap(rows, gates={"e": READY}), ["p"])[1]["p"])
+        rows = [row("e", epic=True, status="closed", labels=("workflow:w",)), child("n", description="")]
+        self.assertEqual("child of e, which is closed; run /gin:execute n", schedule.check_add(snap(rows), ["n"])[1]["n"])
 
 
 class ShowTests(unittest.TestCase):
