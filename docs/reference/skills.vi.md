@@ -25,6 +25,7 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `progress` | Báo cáo trạng thái task, blocker, waiver đang mở và công việc sẵn sàng kế tiếp mà không thay đổi gì; với milestone, nó liệt kê các epic bằng `task list --parent <milestone-id>` |
 | `schedule` | Xếp hàng công việc đang mở mà agent tự hoàn thành được và chạy chúng không cần người ngay trong session trên Claude Code, kèm một `/goal` in ra để tiếp tục ([lệnh](cli.md#gin-schedule)) |
 | `batch-discuss` | Soạn spec cho nhiều epic trong một lần chạy, hỏi các câu còn mở trong một danh sách, và ghi `requirement_confirmed` cho các epic bạn duyệt; cần Beads, layout legacy và không dùng team mode ([lệnh](cli.md#gin-batch)) |
+| `batch-plan` | Soạn plan cho nhiều epic đã có spec được xác nhận trong một lần chạy, hỏi các câu còn mở trong một danh sách, ghi `plan_approved` cho các plan bạn duyệt và orchestrate từng plan; cùng điều kiện như `batch-discuss` ([lệnh](cli.md#gin-batch)) |
 | `setup` | Cấu hình repository lần đầu và bảo trì setup khi được yêu cầu |
 
 ## gin: các skill hỗ trợ { #gin-supporting-skills }

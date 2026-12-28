@@ -132,6 +132,12 @@ The gate stays with you. `requirement_confirmed` is recorded for each approved e
 
 `gin batch report` sums what each run measured: the points in each class, the rejected citations, and the corrections and answers you changed in review. Commands, steps, and output: [`gin batch`](../reference/cli.md#gin-batch).
 
+### Batch plan
+
+`/gin:batch-plan` does the same for the plans of epics whose spec is confirmed. An epic whose dependency is still open waits and cannot be chosen. Each plan is drafted in the epic's worktree, and the open technical questions of the spec are asked in the same list; your answer is written as a `Decision:` line under the question in the spec.
+
+For each plan you approve, the run records `plan_approved` with you as the actor, then runs `gin orchestrate` from the epic's worktree. The track beads and the route manifest land in the main checkout, so `/gin:schedule` and `/gin:execute` find them there. A scheduled run reuses the epic's worktree instead of checking out the branch again. Steps: [`gin batch`](../reference/cli.md#gin-batch).
+
 ## The quick path
 
 `/quick` is for a small, low-risk change: no spec, plan, beads, or gates. `gin quick-check --changed-files N --modules M` decides:
