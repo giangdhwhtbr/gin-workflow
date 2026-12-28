@@ -578,7 +578,7 @@ gin batch close --abandon ID... [--repository PATH]
 gin batch report [--json] [ID...] [--repository PATH]
 ```
 
-`prepare` gives the step of each epic in one batch discuss run, and the input of the `batch-draft` workflow for each epic to draft.
+`prepare` gives the step of each epic in one batch run, and the input of the `batch-draft` workflow for each epic to draft.
 It reads the epics, their comments and labels, the event log, and the branches of the main checkout.
 It writes no state file.
 
@@ -586,7 +586,6 @@ It first runs these checks, in this order, and stops at the first that fails:
 
 | Case | Message | Exit |
 |---|---|---|
-| `--stage plan` | `error: --stage plan comes with part 2` | 2 |
 | `artifacts.layout` is not `legacy` | `error: batch discuss supports the legacy layout only` | 1 |
 | The task backend is not Beads | `error: batch discuss needs Beads` | 1 |
 | Team mode is on | `error: batch discuss in team mode comes with part 2` | 1 |
@@ -666,17 +665,17 @@ Neither error writes a label or a worktree.
 
 | Key | Value |
 |---|---|
-| `stage` | `spec` |
-| `results_file` | `.agent-workflow/runtime/batch/spec.results.json`, relative to the main checkout |
+| `stage` | `spec` or `plan` |
+| `results_file` | `.agent-workflow/runtime/batch/<stage>.results.json`, relative to the main checkout |
 | `in_session` | why the drafts run in the session, else `null`: the main harness is not `claude`, or Claude Code workflows are disabled as [`gin execute`](#gin-execute) describes |
-| `rules` | `drafter` and `checker`, the texts of `templates/batch/spec-drafter.md` and `templates/batch/checker.md` of the plugin |
+| `rules` | `drafter` and `checker`, the texts of `templates/batch/spec-drafter.md` (`plan-drafter.md` for the plan stage) and `templates/batch/checker.md` of the plugin |
 | `draft` | the epics to draft |
 | `pending` | each epic with `epic`, `title`, `step`, `branch`, `worktree`, `file`, and `questions`, each with `key`, `text`, `options`, and `rejected` |
 | `skipped` | each epic with `epic`, `reason`, and `next` |
 | `failed` | each epic with `epic` and `cause` |
 | `warnings` | a list of strings |
 
-Each `draft` item holds these keys:
+Each `draft` item of the spec stage holds these keys:
 
 | Key | Value |
 |---|---|
@@ -701,8 +700,8 @@ Without `--json`, it prints one line per epic.
 That line is `<epic>: <step>` for `draft` and `pending`, `<epic>: <reason>; <next>` for `skipped`, and `<epic>: failed <cause>` for `failed`.
 
 Exit codes: 0 ok, also when epics are skipped or failed.
-It exits 1 for a failed check other than `--stage plan`, the lock, or a failed read of the tracker, event log, branches, roadmap, rule texts, or templates.
-It exits 2 for a usage error, `--stage plan`, a `--skills` error, or an invalid configuration.
+It exits 1 for a failed check, the lock, or a failed read of the tracker, event log, branches, roadmap, rule texts, or templates.
+It exits 2 for a usage error, a `--skills` error, or an invalid configuration.
 
 ### Closing a run
 
@@ -746,6 +745,62 @@ Otherwise it prints the review table, a row per epic at `spec_review`:
 Epics that failed or are too large are printed last, as `<epic>: failed <cause>` and `<epic>: too large, split`.
 With `--json`, `close` prints `stage`, `view` (`questions` or `review`), `questions` (`epic`, `key`, `text`, `options`, `rejected`), `review` (`epic`, `step`, `file`, `summary`, `assumptions`, `citations`), `failed` (`epic`, `cause`), and `too_large` (epic ids).
 
+### Stage plan
+
+`--stage plan` drafts the plans of epics with a confirmed spec.
+The checks and the lock are the same as for `--stage spec`, and so are the `held by another run`, `too_large`, and `failed_twice` skips, with `[gin batch] plan:` comments and `/gin:plan <id>` as the next step.
+An epic without `requirement_confirmed` is skipped with `spec not confirmed` and the next step `/gin:batch-discuss <id>`.
+
+The plan of an epic is a `.planning/plans/<date>-<topic>.md` file with the line `Epic: <id>`, found the same way as the spec.
+The topic is the one of the spec, and the worktree and branch are the same.
+An epic without a spec fails with `no spec names <id>`.
+The open technical questions are the `- TQ-<n>:` lines of the spec that have no `Decision:` line, read from the epic's worktree when it holds the spec.
+
+The step of an epic is the first row that applies:
+
+| Step | When |
+|---|---|
+| `orchestrated` | `orchestration_ready` is recorded |
+| `orchestrate_pending` | `plan_approved` is recorded |
+| `plan_questions` | a `[gin question] plan-<n>:` comment has no answer, or an open technical question exists |
+| `plan_redraft` | a `[gin answer] plan-<n>:` or `[gin correction] plan:` comment is newer than the draft time of the plan |
+| `plan_review` | a plan names the epic |
+| `plan_draft` | every dependency is closed |
+| `plan_waiting` | a dependency is not closed |
+
+`plan_draft` and `plan_redraft` go to `draft`.
+`plan_questions`, `plan_review`, and `orchestrate_pending` go to `pending`, and the open technical questions are listed in `questions` with the key `TQ-<n>` and no options.
+`orchestrated` and `plan_waiting` go to `skipped`: the reasons are `plan orchestrated` (next `/gin:execute <id>`) and `waiting on <ids>` (next `/gin:batch-plan <id>`).
+
+`--suggest` lists each epic that is `open` or `in_progress`, has `requirement_confirmed`, and has no `orchestration_ready`, at any step.
+The order is the one of the spec stage.
+With `--json`, each item also has `waiting_on`, the open dependencies, and `selectable`, which is `false` at `plan_waiting`.
+
+A draft item differs from the spec stage:
+
+| Key | Value |
+|---|---|
+| `file`, `output` | the plan path relative to the worktree, or `null`; and `.planning/plans/<today>-<topic>.md` |
+| `spec` | the spec path relative to the worktree |
+| `templates` | `plan-schema.md`, the text of `plan/plan-schema.md` from `--skills DIR` |
+| `catalog` | `models` and `efforts` of the main harness's catalog |
+| `check` | `gin orchestrate --plan <file or output> --workflow-id <id> --check --repository <worktree>` |
+
+A plan item has no `points_guide` and no `technical` key, and its `answers` and `corrections` come from `plan-<n>` and `plan` comments.
+The error for a `--skills` folder without the schema is `error: --skills <dir> has no plan/plan-schema.md`.
+
+For each epic with a confirmed spec in the run, `warnings` gets `<id>: the spec of <dependency> changed after <id> was confirmed` when the commit date of the dependency's spec is later than the epic's latest `requirement.confirmed` event.
+Nothing is reopened.
+This holds for `--stage spec` too.
+
+`close --stage plan` runs `gin orchestrate --check` on the reported plan instead of spec lint.
+A failed check writes `[gin batch] plan: failed orchestrate --check: <first diagnostic>`.
+A question with `tq` set gets no comment.
+The question list adds each open technical question as `<epic>-TQ<n>: <text>`.
+The review table has the extra column `Approvals`, the names of the `- Approval needed: <name>` lines under `## Notes` of the plan, among `production-impacting parallel work`, `change of execution strategy`, and `skip worktrees`.
+Its Summary column reads `## Objective`.
+With `--json`, each `review` item also has `approvals`, a list.
+
 ### Abandoning a held epic
 
 `close --abandon ID...` removes the label `batch:drafting` from each epic that has it, under the same lock, and changes nothing else.
@@ -761,7 +816,7 @@ The text output is one table; with `--json` it prints `epics`, `stages`, and `to
 It runs the same checks as `prepare` and exits 1 with `error: <id> is not a bead` for an unknown id.
 
 `close` and `report` exit 0 when epics fail, and 1 for a failed check, an unknown id, a held lock, or a failed read of the tracker.
-`close` exits 2 for an invalid or unreadable summary, a usage error, or `--stage plan`.
+`close` exits 2 for an invalid or unreadable summary or a usage error.
 
 ## `gin schedule`
 

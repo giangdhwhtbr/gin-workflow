@@ -19,8 +19,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import init_beads  # noqa: E402
-from test_batch_prepare import SKILLS, spec_text  # noqa: E402
-from test_orchestrate import ENV, git, make_template  # noqa: E402
+from test_batch_prepare import SKILLS, TQ_SECTION, commit_on, spec_text  # noqa: E402
+from test_orchestrate import ENV, TRACK_1, git, make_template, plan_text  # noqa: E402
 from workflow_core import batch, orchestrate  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
@@ -125,6 +125,32 @@ class OnBeads(unittest.TestCase):
         return {"epic": epic, "worktree": worktree, "file": file, "branch": item["branch"],
                 "sha": git(worktree, "rev-parse", "HEAD")}
 
+    def draft_plan(self, title: str, notes: str = "", open_tq: bool = False, text=None) -> dict:
+        """An epic with a confirmed spec, prepared for the plan stage, with a plan committed in its worktree."""
+        epic = self.epic(title)
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").append(WorkflowEvent.create(
+                event_type="requirement.confirmed", workflow_id=epic, payload={"evidence": "spec.md"}))
+        commit_on(self.root, "feat/x", ".planning/specs/2026-01-01-x-design.md",
+                  spec_text(epic) + TQ_SECTION.format(decision="  Decision: flock\n"))
+        code, out, err = run(self.root, "prepare", "--stage", "plan", epic, "--skills", str(SKILLS), "--json")
+        self.assertEqual(code, 0, err)
+        [item] = json.loads(out)["draft"]
+        worktree, file = Path(item["worktree"]), item["output"]
+        if open_tq:
+            spec = worktree / item["spec"]
+            spec.write_text(spec.read_text(encoding="utf-8") + "- TQ-2: Which queue?\n", encoding="utf-8")
+            git(worktree, "add", item["spec"])
+        body = text(epic) if text else plan_text(TRACK_1).replace(
+            "# Plan: Demo\n", f"# Plan: Demo\n\nEpic: {epic}\n\n## Objective\nShip it.\n\nThen more.\n{notes}", 1)
+        (worktree / file).parent.mkdir(parents=True, exist_ok=True)
+        (worktree / file).write_text(body, encoding="utf-8")
+        git(worktree, "add", file)
+        git(worktree, "commit", "-q", "-m", f"docs(plan): {title} ({epic})")
+        return {"epic": epic, "worktree": worktree, "file": file, "branch": item["branch"],
+                "sha": git(worktree, "rev-parse", "HEAD")}
+
     def close(self, *entries: dict, pending=(), stage: str = "spec", extra=()) -> tuple[int, str, str]:
         self.results.write_text(json.dumps({"stage": stage, "epics": list(entries), "pending": list(pending)}),
                                 encoding="utf-8")
@@ -159,6 +185,46 @@ class OnBeads(unittest.TestCase):
         asked = [text for text in self.comments(epic) if text.startswith("[gin question]")]
         self.assertEqual(asked, ["[gin question] spec-1: Which name? | alpha | beta"])
         self.assertIn("asked=2", " ".join(self.comments(epic)))
+
+    def test_plan_question_list_includes_open_tqs(self):
+        made = self.draft_plan("Needs answers", open_tq=True)
+        epic = made["epic"]
+        out = self.ok(entry(epic, made["file"], [made["sha"]], [
+            question("q1", "Which name?"), question("q2", "TQ-2 Which queue?", tq="TQ-2")]), stage="plan")
+        self.assertEqual([text for text in self.comments(epic) if text.startswith("[gin question]")],
+                         ["[gin question] plan-1: Which name? | alpha | beta"])
+        self.assertEqual(out.splitlines(), [epic, f"{epic}-1: Which name?", "  1. alpha (recommended)", "  2. beta",
+                                            f"{epic}-TQ2: Which queue?"])
+        code, shown, _ = run(self.root, "close", "--stage", "plan", "--epics", epic, "--json")
+        payload = json.loads(shown)
+        self.assertEqual(payload["view"], "questions")
+        self.assertEqual([(item["key"], item["text"], item["options"]) for item in payload["questions"]],
+                         [("plan-1", "Which name?", ["alpha", "beta"]), ("TQ-2", "Which queue?", [])])
+
+    def test_plan_orchestrate_check_failure_fails_the_epic(self):
+        made = self.draft_plan("Broken plan", text=lambda epic: f"# Plan: Broken\n\nEpic: {epic}\n")
+        epic = made["epic"]
+        out = self.ok(entry(epic, made["file"], [made["sha"]], [question("q1", "Which?")]), stage="plan")
+        [text] = self.comments(epic)
+        self.assertTrue(text.startswith("[gin batch] plan: failed orchestrate --check: "), text)
+        self.assertEqual(out.strip(), f"{epic}: failed {text.removeprefix('[gin batch] plan: failed ')}")
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
+
+    def test_plan_review_table_lists_approvals(self):
+        notes = ("\n## Notes\n- Approval needed: skip worktrees\n- Approval needed: change of execution strategy\n"
+                 "- Approval needed: not a known one\n")
+        made = self.draft_plan("Reviewed plan", notes=notes)
+        epic = made["epic"]
+        out = self.ok(entry(epic, made["file"], [made["sha"]], [
+            question("q1", "Where?", klass="evidence"), question("q2", "How?", klass="assumed")]), stage="plan")
+        self.assertEqual(out.splitlines(), [
+            "| Epic | Step | File | Summary | Assumptions | Citations | Approvals |", "|---|---|---|---|---|---|---|",
+            f"| {epic} | plan_review | {made['file']} | Ship it. Then more. | 1 | 1 | "
+            "skip worktrees, change of execution strategy |"])
+        code, shown, _ = run(self.root, "close", "--stage", "plan", "--epics", epic, "--json")
+        [row] = json.loads(shown)["review"]
+        self.assertEqual((row["step"], row["file"], row["approvals"]),
+                         ("plan_review", made["file"], ["skip worktrees", "change of execution strategy"]))
 
     def test_measurement_comment_counts(self):
         made = self.draft("Measured")

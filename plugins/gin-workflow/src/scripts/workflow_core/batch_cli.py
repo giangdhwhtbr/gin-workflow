@@ -1,13 +1,14 @@
-"""`gin batch prepare`, `close`, and `report`: the epics of one batch discuss run, each with its step, and the input
-of the `batch-draft` workflow; the close of a run; and the sums of the measurement comments. Exit 0 ok, 1 refused or
-failed, 2 usage.
+"""`gin batch prepare`, `close`, and `report`: the epics of one batch discuss or plan run, each with its step, and the
+input of the `batch-draft` workflow; the close of a run; and the sums of the measurement comments. Exit 0 ok, 1
+refused or failed, 2 usage.
 
-`--suggest` lists the epics ready to discuss and writes nothing. With ids, `prepare` takes the batch lock, gives each
-epic to draft, or at a question or review step, its worktree `.planning/worktrees/<epic>` on `feat/<topic>`, and
-labels each epic to draft `batch:drafting`. An error of one epic fails that epic only; it gets no comment.
+`--suggest` lists the epics ready for the stage and writes nothing. With ids, `prepare` takes the batch lock, gives
+each epic to draft, or at a question or review step, its worktree `.planning/worktrees/<epic>` on `feat/<topic>`, and
+labels each epic to draft `batch:drafting`. An error of one epic fails that epic only; it gets no comment. Stage
+`plan` takes only epics with a confirmed spec and reads the spec's open technical questions.
 
-`close` checks each reported commit and spec, writes the question, measurement, and failure comments, removes the
-label, and prints the question list or the review table."""
+`close` checks each reported commit and file (spec lint, or `gin orchestrate --check` for a plan), writes the
+question, measurement, and failure comments, removes the label, and prints the question list or the review table."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from typing import Any, Iterator, Mapping, Sequence
 
 from . import (batch, batch_schemas, checkout, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file, schedule,
@@ -31,17 +33,19 @@ from .configuration import ConfigValidationError, resolve_effective_config
 from .events import WorkflowEvent
 from .project import project_settings
 from .project_detect import detect_project
-from .specs import SpecsError, lint_design_spec, plugin_templates_dir, template_text
+from .specs import SpecsError, lint_design_spec, plugin_templates_dir, technical_questions, template_text
 from .team import load_team
 
 LOCK = ".agent-workflow/runtime/batch.lock"
 RUNTIME = ".agent-workflow/runtime/batch"
 POINTS_GUIDE = "roadmap/references/story-points.md"
+PLAN_SCHEMA = "plan/plan-schema.md"
 TEMPLATES = ("design-spec.md", "user-story.md")
-PENDING_STEPS = frozenset({"spec_questions", "spec_review"})
+PENDING_STEPS = frozenset({"spec_questions", "spec_review", "plan_questions", "plan_review", "orchestrate_pending"})
 _OPEN = ("open", "in_progress")
 _KINDS = {"spec": (".planning/specs/", re.compile(r"\d{4}-\d{2}-\d{2}-(.+)-design\.md")),
           "plan": (".planning/plans/", re.compile(r"\d{4}-\d{2}-\d{2}-(.+)\.md"))}
+_TQ_TEXT = re.compile(r"^- TQ-\d+(?: \(lane [^)]*\))?: ")
 _ERE_SPECIAL = re.compile(r"[.\[\]()*+?{}|^$\\]")
 # The comments a drafter does not read as requirement changes: the batch tags and the learn records.
 _LEFT_OUT = re.compile(r"\[gin (?:batch|correction|learn)\]|\[gin (?:question|answer)\] (?:spec|plan)-\d+:")
@@ -87,8 +91,6 @@ def _git(repo: Path, *argv: str, ok: tuple[int, ...] = (0,)) -> str:
 
 def _context(root: Path, stage: str) -> _Context:
     """The checks before anything else, in order, then the reads they allow."""
-    if stage != batch.SPEC:
-        raise BatchError("--stage plan comes with part 2", 2)
     main = checkout.main_checkout(Path(root))
     try:
         config = resolve_effective_config(main, write=False).config
@@ -130,7 +132,11 @@ def _entry(ctx: _Context, epic: str) -> str | None:
 
 def _settled(ctx: _Context, bead: str) -> bool:
     """Closed, or with `requirement_confirmed` in the event log or the `gates` metadata."""
-    return (ctx.beads.get(bead) or {}).get("status") == "closed" or schedule._recorded_gates(ctx.snapshot, bead)[0]
+    return _closed(ctx, bead) or schedule._recorded_gates(ctx.snapshot, bead)[0]
+
+
+def _closed(ctx: _Context, bead: str) -> bool:
+    return (ctx.beads.get(bead) or {}).get("status") == "closed"
 
 
 def _view(ctx: _Context, epic: str, record: Mapping[str, Any] | None = None) -> batch.EpicView:
@@ -237,17 +243,26 @@ class _Spec:
     path: str | None
     time: str | None
     topic: str
+    ref: str | None = None
+
+
+def _found(main: Path, epic: str, kind: str) -> tuple[str | None, str | None, str | None]:
+    """The path, draft time, and ref of the epic's `kind` file, or three `None`. Raises ValueError for two files,
+    and as `find_files` does."""
+    files = find_files(main, epic, kind)
+    if len(files) > 1:
+        raise ValueError(f"two {kind}s name {epic}: {', '.join(path for path, _ in files)}")
+    if not files:
+        return None, None, None
+    path, ref = files[0]
+    return path, _git(main, "log", "-1", "--format=%cI", ref, "--", path).strip() or None, ref
 
 
 def _spec(ctx: _Context, view: batch.EpicView, branches: frozenset[str]) -> _Spec:
     """The epic's spec, its draft time, and the topic. Raises ValueError for two specs, and as `find_files` does."""
-    files = find_files(ctx.main, view.id, batch.SPEC)
-    if len(files) > 1:
-        raise ValueError(f"two specs name {view.id}: {', '.join(path for path, _ in files)}")
-    if files:
-        path, ref = files[0]
-        time = _git(ctx.main, "log", "-1", "--format=%cI", ref, "--", path).strip() or None
-        return _Spec(path, time, _KINDS[batch.SPEC][1].fullmatch(Path(path).name).group(1))
+    path, time, ref = _found(ctx.main, view.id, batch.SPEC)
+    if path:
+        return _Spec(path, time, _KINDS[batch.SPEC][1].fullmatch(Path(path).name).group(1), ref)
     mine = _worktree_branch(ctx.main, view.id)
 
     # No local branch holds a spec of this epic, so a branch with the topic is taken unless this epic's worktree
@@ -256,6 +271,60 @@ def _spec(ctx: _Context, view: batch.EpicView, branches: frozenset[str]) -> _Spe
         return any(branch in branches and branch != mine for branch in (f"feat/{topic}", f"spec/{topic}"))
 
     return _Spec(None, None, batch.derive_topic(view.title, taken))
+
+
+def _open_tqs(ctx: _Context, epic: str, spec: _Spec) -> list[tuple[str, str]]:
+    """Each technical question of the spec without a `Decision:` line, as `(id, text)`. The epic's worktree holds
+    the newest spec; else the main checkout, or the branch tip it was found on. Raises ValueError for a malformed
+    section, OSError or RuntimeError when the spec cannot be read."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = ctx.main / ".planning/worktrees" / epic / str(spec.path)
+        if not path.is_file():
+            path = ctx.main / str(spec.path)
+            if spec.ref != "HEAD":
+                path = Path(folder) / "spec.md"
+                path.write_text(_git(ctx.main, "show", f"{spec.ref}:{spec.path}"), encoding="utf-8")
+        questions, errors = technical_questions(path, spec.path)
+        lines = path.read_text(encoding="utf-8").splitlines()
+    if errors:
+        raise ValueError(errors[0])
+    return [(question.id, _TQ_TEXT.sub("", lines[question.line - 1], 1)) for question in questions
+            if not question.decision]
+
+
+def _inspect(ctx: _Context, view: batch.EpicView, branches: frozenset[str],
+             stage: str) -> tuple[batch.EpicView, _Spec, str, list[tuple[str, str]]]:
+    """The view with its spec (and plan), the topic, the step, and the open technical questions. Raises as `_spec`
+    and `_open_tqs` do, and ValueError for a plan stage epic without a spec."""
+    spec = _spec(ctx, view, branches)
+    view = dataclasses.replace(view, spec=spec.path, spec_time=spec.time)
+    if stage == batch.SPEC:
+        return view, spec, batch.spec_step(view), []
+    if spec.path is None:
+        raise ValueError(f"no spec names {view.id}")
+    plan, plan_time, _ = _found(ctx.main, view.id, batch.PLAN)
+    tqs = _open_tqs(ctx, view.id, spec)
+    view = dataclasses.replace(view, plan=plan, plan_time=plan_time, open_tqs=tuple(name for name, _ in tqs))
+    return view, spec, batch.plan_step(view, lambda bead: _closed(ctx, bead)), tqs
+
+
+def _stale_dependencies(ctx: _Context, view: batch.EpicView) -> list[str]:
+    """One warning per blocker whose spec was committed after the epic's latest `requirement.confirmed` event."""
+    confirmed = [event.timestamp for event in ctx.events
+                 if event.event_type == "requirement.confirmed" and event.workflow_id == view.id]
+    if not view.requirement_confirmed or not confirmed:
+        return []
+    at = confirmed[-1]  # the log is in order of writing
+    warnings = []
+    for blocker in view.blockers:
+        try:
+            _, time, _ = _found(ctx.main, blocker, batch.SPEC)
+        except (ValueError, RuntimeError, OSError) as error:
+            warnings.append(f"{view.id}: cannot read the spec of {blocker}: {error}")
+            continue
+        if time and batch.later(time, at):
+            warnings.append(f"{view.id}: the spec of {blocker} changed after {view.id} was confirmed")
+    return warnings
 
 
 @contextlib.contextmanager
@@ -274,12 +343,12 @@ def _split(message: str) -> tuple[str, str]:
     return reason, after
 
 
-def _skipped(view: batch.EpicView) -> dict[str, str] | None:
-    held = batch.hold(view, batch.SPEC)
+def _skipped(view: batch.EpicView, stage: str) -> dict[str, str] | None:
+    held = batch.hold(view, stage)
     if held is not None:
         reason, after = _split(held[1]) if held[0] == "held" else held
         return {"epic": view.id, "reason": reason, "next": after}
-    refused = batch.refusal(view, batch.SPEC)
+    refused = batch.refusal(view, stage)
     if refused is not None:
         reason, after = _split(refused.removeprefix(f"{view.id}: "))
         return {"epic": view.id, "reason": reason, "next": after}
@@ -293,19 +362,19 @@ def _read(path: Path, what: str) -> str:
         raise BatchError(f"cannot read {what}: {error}") from error
 
 
-def _points_guide(skills: Path) -> str:
-    path = Path(skills) / POINTS_GUIDE
+def _skill_file(skills: Path, name: str) -> str:
+    path = Path(skills) / name
     if not path.is_file():
-        raise BatchError(f"--skills {skills} has no {POINTS_GUIDE}", 2)
+        raise BatchError(f"--skills {skills} has no {name}", 2)
     return _read(path, str(path))
 
 
-def _rules() -> dict[str, str]:
+def _rules(stage: str) -> dict[str, str]:
     try:
         folder = plugin_templates_dir() / "batch"
     except SpecsError as error:
         raise BatchError(str(error)) from error
-    return {"drafter": _read(folder / "spec-drafter.md", "the drafter rules"),
+    return {"drafter": _read(folder / f"{stage}-drafter.md", "the drafter rules"),
             "checker": _read(folder / "checker.md", "the checker rules")}
 
 
@@ -327,9 +396,56 @@ def _routes(ctx: _Context) -> tuple[dict[str, str | None], dict[str, str | None]
             {"model": catalog.models[0], "effort": "low" if "low" in catalog.efforts else None})
 
 
-def _questions(view: batch.EpicView) -> list[dict[str, Any]]:
+def _catalog(ctx: _Context) -> dict[str, list[str]]:
+    try:
+        catalog = catalog_for(ctx.config, ctx.harness)
+    except KeyError:  # simplified: a harness without a catalog gives the plan drafter no route to choose from
+        return {"models": [], "efforts": []}
+    return {"models": list(catalog.models), "efforts": list(catalog.efforts)}
+
+
+def _questions(view: batch.EpicView, stage: str, tqs: Sequence[tuple[str, str]] = ()) -> list[dict[str, Any]]:
+    """The open questions of the epic: those of the stage, then each open technical question of the spec."""
     return [{"key": question.key, "text": question.text, "options": list(question.options),
-             "rejected": question.rejected} for question in batch.open_questions(view.comments, batch.SPEC)]
+             "rejected": question.rejected} for question in batch.open_questions(view.comments, stage)] + [
+            {"key": name, "text": text, "options": [], "rejected": False} for name, text in tqs]
+
+
+def _entry_of(ctx: _Context, stage: str, view: batch.EpicView, step: str, spec: _Spec, worktree: Path,
+              record: Mapping[str, Any], templates: Mapping[str, str | None], guide: str | None,
+              today: str) -> dict[str, Any]:
+    """The input of the drafter of one epic."""
+    branch = f"feat/{spec.topic}"
+    drafter, checker = _routes(ctx)
+    entry: dict[str, Any] = {
+        "epic": view.id, "title": view.title, "text": str(record.get("description") or ""),
+        "roadmap_entry": _entry(ctx, view.id),
+        "comments": [item for item in view.comments if not _LEFT_OUT.match(str(item.get("text") or "").strip())],
+        "answers": batch.answers(view.comments, stage), "corrections": batch.corrections(view.comments, stage),
+        "step": step, "topic": spec.topic, "branch": branch, "worktree": str(worktree),
+        "next_question": batch.next_number(view.comments, stage),
+        "max_questions": project_settings(ctx.config).max_questions, "drafter": drafter, "checker": checker}
+    if stage == batch.SPEC:
+        output = f".planning/specs/{today}-{spec.topic}-design.md"
+        entry.update({"file": spec.path, "output": output, "templates": templates, "points_guide": guide,
+                      "technical": True, "check": f"gin specs lint --spec {spec.path or output}"})
+        return entry
+    output = f".planning/plans/{today}-{spec.topic}.md"
+    entry.update({"file": view.plan, "spec": spec.path, "output": output, "templates": templates,
+                  "catalog": _catalog(ctx),
+                  "check": f"gin orchestrate --plan {view.plan or output} --workflow-id {view.id} --check "
+                           f"--repository {worktree}"})
+    return entry
+
+
+def _plan_skip(ctx: _Context, view: batch.EpicView, step: str) -> dict[str, str] | None:
+    """Why an epic at a plan step is not drafted or shown: its plan is orchestrated, or a dependency is open."""
+    if step == "orchestrated":
+        return {"epic": view.id, "reason": "plan orchestrated", "next": f"/gin:execute {view.id}"}
+    if step == "plan_waiting":
+        waiting = ", ".join(batch.waiting_on(view, lambda bead: _closed(ctx, bead)))
+        return {"epic": view.id, "reason": f"waiting on {waiting}", "next": f"/gin:batch-plan {view.id}"}
+    return None
 
 
 def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> dict[str, Any]:
@@ -341,16 +457,15 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
         row = ctx.beads.get(bead) or {}
         if row.get("issue_type") != "epic" or row.get("status") not in _OPEN:
             raise BatchError(f"{bead} is not an open epic")
-    guide = _points_guide(skills) if skills is not None else None
+    reference = POINTS_GUIDE if stage == batch.SPEC else PLAN_SCHEMA
+    guide = _skill_file(skills, reference) if skills is not None else None
     result: dict[str, Any] = {
         "stage": stage, "results_file": f"{RUNTIME}/{stage}.results.json",
-        "in_session": execute._in_session(ctx.main, ctx.harness, False), "rules": _rules(),
+        "in_session": execute._in_session(ctx.main, ctx.harness, False), "rules": _rules(stage),
         "draft": [], "pending": [], "skipped": [], "failed": [], "warnings": []}
-    templates = _templates(ctx.main)
-    drafter, checker = _routes(ctx)
-    max_questions = project_settings(ctx.config).max_questions
+    templates = _templates(ctx.main) if stage == batch.SPEC else {"plan-schema.md": guide}
     today = date.today().isoformat()
-    chosen: list[tuple[batch.EpicView, str, _Spec, Mapping[str, Any]]] = []
+    chosen: list[tuple[batch.EpicView, str, _Spec, Mapping[str, Any], list[tuple[str, str]]]] = []
     with _lock(ctx.main):
         records = _records(ctx.main, ids)
         try:
@@ -359,20 +474,24 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
             raise BatchError(str(error)) from error
         for bead in ids:
             view = _view(ctx, bead, records[bead])
-            skipped = _skipped(view)
+            result["warnings"] += _stale_dependencies(ctx, view)
+            skipped = _skipped(view, stage)
             if skipped is not None:
                 result["skipped"].append(skipped)
                 continue
             try:
-                spec = _spec(ctx, view, branches)
+                view, spec, step, tqs = _inspect(ctx, view, branches, stage)
             except (ValueError, RuntimeError, OSError) as error:
                 result["failed"].append({"epic": bead, "cause": str(error)})
                 continue
-            view = dataclasses.replace(view, spec=spec.path, spec_time=spec.time)
-            chosen.append((view, batch.spec_step(view), spec, records[bead]))
-        if guide is None and any(step in batch.DRAFT_STEPS for _, step, _, _ in chosen):
+            skipped = _plan_skip(ctx, view, step)
+            if skipped is not None:
+                result["skipped"].append(skipped)
+                continue
+            chosen.append((view, step, spec, records[bead], tqs))
+        if guide is None and any(step in batch.DRAFT_STEPS for _, step, _, _, _ in chosen):
             raise BatchError("drafting needs --skills DIR", 2)
-        for view, step, spec, record in chosen:
+        for view, step, spec, record, tqs in chosen:
             branch = f"feat/{spec.topic}"
             try:
                 worktree = epic_worktree(ctx.main, view.id, branch)
@@ -383,22 +502,11 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
                 continue
             if step in PENDING_STEPS:
                 result["pending"].append({"epic": view.id, "title": view.title, "step": step, "branch": branch,
-                                          "worktree": str(worktree), "file": spec.path,
-                                          "questions": _questions(view)})
+                                          "worktree": str(worktree),
+                                          "file": view.plan if stage == batch.PLAN else spec.path,
+                                          "questions": _questions(view, stage, tqs)})
                 continue
-            output = f".planning/specs/{today}-{spec.topic}-design.md"
-            result["draft"].append({
-                "epic": view.id, "title": view.title, "text": str(record.get("description") or ""),
-                "roadmap_entry": _entry(ctx, view.id),
-                "comments": [item for item in view.comments
-                             if not _LEFT_OUT.match(str(item.get("text") or "").strip())],
-                "answers": batch.answers(view.comments, batch.SPEC),
-                "corrections": batch.corrections(view.comments, batch.SPEC),
-                "step": step, "topic": spec.topic, "branch": branch, "worktree": str(worktree), "file": spec.path,
-                "output": output, "templates": templates, "points_guide": guide,
-                "next_question": batch.next_number(view.comments, batch.SPEC), "max_questions": max_questions,
-                "technical": True, "check": f"gin specs lint --spec {spec.path or output}",
-                "drafter": drafter, "checker": checker})
+            result["draft"].append(_entry_of(ctx, stage, view, step, spec, worktree, record, templates, guide, today))
     result["failed"].sort(key=lambda item: ids.index(item["epic"]))
     return result
 
@@ -407,12 +515,14 @@ def _group(view: batch.EpicView) -> str:
     return "active" if view.in_active_milestone else "roadmap" if "roadmap" in view.labels else "other"
 
 
-def suggestions(root: Path, stage: str) -> list[dict[str, str]]:
-    """The epics ready to discuss, in `batch.suggest` order, each with its step and group. Writes nothing."""
+def suggestions(root: Path, stage: str) -> list[dict[str, Any]]:
+    """The epics ready for the stage, in `batch.suggest` order, each with its step and group; at the plan stage also
+    `waiting_on` and `selectable`. Writes nothing."""
     ctx = _context(root, stage)
     epics = [_view(ctx, bead) for bead, row in ctx.beads.items()
              if row.get("issue_type") == "epic" and row.get("status") in _OPEN]
-    chosen = batch.suggest(epics, batch.SPEC, lambda bead: _settled(ctx, bead))
+    ready = _settled if stage == batch.SPEC else _closed
+    chosen = batch.suggest(epics, stage, lambda bead: ready(ctx, bead))
     records = _records(ctx.main, [view.id for view in chosen])
     try:
         branches = _taken_branches(ctx.main)
@@ -422,11 +532,15 @@ def suggestions(root: Path, stage: str) -> list[dict[str, str]]:
     for listed in chosen:
         view = _view(ctx, listed.id, records[listed.id])
         try:
-            spec = _spec(ctx, view, branches)
-            step = batch.spec_step(dataclasses.replace(view, spec=spec.path, spec_time=spec.time))
+            view, _, step, _ = _inspect(ctx, view, branches, stage)
         except (ValueError, RuntimeError, OSError):
             step = "failed"  # prepare reports the cause
-        found.append({"epic": view.id, "title": view.title, "step": step, "group": _group(view)})
+        item: dict[str, Any] = {"epic": view.id, "title": view.title, "step": step, "group": _group(view)}
+        if stage == batch.PLAN:
+            item["waiting_on"] = (batch.waiting_on(view, lambda bead: _closed(ctx, bead))
+                                  if step == "plan_waiting" else [])
+            item["selectable"] = step != "plan_waiting"
+        found.append(item)
     return found
 
 
@@ -440,8 +554,9 @@ def _ancestor(main: Path, sha: str, branch: str) -> bool:
     return done.returncode == 0
 
 
-def _refusal(ctx: _Context, item: Mapping[str, Any]) -> str | None:
-    """Why a drafted epic fails: a commit off its branch, or a spec outside its worktree or failing lint."""
+def _refusal(ctx: _Context, stage: str, item: Mapping[str, Any]) -> str | None:
+    """Why a drafted epic fails: a commit off its branch, or a file outside its worktree or failing its check (spec
+    lint, or `gin orchestrate --check` for a plan)."""
     epic = item["epic"]
     worktree = ctx.main / ".planning/worktrees" / epic
     branch = _worktree_branch(ctx.main, epic)
@@ -450,15 +565,20 @@ def _refusal(ctx: _Context, item: Mapping[str, Any]) -> str | None:
     for sha in item["commits"]:
         if not _ancestor(ctx.main, sha, branch):
             return f"commit {sha} is not on {branch}"
+    check = "orchestrate --check" if stage == batch.PLAN else "spec lint"
     if not item["file"]:
-        return "spec lint: no file reported"
+        return f"{check}: no file reported"
     path = (worktree / item["file"]).resolve()
     if not path.is_relative_to(worktree.resolve()):
-        return f"spec lint: {item['file']} is outside the worktree"
+        return f"{check}: {item['file']} is outside the worktree"
     try:
+        if stage == batch.PLAN:
+            checked, code = orchestrate.run(worktree.resolve(), path, epic, actor=None, check=True, no_worktrees=False,
+                                            start=worktree.resolve(), emit=lambda line: None)
+            return f"{check}: {(checked.get('diagnostics') or [f'exit {code}'])[0]}" if code else None
         errors = lint_design_spec(path, worktree.resolve())
     except (OSError, UnicodeDecodeError) as error:
-        return f"spec lint: cannot read {item['file']}: {error}"
+        return f"{check}: cannot read {item['file']}: {error}"
     return f"spec lint: {errors[0]}" if errors else None
 
 
@@ -476,7 +596,7 @@ def _record(ctx: _Context, stage: str, item: Mapping[str, Any],
     """Write the comments of one reported epic. Returns `("failed", cause)`, `("too_large", None)`, or
     `(None, None)`."""
     epic = item["epic"]
-    cause = (item["cause"] or "no cause reported") if item["state"] == "failed" else _refusal(ctx, item)
+    cause = (item["cause"] or "no cause reported") if item["state"] == "failed" else _refusal(ctx, stage, item)
     if cause is not None:
         _tracker(ctx.main, ["comments", "add", epic, f"[gin batch] {stage}: failed {cause}"])
         return "failed", cause
@@ -497,8 +617,8 @@ def _record(ctx: _Context, stage: str, item: Mapping[str, Any],
     return None, None
 
 
-def _goal(path: Path) -> str:
-    """The first three non-empty lines of `## Goal and scope`, each cut at 160 characters, on one line."""
+def _summary(path: Path, heading: str) -> str:
+    """The first three non-empty lines of the section `heading`, each cut at 160 characters, on one line."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -507,7 +627,7 @@ def _goal(path: Path) -> str:
     inside = False
     for line in lines:
         if line.startswith("## "):
-            inside = line.strip() == "## Goal and scope"
+            inside = line.strip() == heading
         elif inside and line.strip():
             found.append(line.strip()[:160])
     return " ".join(found[:3])
@@ -522,25 +642,35 @@ def _show(ctx: _Context, stage: str, ids: Sequence[str]) -> tuple[list[dict[str,
     questions: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     failed: list[dict[str, str]] = []
+    plan = stage == batch.PLAN
     for epic in ids:
         view = _view(ctx, epic, records[epic])
         try:
-            spec = _spec(ctx, view, branches)
+            view, spec, step, tqs = _inspect(ctx, view, branches, stage)
         except (ValueError, RuntimeError, OSError) as error:
             failed.append({"epic": epic, "cause": str(error)})
             continue
-        view = dataclasses.replace(view, spec=spec.path, spec_time=spec.time)
-        step = batch.spec_step(view)
-        if step == "spec_questions":
-            questions.extend({"epic": epic, "key": q.key, "text": q.text, "options": list(q.options),
-                              "rejected": q.rejected} for q in batch.open_questions(view.comments, stage))
-        elif step == "spec_review":
+        if step == f"{stage}_questions":
+            questions.extend({"epic": epic, **question} for question in _questions(view, stage, tqs))
+        elif step == f"{stage}_review":
             counts = batch.latest_measurement(view.comments, stage)
-            rows.append({"epic": epic, "step": step, "file": spec.path,
-                         "summary": _goal(ctx.main / ".planning/worktrees" / epic / spec.path),
-                         "assumptions": counts["assumed"] if counts else None,
-                         "citations": counts["evidence"] - counts["citations_rejected"] if counts else None})
+            file = view.plan if plan else spec.path
+            worktree = ctx.main / ".planning/worktrees" / epic
+            row = {"epic": epic, "step": step, "file": file,
+                   "summary": _summary(worktree / file, "## Objective" if plan else "## Goal and scope"),
+                   "assumptions": counts["assumed"] if counts else None,
+                   "citations": counts["evidence"] - counts["citations_rejected"] if counts else None}
+            if plan:
+                row["approvals"] = _approvals(worktree / file)
+            rows.append(row)
     return questions, rows, failed
+
+
+def _approvals(path: Path) -> list[str]:
+    try:
+        return batch.approvals(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return []
 
 
 def _open_epics(ctx: _Context, ids: Sequence[str]) -> list[str]:
@@ -652,11 +782,12 @@ def _print(result: Mapping[str, Any]) -> None:
 def _print_close(result: Mapping[str, Any]) -> None:
     stage = result["stage"]
     if result["view"] == "questions":
-        print(batch.question_list([(item["epic"], batch.Question(stage, int(item["key"].rpartition("-")[2]),
+        print(batch.question_list([(item["epic"], batch.Question(item["key"].rpartition("-")[0],
+                                                                  int(item["key"].rpartition("-")[2]),
                                                                   item["text"], tuple(item["options"])))
                                    for item in result["questions"]]))
     elif result["review"]:
-        print(batch.review_table(result["review"]))
+        print(batch.review_table(result["review"], stage))
     for epic in result["too_large"]:
         print(f"{epic}: too large, split")
     for item in result["failed"]:

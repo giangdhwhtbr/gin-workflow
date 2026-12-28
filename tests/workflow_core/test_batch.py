@@ -81,7 +81,34 @@ class StepTests(unittest.TestCase):
         self.assertEqual(batch.spec_step(view(comments=(ans,), spec="s", spec_time=None)), "spec_redraft")
 
     def test_draft_steps(self):
-        self.assertEqual(batch.DRAFT_STEPS, frozenset({"no_spec", "spec_redraft"}))
+        self.assertEqual(batch.DRAFT_STEPS, frozenset({"no_spec", "spec_redraft", "plan_draft", "plan_redraft"}))
+
+    def test_plan_steps_in_order(self):
+        q = comment("[gin question] plan-1: q | a", "2026-01-02T00:00:00Z")
+        newer_answer = comment("[gin answer] plan-1: a", "2026-01-04T00:00:00Z")
+        newer_fix = comment("[gin correction] plan: fix", "2026-01-04T00:00:00Z")
+        spec_answer = comment("[gin answer] spec-1: a", "2026-01-04T00:00:00Z")
+        old_answer = comment("[gin answer] plan-1: a", "2026-01-02T12:00:00Z")
+        closed = {"done"}.__contains__
+        base = dict(requirement_confirmed=True, plan="p", plan_time="2026-01-03T00:00:00Z")
+
+        def step(**over) -> str:
+            return batch.plan_step(view(**{**base, **over}), closed)
+
+        self.assertEqual(step(orchestration_ready=True, plan_approved=True, comments=(q,)), "orchestrated")
+        self.assertEqual(step(plan_approved=True, comments=(q,), open_tqs=("TQ-1",)), "orchestrate_pending")
+        self.assertEqual(step(comments=(q,)), "plan_questions")
+        self.assertEqual(step(open_tqs=("TQ-1",)), "plan_questions")
+        self.assertEqual(step(comments=(q, newer_answer), open_tqs=("TQ-1",)), "plan_questions")
+        self.assertEqual(step(comments=(q, newer_answer)), "plan_redraft")
+        self.assertEqual(step(comments=(newer_fix,)), "plan_redraft")
+        self.assertEqual(step(comments=(spec_answer,)), "plan_review")
+        self.assertEqual(step(comments=(q, old_answer)), "plan_review")
+        self.assertEqual(step(plan=None, plan_time=None, blockers=("done",)), "plan_draft")
+        self.assertEqual(step(plan=None, plan_time=None), "plan_draft")
+        self.assertEqual(step(plan=None, plan_time=None, blockers=("done", "open1")), "plan_waiting")
+        self.assertEqual(step(blockers=("open1",)), "plan_review")
+        self.assertEqual(batch.waiting_on(view(blockers=("done", "open1", "open2")), closed), ["open1", "open2"])
 
 
 class HoldTests(unittest.TestCase):
@@ -121,6 +148,25 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual(got, ["mile", "mile-a", "road", "rest-p0", "ok-blocker", "rest-p1"])
 
 
+    def test_suggest_plan_lists_waiting_as_unselectable(self):
+        epics = [
+            view("unconfirmed"),
+            view("ready", requirement_confirmed=True, priority=3),
+            view("waiting", requirement_confirmed=True, blockers=("done", "open1"), priority=1),
+            view("reviewing", requirement_confirmed=True, plan="p", plan_time="2026-01-01T00:00:00Z", priority=2),
+            view("orchestrated", requirement_confirmed=True, orchestration_ready=True),
+            view("closed", requirement_confirmed=True, status="closed"),
+            view("mile", requirement_confirmed=True, in_active_milestone=True, priority=4),
+        ]
+        closed = {"done"}.__contains__
+        got = batch.suggest(epics, PLAN, closed)
+        self.assertEqual([e.id for e in got], ["mile", "waiting", "reviewing", "ready"])
+        self.assertEqual([(e.id, batch.plan_step(e, closed)) for e in got],
+                         [("mile", "plan_draft"), ("waiting", "plan_waiting"), ("reviewing", "plan_review"),
+                          ("ready", "plan_draft")])
+        self.assertEqual(batch.waiting_on(got[1], closed), ["open1"])
+
+
 class RefusalTests(unittest.TestCase):
     def test_refusals_name_the_other_command(self):
         self.assertEqual(batch.refusal(view(requirement_confirmed=True), SPEC),
@@ -128,6 +174,11 @@ class RefusalTests(unittest.TestCase):
         self.assertIsNone(batch.refusal(view(), SPEC))
         self.assertEqual(batch.refusal(view(), PLAN), "e1: spec not confirmed; /gin:batch-discuss e1")
         self.assertIsNone(batch.refusal(view(requirement_confirmed=True), PLAN))
+
+
+    def test_refusal_of_unconfirmed_epic_for_plan(self):
+        self.assertEqual(batch.refusal(view("e7"), PLAN), "e7: spec not confirmed; /gin:batch-discuss e7")
+        self.assertIsNone(batch.refusal(view("e7", requirement_confirmed=True, orchestration_ready=True), PLAN))
 
 
 class TopicTests(unittest.TestCase):
@@ -189,6 +240,26 @@ class RendererTests(unittest.TestCase):
             "| Epic | Step | File | Summary | Assumptions | Citations |", "|---|---|---|---|---|---|",
             "| e1 | spec_review | .planning/specs/x-design.md | A / B | 2 | 5 |",
             "| e2 | spec_review | - | - | - | - |"])
+
+    def test_question_list_names_technical_questions(self):
+        text = batch.question_list([("e1", batch.Question("TQ", 2, "Which lock?", ())),
+                                    ("e1", batch.Question("plan", 1, "Order?", ("a", "b")))])
+        self.assertEqual(text, "e1\ne1-TQ2: Which lock?\ne1-1: Order?\n  1. a (recommended)\n  2. b")
+
+    def test_plan_review_table_adds_approvals_and_reads_plan_notes(self):
+        plan = ("# Plan: X\n\n## Notes\n- Approval needed: skip worktrees\n- Approval needed: made up\n"
+                "- Approval needed: change of execution strategy\n- Approval needed: skip worktrees\n\n"
+                "## Other\n- Approval needed: production-impacting parallel work\n")
+        self.assertEqual(batch.approvals(plan), ["skip worktrees", "change of execution strategy"])
+        table = batch.review_table([
+            {"epic": "e1", "step": "plan_review", "file": "p.md", "summary": "S", "assumptions": 1, "citations": 2,
+             "approvals": batch.approvals(plan)},
+            {"epic": "e2", "step": "plan_review", "file": "q.md", "summary": "", "assumptions": None,
+             "citations": None, "approvals": []}], PLAN)
+        self.assertEqual(table.splitlines(), [
+            "| Epic | Step | File | Summary | Assumptions | Citations | Approvals |", "|---|---|---|---|---|---|---|",
+            "| e1 | plan_review | p.md | S | 1 | 2 | skip worktrees, change of execution strategy |",
+            "| e2 | plan_review | q.md | - | - | - | - |"])
 
     def test_latest_measurement_ignores_review_and_other_stage(self):
         m = batch.measurement_comment

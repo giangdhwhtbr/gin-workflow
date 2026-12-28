@@ -1,4 +1,4 @@
-"""`gin batch prepare --stage spec`: the checks before anything else, suggestion without ids, where an epic's spec
+"""`gin batch prepare`: the checks before anything else, suggestion without ids, where an epic's spec
 is, its topic and worktree, the drafting label under the batch lock, and the JSON the `batch-draft` workflow reads.
 The layout, backend, and stage tests need no `bd`; the others run on Beads and carry the skip guard."""
 
@@ -59,6 +59,15 @@ def commit_on(root: Path, branch: str, path: str, text: str) -> None:
     git(root, "checkout", "-q", "main")
 
 
+TQ_SECTION = "\n## Open Technical Questions\n\n- TQ-1: Which lock?\n{decision}"
+SPEC_PATH = ".planning/specs/2026-01-01-x-design.md"
+PLAN_PATH = ".planning/plans/2026-01-02-x.md"
+
+
+def plan_file(epic: str, title: str = "Demo") -> str:
+    return f"# Plan: {title}\n\nEpic: {epic}\n\n## Objective\nA plan.\n"
+
+
 class BeforeAnything(unittest.TestCase):
     def repo(self, *assignments: str) -> Path:
         directory = tempfile.TemporaryDirectory()
@@ -74,13 +83,12 @@ class BeforeAnything(unittest.TestCase):
         root = self.repo()
         self.assertEqual(run(root, "--stage", "spec", "--suggest"), (1, "", "error: batch discuss needs Beads\n"))
 
-    def test_stage_plan_exits_2_until_part_2(self):
-        root = self.repo()
+    def test_plan_stage_makes_the_same_checks(self):
+        root = self.repo("artifacts.layout=sdd", "providers.task_tracking=beads")
         self.assertEqual(run(root, "--stage", "plan", "--suggest"),
-                         (2, "", "error: --stage plan comes with part 2\n"))
-        with self.assertRaises(batch_cli.BatchError) as raised:
-            batch_cli.prepare(root, "plan", ["x"], None)
-        self.assertEqual((str(raised.exception), raised.exception.code), ("--stage plan comes with part 2", 2))
+                         (1, "", "error: batch discuss supports the legacy layout only\n"))
+        self.assertEqual(run(self.repo(), "--stage", "plan", "--suggest"),
+                         (1, "", "error: batch discuss needs Beads\n"))
 
 
 @unittest.skipUnless(shutil.which("bd"), "bd is not installed")
@@ -376,6 +384,136 @@ class OnBeads(unittest.TestCase):
         self.assertIsNone(self.prepare(epic)["in_session"])
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_DISABLE_WORKFLOWS": "1"}):
             self.assertEqual(self.prepare(epic)["in_session"], "CLAUDE_CODE_DISABLE_WORKFLOWS is set")
+
+    def plan_prepare(self, *ids: str) -> dict:
+        code, out, err = run(self.root, "--stage", "plan", *ids, "--skills", str(SKILLS), "--json")
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def approve_plan(self, bead: str) -> None:
+        quiet = io.StringIO()
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            WorkflowEventStore(self.root / ".agent-workflow/runtime/events.jsonl").append(WorkflowEvent.create(
+                event_type="approval.recorded", workflow_id=bead,
+                payload={"action": "plan_approved", "decision": {"status": "approved"}}))
+
+    def confirmed(self, title: str, topic: str = "x", decision: str = "  Decision: flock\n", **files: str) -> str:
+        """An epic with a confirmed spec on `feat/<topic>`, and the plan files given as `{path: text}`."""
+        epic = self.epic(title)
+        self.confirm(epic)
+        commit_on(self.root, f"feat/{topic}", f".planning/specs/2026-01-01-{topic}-design.md",
+                  spec_text(epic) + TQ_SECTION.format(decision=decision))
+        for path, text in files.items():
+            commit_on(self.root, f"feat/{topic}", path, text.format(epic=epic))
+        return epic
+
+    def test_plan_stage_refuses_unconfirmed_epic(self):
+        epic = self.epic("Unconfirmed")
+        payload = self.plan_prepare(epic)
+        self.assertEqual(payload["skipped"], [{"epic": epic, "reason": "spec not confirmed",
+                                               "next": f"/gin:batch-discuss {epic}"}])
+        self.assertEqual((payload["draft"], payload["pending"], payload["failed"]), ([], [], []))
+        code, out, err = run(self.root, "--stage", "plan", epic, "--skills", str(SKILLS))
+        self.assertEqual((code, out, err), (0, f"{epic}: spec not confirmed; /gin:batch-discuss {epic}\n", ""))
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
+        self.assertFalse((self.root / ".planning/worktrees").exists())
+
+    def test_plan_draft_entry_has_schema_catalog_and_orchestrate_check(self):
+        epic = self.confirmed("Plan me")
+        self.comment(epic, "Please keep it small.")
+        payload = self.plan_prepare(epic)
+        self.assertEqual((payload["stage"], payload["results_file"], payload["failed"], payload["skipped"]),
+                         ("plan", ".agent-workflow/runtime/batch/plan.results.json", [], []))
+        templates = specs.plugin_templates_dir()
+        self.assertEqual(payload["rules"], {
+            "drafter": (templates / "batch/plan-drafter.md").read_text(encoding="utf-8"),
+            "checker": (templates / "batch/checker.md").read_text(encoding="utf-8")})
+        self.assertLessEqual(len(payload["rules"]["drafter"]), 4000)
+        [entry] = payload["draft"]
+        worktree = str((self.root / ".planning/worktrees" / epic).resolve())
+        output = f".planning/plans/{date.today().isoformat()}-x.md"
+        self.assertEqual((entry["epic"], entry["step"], entry["topic"], entry["branch"], entry["worktree"],
+                          entry["file"], entry["spec"], entry["output"]),
+                         (epic, "plan_draft", "x", "feat/x", worktree, None, SPEC_PATH, output))
+        self.assertEqual(entry["templates"],
+                         {"plan-schema.md": (SKILLS / "plan/plan-schema.md").read_text(encoding="utf-8")})
+        self.assertEqual(entry["catalog"], {"models": ["haiku", "sonnet", "opus"],
+                                            "efforts": ["low", "medium", "high", "xhigh", "max"]})
+        self.assertEqual(entry["check"], f"gin orchestrate --plan {output} --workflow-id {epic} --check "
+                                         f"--repository {worktree}")
+        self.assertEqual([item["text"] for item in entry["comments"]], ["Please keep it small."])
+        self.assertEqual((entry["next_question"], entry["max_questions"]), (1, 5))
+        self.assertEqual((entry["drafter"], entry["checker"]),
+                         ({"model": "opus", "effort": "high"}, {"model": "haiku", "effort": "low"}))
+        self.assertIn(batch.DRAFTING, self.labels(epic))
+        self.assertEqual(self.branch_of(Path(worktree)), "feat/x")
+
+    def test_plan_on_branch_is_reviewed_and_open_tq_is_a_question(self):
+        reviewed = self.confirmed("Reviewed", **{PLAN_PATH: plan_file("{epic}")})
+        payload = self.plan_prepare(reviewed)
+        [entry] = payload["pending"]
+        self.assertEqual((entry["epic"], entry["step"], entry["file"], entry["branch"], entry["questions"]),
+                         (reviewed, "plan_review", PLAN_PATH, "feat/x", []))
+        self.assertEqual(payload["draft"], [])
+        self.assertNotIn(batch.DRAFTING, self.labels(reviewed))
+        open_tq = self.confirmed("Open TQ", topic="y", decision="")
+        [entry] = self.plan_prepare(open_tq)["pending"]
+        self.assertEqual((entry["step"], entry["questions"]), ("plan_questions", [
+            {"key": "TQ-1", "text": "Which lock?", "options": [], "rejected": False}]))
+
+    def test_orchestrate_pending_is_pending(self):
+        epic = self.confirmed("Approved", **{PLAN_PATH: plan_file("{epic}")})
+        self.approve_plan(epic)
+        payload = self.plan_prepare(epic)
+        [entry] = payload["pending"]
+        self.assertEqual((entry["epic"], entry["step"], entry["file"], entry["branch"]),
+                         (epic, "orchestrate_pending", PLAN_PATH, "feat/x"))
+        self.assertEqual((payload["draft"], payload["skipped"], payload["failed"]), ([], [], []))
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
+
+    def test_waiting_epic_is_skipped_not_drafted(self):
+        blocker = self.epic("Blocker")
+        epic = self.confirmed("Waits")
+        self.tracker("dep", "add", epic, blocker)
+        payload = self.plan_prepare(epic)
+        self.assertEqual(payload["skipped"], [{"epic": epic, "reason": f"waiting on {blocker}",
+                                               "next": f"/gin:batch-plan {epic}"}])
+        self.assertEqual((payload["draft"], payload["pending"], payload["failed"]), ([], [], []))
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
+        self.assertFalse((self.root / ".planning/worktrees").exists())
+        code, out, _ = run(self.root, "--stage", "plan", "--suggest", "--json")
+        found = {item["epic"]: item for item in json.loads(out)["suggestions"]}
+        self.assertEqual((found[epic]["step"], found[epic]["waiting_on"], found[epic]["selectable"]),
+                         ("plan_waiting", [blocker], False))
+        self.assertNotIn(blocker, found)
+        self.tracker("close", blocker)
+        self.assertEqual([item["epic"] for item in self.plan_prepare(epic)["draft"]], [epic])
+
+    def test_epic_without_a_spec_fails(self):
+        epic = self.epic("Lost spec")
+        self.confirm(epic)
+        self.assertEqual(self.plan_prepare(epic)["failed"], [{"epic": epic, "cause": f"no spec names {epic}"}])
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
+
+    def test_warns_when_dependency_spec_changed_after_confirmation(self):
+        blocker = self.epic("Blocker")
+        epic = self.confirmed("Dependent", topic="dependent")
+        self.tracker("dep", "add", epic, blocker)
+        commit_on(self.root, "feat/blocker", ".planning/specs/2026-01-01-blocker-design.md", spec_text(blocker))
+        self.assertEqual(self.plan_prepare(epic)["warnings"], [])
+        later = "2099-01-01T00:00:00Z"
+        git(self.root, "checkout", "-q", "feat/blocker")
+        path = self.root / ".planning/specs/2026-01-01-blocker-design.md"
+        path.write_text(spec_text(blocker) + "\nChanged.\n", encoding="utf-8")
+        git(self.root, "add", str(path))
+        subprocess.run(["git", "commit", "-q", "-m", "change"], cwd=self.root, check=True, capture_output=True,
+                       env={**ENV, "GIT_COMMITTER_DATE": later, "GIT_AUTHOR_DATE": later})
+        git(self.root, "checkout", "-q", "main")
+        self.assertEqual(self.plan_prepare(epic)["warnings"],
+                         [f"{epic}: the spec of {blocker} changed after {epic} was confirmed"])
+        code, out, err = run(self.root, "--stage", "plan", epic, "--skills", str(SKILLS))
+        self.assertEqual((code, err), (0, f"warning: {epic}: the spec of {blocker} changed after {epic} "
+                                         "was confirmed\n"))
 
     def test_missing_skills_dir_exits_2(self):
         epic = self.epic("No skills")

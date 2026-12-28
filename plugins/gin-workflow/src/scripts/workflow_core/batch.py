@@ -17,7 +17,7 @@ DRAFTING = "batch:drafting"
 TOO_LARGE = "batch:too-large"
 REJECTED = " (citation rejected)"
 
-DRAFT_STEPS = frozenset({"no_spec", "spec_redraft"})
+DRAFT_STEPS = frozenset({"no_spec", "spec_redraft", "plan_draft", "plan_redraft"})
 
 _COUNT_KEYS = ("evidence", "assumed", "asked", "citations_rejected", "corrected", "answers_changed")
 _QUESTION = re.compile(r"^\[gin question\] ([a-z]+)-(\d+): (.*)$", re.DOTALL)
@@ -41,6 +41,11 @@ class Question:
     @property
     def rejected(self) -> bool:
         return self.text.endswith(REJECTED)
+
+    @property
+    def label(self) -> str:
+        """The number a reply names: `3`, or `TQ3` for a technical question of the spec (stage `TQ`)."""
+        return f"TQ{self.n}" if self.stage == "TQ" else str(self.n)
 
 
 @dataclass(frozen=True)
@@ -142,6 +147,11 @@ def _newer_input(epic: EpicView, stage: str, since: str | None) -> bool:
     return False
 
 
+def later(time: str, than: str) -> bool:
+    """True when the ISO time `time` is after `than`."""
+    return _time(time) > _time(than)
+
+
 def spec_step(epic: EpicView) -> str:
     if epic.requirement_confirmed:
         return "confirmed"
@@ -152,6 +162,25 @@ def spec_step(epic: EpicView) -> str:
     if epic.spec:
         return "spec_review"
     return "no_spec"
+
+
+def waiting_on(epic: EpicView, closed: Callable[[str], bool]) -> list[str]:
+    """The blockers of the epic that are not closed."""
+    return [blocker for blocker in epic.blockers if not closed(blocker)]
+
+
+def plan_step(epic: EpicView, closed: Callable[[str], bool]) -> str:
+    if epic.orchestration_ready:
+        return "orchestrated"
+    if epic.plan_approved:
+        return "orchestrate_pending"
+    if open_questions(epic.comments, PLAN) or epic.open_tqs:
+        return "plan_questions"
+    if _newer_input(epic, PLAN, epic.plan_time):
+        return "plan_redraft"
+    if epic.plan:
+        return "plan_review"
+    return "plan_draft" if not waiting_on(epic, closed) else "plan_waiting"
 
 
 def hold(epic: EpicView, stage: str) -> tuple[str, str] | None:
@@ -171,11 +200,17 @@ def hold(epic: EpicView, stage: str) -> tuple[str, str] | None:
 
 
 def suggest(epics: Sequence[EpicView], stage: str, settled: Callable[[str], bool]) -> list[EpicView]:
-    if stage != SPEC:
-        raise ValueError(f"suggest supports only the {SPEC} stage")
-    chosen = [e for e in epics
-              if e.status in ("open", "in_progress") and not e.requirement_confirmed and not e.container
-              and all(settled(blocker) for blocker in e.blockers)]
+    """The epics ready for the stage. `settled` tells whether a blocker is closed or has its spec confirmed (spec
+    stage), or is closed (plan stage, where every epic with a confirmed spec is listed at any step)."""
+    if stage == PLAN:
+        chosen = [e for e in epics
+                  if e.status in ("open", "in_progress") and e.requirement_confirmed and not e.orchestration_ready]
+    elif stage == SPEC:
+        chosen = [e for e in epics
+                  if e.status in ("open", "in_progress") and not e.requirement_confirmed and not e.container
+                  and all(settled(blocker) for blocker in e.blockers)]
+    else:
+        raise ValueError(f"unknown stage {stage}")
 
     def group(e: EpicView) -> int:
         return 0 if e.in_active_milestone else 1 if "roadmap" in e.labels else 2
@@ -225,7 +260,7 @@ def question_list(questions: Sequence[tuple[str, Question]]) -> str:
     for epic, items in groups.items():
         lines = [epic]
         for question in items:
-            lines.append(f"{epic}-{question.n}: {question.text}")
+            lines.append(f"{epic}-{question.label}: {question.text}")
             lines.extend(f"  {number}. {option}{' (recommended)' if number == 1 else ''}"
                          for number, option in enumerate(question.options, 1))
         blocks.append("\n".join(lines))
@@ -234,16 +269,37 @@ def question_list(questions: Sequence[tuple[str, Question]]) -> str:
 
 _COLUMNS = (("Epic", "epic"), ("Step", "step"), ("File", "file"), ("Summary", "summary"),
             ("Assumptions", "assumptions"), ("Citations", "citations"))
+APPROVALS = ("production-impacting parallel work", "change of execution strategy", "skip worktrees")
+_APPROVAL = re.compile(r"^- Approval needed: (.+?)\s*$")
 
 
-def review_table(rows: Sequence[Mapping[str, Any]]) -> str:
-    """A markdown table, one row per epic at review; a missing value shows as `-`."""
+def approvals(plan: str) -> list[str]:
+    """The approvals a plan asks for: each `- Approval needed: <name>` line under `## Notes` whose name is one of
+    `APPROVALS`, once, in file order."""
+    found: list[str] = []
+    inside = False
+    for line in plan.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Notes"
+            continue
+        match = _APPROVAL.match(line) if inside else None
+        if match and match.group(1) in APPROVALS and match.group(1) not in found:
+            found.append(match.group(1))
+    return found
+
+
+def review_table(rows: Sequence[Mapping[str, Any]], stage: str = SPEC) -> str:
+    """A markdown table, one row per epic at review; a missing value shows as `-`. The plan stage adds the
+    `Approvals` column."""
     def cell(value: Any) -> str:
+        if isinstance(value, (list, tuple)):
+            value = ", ".join(value)
         text = "-" if value is None or value == "" else str(value)
         return " ".join(text.replace("|", "/").split())
 
-    lines = ["| " + " | ".join(title for title, _ in _COLUMNS) + " |", "|" + "---|" * len(_COLUMNS)]
-    lines.extend("| " + " | ".join(cell(row.get(key)) for _, key in _COLUMNS) + " |" for row in rows)
+    columns = _COLUMNS + ((("Approvals", "approvals"),) if stage == PLAN else ())
+    lines = ["| " + " | ".join(title for title, _ in columns) + " |", "|" + "---|" * len(columns)]
+    lines.extend("| " + " | ".join(cell(row.get(key)) for _, key in columns) + " |" for row in rows)
     return "\n".join(lines)
 
 
