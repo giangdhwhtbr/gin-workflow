@@ -26,7 +26,7 @@ Unclear requirements never raise the model or effort. Research returns `file:lin
 - Constraints:
   - The build needs `artifacts.layout: sdd` (spec Decision 5), as `gin specs export` does (`specs_cli.py:143`); the legacy layout exits 2.
   - Exit codes follow the specs CLI (`specs_cli.py:1`, `specs_cli.py:259-271`): 0 ok, 1 findings, 2 usage or environment error.
-  - The standard library only, except python-pptx, imported only by the deck writer, as boto3 is for the s3 store (`attach_s3.py:16-23`).
+  - The standard library only, except python-pptx, imported only by the deck writer, as boto3 is for the s3 store (`attach_s3.py:14-22`).
   - `plugins/gin-workflow/src` never names `gin-ba` (`tests/gin_ba/test_ba_packaging.py:111-116`), in code, docstrings, templates, or messages.
   - A config without the new keys stays valid; no `schema_version` change and no migration (spec Assumptions). The top level of the config schema already allows unknown sections (`schemas.py:325`); `artifacts` lists its keys (`schemas.py:130-133`).
 - Non-goals: a translation no person approved, editing specs from the review page, a PDF writer, the legacy layout, and any change to `gin specs export`, `srs.html`, or `srs-capability.html`.
@@ -57,7 +57,7 @@ From the spec, kept as written:
 - D1. The CLI is the subgroup `gin specs delivery` in gin; the agent work of the enrich step is the new gin-ba skill `/gin-ba:deliver` (spec Decision 1).
 - D2. python-pptx is optional and imported only by the deck writer (spec Decision 2).
 - D3. A screen is each `### <Screen>` heading under `## As-is behaviour` of a dated folder's `description.md`, read by `specs_assets._screens` (`specs_assets.py:138-154`), with the image of its `Screenshot:` line (`plugins/gin-ba/src/skills/capture/references/legacy-description.md:44`) (spec Decision 3).
-- D4. Two new customer templates, `delivery.html` and `delivery-capability.html`, overridable through `specs.template_text` (`specs.py:251-257`); render reuses `markdown_html`, `Embed`, `fill`, `mermaid_script`, and `_template` of `specs_export.py:95`, `:29-46`, `:495-497`, `:500-508`, `:511-519` (spec Decision 4).
+- D4. Two new customer templates, `delivery.html` and `delivery-capability.html`, overridable through `specs.template_text` (`specs.py:251-257`); render reuses `markdown_html`, `Embed`, `fill`, `mermaid_script`, and `_template` of `specs_export.py:95`, `:29-45`, `:495-497`, `:500-508`, `:511-519` (spec Decision 4).
 - D5. The build needs the SDD layout (spec Decision 5).
 
 From the spec's recommended answers to its open questions (listed as assumed in the result):
@@ -68,10 +68,10 @@ From the spec's recommended answers to its open questions (listed as assumed in 
 
 Added by this plan:
 
-- D9. Without `--ref`, collect reads the tip of `main`, else of `master` (the branches `specs.default_base` tries, `specs.py:1177-1182`), drafted on the recommended option of TQ-1. `--ref` takes any commit-ish. The resolved full commit hash is the `ref` of the JSON output and the `source_commit` of a manifest. A ref that does not resolve exits 2.
+- D9. Without `--ref`, collect reads the tip of `main`, else of `master` (the branches `specs.default_base` tries, `specs.py:1177-1182`), as decided in TQ-1 of the spec (option a). `--ref` takes any commit-ish. The resolved full commit hash is the `ref` of the JSON output and the `source_commit` of a manifest. A ref that does not resolve exits 2.
 - D10. The snapshot: `git ls-tree` checks which of `artifacts.specs` and `artifacts.changes` exist at the commit, `git archive --format=tar <commit> -- <those paths>` streams them, and `tarfile` extracts regular files and folders into a `tempfile.TemporaryDirectory`, refusing a link or a member path outside it (no reliance on `filter="data"`). The existing readers then run with that folder as the root and the same `cfg`.
 - D11. Items, manifests, and the `delivery` config are read from the working tree.
-- D12. Units, in this order per capability (capabilities sorted): `purpose`, `use-case` (sorted by slug), `diagram` (sorted by stem), `screen` (folders oldest first, screens in heading order), `requirement` (living in spec order, then proposed by REQ-ID). A use case id is `<cap>/<slug>`, as the SRS shows it (`specs_export.py:431-433`); a use case whose slug is `purpose` collides with the purpose unit and collect exits 2 naming the file. A screen slug is the heading lowercased with each run of characters outside `[a-z0-9]` turned into `-`, trimmed of `-`; two screens of one folder with the same slug exit 2.
+- D12. Units, in this order per capability (capabilities sorted): `purpose`, `use-case` (sorted by slug), `diagram` (sorted by stem), `screen` (folders oldest first, screens in heading order), `requirement` (living in spec order, then proposed by REQ-ID). A use case id is `<cap>/<slug>`, as the SRS shows it, confirmed by the user's answer: `<cap>` is the capability folder name and `<slug>` the use case file stem, the id `_with_id` writes (`specs_export.py:431-433`) and the section anchor `<cap>-<slug>` uses (`specs_export.py:336`); the spec's `<CAP>/<slug>` in Collect 2 means this id, not an uppercased one; a use case whose slug is `purpose` collides with the purpose unit and collect exits 2 naming the file. A screen slug is the heading lowercased with each run of characters outside `[a-z0-9]` turned into `-`, trimmed of `-`; two screens of one folder with the same slug exit 2.
 - D13. Unit text: `purpose` is the `## Purpose` body (`specs_export._section`, `specs_export.py:170-172`); `requirement` is `Block.text`; `use-case` is the file text; `diagram` is the file text, Mermaid blocks included; `screen` is its `### ` section up to the next `###` or `##` heading, without the `Screenshot: \`<path>\`.` sentence. Every screen is a text unit like purpose, requirement, and use case; a diagram is not (it takes diagram items). Every dated folder with an `## As-is behaviour` section counts, confirmed or not; an `exclude` glob leaves a folder out.
 - D14. `source_hash`: a requirement uses `specs.block_hash(Block.text)` (`specs.py:296-302`); every other unit uses `specs.block_hash` of its text after `drop_sections`; a screen uses `sha256(block_hash(text).encode() + b"\n" + image_bytes)`, and only the text part when the image is missing (render then lists the missing image). `strip` never enters a hash.
 - D15. Leak patterns, applied to the shown text (after `drop_sections` and `strip`): bead id `\b<re.escape(prefix)>-[0-9a-z][0-9a-z-]*(?:\.\d+)*\b` with the prefix from `specs._bd(root, ["config", "get", "issue_prefix"])` (`specs.py:1154-1174`; `gin task config get issue_prefix` prints `gin-workflow` here), left out when that call raises `SpecsError`; `\bTQ-\d+\b`; `(?m)^Epic:`; code citation `[\w./-]+\.\w+:\d+`; `<!--`; e-mail `[\w.+-]+@[\w-]+(?:\.[\w-]+)+`. Pattern names in findings: `bead id`, `technical question`, `epic line`, `code citation`, `html comment`, `email`, and `leak_patterns[<i>]`. The excerpt is the match with up to 20 characters each side, whitespace joined. An invalid regular expression in `strip` or `leak_patterns` exits 2.
@@ -109,7 +109,7 @@ execution_strategy:
   - Create `plugins/gin-workflow/src/templates/delivery.html`
   - Create `plugins/gin-workflow/src/templates/delivery-capability.html`
   - Modify `docs/reference/cli.md:254-290` (the `delivery collect` row)
-  - Modify `docs/reference/config.md:123-138` (`artifacts.delivery`, and a new `### delivery` section after `### qa`)
+  - Modify `docs/reference/config.md:123-138,194-196` (`artifacts.delivery`, and a new `### delivery` section after `### qa`)
   - Create `tests/workflow_core/delivery_fixtures.py` (the fixture repository)
   - Create `tests/workflow_core/test_specs_delivery.py`
   - Test `tests/workflow_core/test_config_examples.py`
@@ -133,7 +133,7 @@ execution_strategy:
   - `specs_delivery_cli.add_parser(sub, common)` and `specs_delivery_cli.run(root, config, cfg, args) -> int`.
   - CLI: `gin specs delivery collect [--ref REF] [--format text|json]`.
 - **Tests** (`test_specs_delivery.py`, class `CollectTests`, on the fixture of the spec's Testing section: two capabilities, a dated capture folder with two screens and their images, a use case, a diagram, an open change, a commit on `main`):
-  - `test_lists_each_unit_kind_with_stable_ids` (US-1 AC1): ids and kinds of every unit; text output lines `<id> <kind> <status> <hash prefix>`.
+  - `test_lists_each_unit_kind_with_stable_ids` (US-1 AC1): ids and kinds of every unit, the use case id `<cap>/<slug>` with the capability folder name as written (D12); text output lines `<id> <kind> <status> <hash prefix>`.
   - `test_open_change_requirement_is_proposed` and `test_open_changes_false_leaves_it_out` (US-1 AC2).
   - `test_uncommitted_edit_does_not_change_the_hash` (US-1 AC3), and `test_ref_reads_another_commit`.
   - `test_default_ref_is_the_tip_of_main_from_a_feature_branch` (D9).
@@ -260,7 +260,7 @@ execution_strategy:
 - **Why:** a self-contained writer over an optional library, following the boto3 pattern; the slide list and box scaling are fixed.
 - **Acceptance criteria**: the tests below pass, the python-pptx ones where it imports; `render` without `--decks` never imports `pptx`; review approved.
 - **Estimated complexity**: medium
-- **Decisions**: D2, D7, D24. `require_pptx()` mirrors `attach_s3.require_boto3` (`attach_s3.py:16-23`) and raises `models.DependencyUnavailableError` with `Install it with: python3 -m pip install python-pptx`; `render --decks` calls it before building anything, so nothing is written, and the CLI exits 2 with that message on stderr. Decks are 16:9, saved to `BytesIO` and added to `Build.files` as `deck-<lang>.pptx`. Slide order: a title slide (document title and date), then per capability a purpose slide, one slide per screen (image fitted to the slide, a rectangle with its number per box, the legend as a text box, the linked use case title), one slide per diagram when `mmdc` resolves (the language's Mermaid source written to a temporary `.mmd` and rendered with `mmdc -i <in> -o <out>.png`; a non-zero exit lists the diagram as left out), and requirement slides of at most six statements. Text in a slide uses the same approved items and fallbacks as the HTML.
+- **Decisions**: D2, D7, D24. `require_pptx()` mirrors `attach_s3.require_boto3` (`attach_s3.py:14-22`) and raises `models.DependencyUnavailableError` with `Install it with: python3 -m pip install python-pptx`; `render --decks` calls it before building anything, so nothing is written, and the CLI exits 2 with that message on stderr. Decks are 16:9, saved to `BytesIO` and added to `Build.files` as `deck-<lang>.pptx`. Slide order: a title slide (document title and date), then per capability a purpose slide, one slide per screen (image fitted to the slide, a rectangle with its number per box, the legend as a text box, the linked use case title), one slide per diagram when `mmdc` resolves (the language's Mermaid source written to a temporary `.mmd` and rendered with `mmdc -i <in> -o <out>.png`; a non-zero exit lists the diagram as left out), and requirement slides of at most six statements. Text in a slide uses the same approved items and fallbacks as the HTML.
 - **Interfaces**:
   - `specs_delivery_deck.require_pptx() -> ModuleType`.
   - `specs_delivery_deck.deck(lang: str, title: str, date: str, chapters: Sequence[Mapping[str, Any]], mmdc: str | None) -> tuple[bytes, list[str]]` (deck bytes, left-out diagram ids).
@@ -339,5 +339,5 @@ execution_strategy:
 ## Notes
 - The user may override `Model:` and `Effort:` before plan approval.
 - Deliverable merge-holds (e.g. "remain open until human-confirmed merge") apply only to the parent bead. Track beads close upon passing tests and code review, which unblocks dependent tracks.
-- Drafted on the recommended option of TQ-1 (D9); a different decision changes only `default_ref` of Track 1 and its test.
+- TQ-1 of the spec is decided (option a, D9): collect reads the tip of `main`, else of `master`.
 - python-pptx is not installed on this machine and `mmdc` is not on PATH, so the deck tests and the clean-build release tests skip here unless a track installs python-pptx in its environment; the dispatching session should run them once with it installed.
