@@ -112,6 +112,18 @@ The owner of a lane bead claims it with `gin team claim <bead>` and, in the lane
 
 A member's ship delivers the closed tracks of their lane in one pull request, opened with `gin ship pr --lane <name>`. After it merges, `gin ship close --lane <name>` cleans up the lane. The approval, `gin team check --gate ship`, and `gin team complete` stay separate commands ([lanes](../reference/cli.md#lanes-in-team-mode)). Once merged pull requests list every track of the epic, and, when `feat/<topic>` exists on the parent's `origin`, its pull request too, an area lead runs `gin team complete <epic>`. It reads the `Tracks:` line of each merged pull request, closes any open `prep` children, then closes the epic with the merged pull request URLs as the reason. Otherwise it lists what is missing and exits 1 ([command reference](../reference/cli.md#gin-team)).
 
+### Batch discuss and batch plan
+
+By convention, a business analyst runs `/gin:batch-discuss` to draft and send the specs, and a developer runs `/gin:batch-plan` once the spec pull requests have merged. Neither command checks the runner's roles.
+
+`gin batch prepare` gives each spec draft the runner's `technical` value, the one `gin team whoami` shows. For a runner without a technical role, the drafter asks business questions only. It writes each technical point as a `- TQ-<n>:` line under `## Open Technical Questions`, which `/gin:batch-plan` settles.
+
+When `requirement_confirmed` has a policy for the epic's kind, the spec is committed on `spec/<topic>`. The user's `ok` in the review table approves opening the pull request, not the gate. The skill pushes the branch, opens the pull request, and writes `[gin batch] spec: pr <url>` on the epic. The epic then stays at step `spec_pr`. Each run tries `gin record requirement-confirmed --evidence <url>`, which exits 1 and prints the missing approvals until the pull request is merged and approved. Without a policy, the spec follows the flow outside team mode on `feat/<topic>`.
+
+When `plan_approved` has a policy, the plan is committed on `plan/<topic>`, created from `origin/<default branch>` after `git fetch origin <default branch>`. A spec worktree `.planning/worktrees/<epic>` left on `spec/<topic>` in that clone is removed first. When it has uncommitted changes, nothing is removed and the epic fails with `spec worktree .planning/worktrees/<epic> has uncommitted changes`. The plan then goes through its pull request as the spec did, with `[gin batch] plan: pr <url>`, step `plan_pr`, and `gin record plan-approved`.
+
+The batch never orchestrates in team mode. `/gin:batch-plan` ends with `/gin:orchestrate <epic>` for each epic with an approved plan ([command reference](../reference/cli.md#gin-batch)).
+
 ## Quick in team mode
 
 In team mode, `/gin:quick` started on the base branch pushes `quick/<slug>` and opens a pull request. Its description, passed with the host CLI's body option, lists the covering QA cases of each confirmed capability and the ship approval line. The skill records a `[gin quick]` comment on the `--epic`, the `--milestone`, or the active milestone, and runs `gin team sync` when shared Beads is set. `gin team pending` lists the open quick pull requests. The person who merges runs `gin team check --gate ship <pr-url>`.

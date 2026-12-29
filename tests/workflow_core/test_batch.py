@@ -110,6 +110,31 @@ class StepTests(unittest.TestCase):
         self.assertEqual(step(blockers=("open1",)), "plan_review")
         self.assertEqual(batch.waiting_on(view(blockers=("done", "open1", "open2")), closed), ["open1", "open2"])
 
+    def test_spec_pr_and_plan_pr_steps(self):
+        q = comment("[gin question] spec-1: q | a", "2026-01-02T00:00:00Z")
+        spec_pr = comment("[gin batch] spec: pr https://github.com/org/app/pull/7", "2026-01-03T00:00:00Z")
+        newer_pr = comment("[gin batch] spec: pr https://github.com/org/app/pull/9", "2026-01-05T00:00:00Z")
+        plan_pr = comment("[gin batch] plan: pr https://github.com/org/app/pull/8", "2026-01-04T00:00:00Z")
+        measured = comment("[gin batch] spec: evidence=1 assumed=0 asked=0 citations_rejected=0", "2026-01-06T00:00:00Z")
+        spec = dict(spec="s", spec_time="2026-01-01T00:00:00Z")
+        self.assertEqual(batch.spec_step(view(requirement_confirmed=True, comments=(spec_pr,), **spec)), "confirmed")
+        self.assertEqual(batch.spec_step(view(comments=(q, spec_pr), **spec)), "spec_pr")
+        self.assertEqual(batch.spec_step(view(comments=(plan_pr,), **spec)), "spec_review")
+        self.assertEqual(batch.pr_url((newer_pr, spec_pr, measured, plan_pr), SPEC), "https://github.com/org/app/pull/9")
+        self.assertEqual(batch.pr_url((spec_pr, plan_pr), PLAN), "https://github.com/org/app/pull/8")
+        self.assertIsNone(batch.pr_url((measured,), SPEC))
+
+        closed = {"done"}.__contains__
+        plan = dict(requirement_confirmed=True, plan="p", plan_time="2026-01-01T00:00:00Z")
+        plan_q = comment("[gin question] plan-1: q | a", "2026-01-02T00:00:00Z")
+        self.assertEqual(batch.plan_step(view(orchestration_ready=True, comments=(plan_pr,), **plan), closed),
+                         "orchestrated")
+        self.assertEqual(batch.plan_step(view(plan_approved=True, comments=(plan_pr,), **plan), closed),
+                         "orchestrate_pending")
+        self.assertEqual(batch.plan_step(view(comments=(plan_q, plan_pr), open_tqs=("TQ-1",), **plan), closed),
+                         "plan_pr")
+        self.assertEqual(batch.plan_step(view(comments=(spec_pr,), **plan), closed), "plan_review")
+
 
 class HoldTests(unittest.TestCase):
     def test_holds(self):

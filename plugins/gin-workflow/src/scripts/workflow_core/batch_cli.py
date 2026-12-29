@@ -3,9 +3,10 @@ input of the `batch-draft` workflow; the close of a run; and the sums of the mea
 refused or failed, 2 usage.
 
 `--suggest` lists the epics ready for the stage and writes nothing. With ids, `prepare` takes the batch lock, gives
-each epic to draft, or at a question or review step, its worktree `.planning/worktrees/<epic>` on `feat/<topic>`, and
-labels each epic to draft `batch:drafting`. An error of one epic fails that epic only; it gets no comment. Stage
-`plan` takes only epics with a confirmed spec and reads the spec's open technical questions.
+each epic to draft, or at a question, review, or pull request step, its worktree `.planning/worktrees/<epic>` on
+`feat/<topic>`, and labels each epic to draft `batch:drafting`. In team mode a gate with a policy puts the spec on
+`spec/<topic>` and the plan on `plan/<topic>`, from `origin/<default>`. An error of one epic fails that epic only; it
+gets no comment. Stage `plan` takes only epics with a confirmed spec and reads the spec's open technical questions.
 
 `close` checks each reported commit and file (spec lint, or `gin orchestrate --check` for a plan), writes the
 question, measurement, and failure comments, removes the label, and prints the question list or the review table."""
@@ -26,22 +27,23 @@ import sys
 import tempfile
 from typing import Any, Iterator, Mapping, Sequence
 
-from . import (batch, batch_schemas, checkout, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file, schedule,
-               schedule_cli, tasks, team_beads, workspace, worktrees)
+from . import (batch, batch_schemas, checkout, epic_kind, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file,
+               schedule, schedule_cli, tasks, team_beads, workspace, worktrees)
 from .catalog import catalog_for
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import WorkflowEvent
 from .project import project_settings
 from .project_detect import detect_project
 from .specs import SpecsError, lint_design_spec, plugin_templates_dir, technical_questions, template_text
-from .team import load_team
+from .team import TeamConfig, TeamError, has_policy, require_member, team_for_repo
 
 LOCK = ".agent-workflow/runtime/batch.lock"
 RUNTIME = ".agent-workflow/runtime/batch"
 POINTS_GUIDE = "roadmap/references/story-points.md"
 PLAN_SCHEMA = "plan/plan-schema.md"
 TEMPLATES = ("design-spec.md", "user-story.md")
-PENDING_STEPS = frozenset({"spec_questions", "spec_review", "plan_questions", "plan_review", "orchestrate_pending"})
+PENDING_STEPS = frozenset({"spec_questions", "spec_review", "spec_pr", "plan_questions", "plan_review", "plan_pr",
+                           "orchestrate_pending"})
 _OPEN = ("open", "in_progress")
 _KINDS = {"spec": (".planning/specs/", re.compile(r"\d{4}-\d{2}-\d{2}-(.+)-design\.md")),
           "plan": (".planning/plans/", re.compile(r"\d{4}-\d{2}-\d{2}-(.+)\.md"))}
@@ -102,8 +104,6 @@ def _context(root: Path, stage: str) -> _Context:
             raise BatchError("batch discuss needs Beads")
     except ConfigValidationError as error:
         raise BatchError(f"invalid configuration: {error}", 2) from error
-    if load_team(cfg) is not None:
-        raise BatchError("batch discuss in team mode comes with part 2")
     rows = _tracker(main, ["list", "--all", "--limit", "0"])
     if not isinstance(rows, list):
         raise BatchError("the task backend is unavailable")
@@ -181,10 +181,10 @@ def _branches(main: Path) -> list[str]:
 
 
 def _taken_branches(main: Path) -> frozenset[str]:
-    """The `feat/*` and `spec/*` branches that exist locally or on `origin`, named without `origin/`: a topic must
-    not reuse one, because `epic_worktree` checks out an `origin` branch as well."""
-    listed = _git(main, "for-each-ref", "--format=%(refname)", "refs/heads/feat", "refs/heads/spec",
-                  "refs/remotes/origin/feat", "refs/remotes/origin/spec").split()
+    """The `feat/*`, `spec/*`, and `plan/*` branches that exist locally or on `origin`, named without `origin/`: a
+    topic must not reuse one, because `epic_worktree` and `plan_worktree` check out an `origin` branch as well."""
+    listed = _git(main, "for-each-ref", "--format=%(refname)", "refs/heads/feat", "refs/heads/spec", "refs/heads/plan",
+                  "refs/remotes/origin/feat", "refs/remotes/origin/spec", "refs/remotes/origin/plan").split()
     return frozenset(name.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/") for name in listed)
 
 
@@ -223,6 +223,12 @@ def _worktree_branch(main: Path, epic: str) -> str | None:
     return next((tree.branch for tree in checkout.worktrees(main) if tree.path == target), None)
 
 
+def _exists(main: Path, branch: str) -> bool:
+    """True when `branch` exists locally or on `origin`."""
+    return bool(_git(main, "branch", "--list", branch).strip()
+                or _git(main, "branch", "-r", "--list", f"origin/{branch}").strip())
+
+
 def epic_worktree(main: Path, epic: str, branch: str) -> Path:
     """`.planning/worktrees/<epic>` on `branch`: reused when it exists on that branch, else checked out from the
     existing branch, else created from the default branch. Nothing is pushed. Raises ValueError for a worktree on
@@ -232,10 +238,50 @@ def epic_worktree(main: Path, epic: str, branch: str) -> Path:
         if held != branch:
             raise ValueError(f"worktree .planning/worktrees/{epic} is on {held or 'a detached HEAD'}, not {branch}")
         return (main / ".planning/worktrees" / epic).resolve()
-    local = _git(main, "branch", "--list", branch).strip()
-    if local or _git(main, "branch", "-r", "--list", f"origin/{branch}").strip():
+    if _exists(main, branch):
         return worktrees.checkout(main, epic, branch)
     return worktrees.create(main, epic, branch, base_ref=team_beads.default_branch(main, None))
+
+
+def plan_worktree(main: Path, epic: str, branch: str) -> Path:
+    """`.planning/worktrees/<epic>` on the team plan branch `branch` (`plan/<topic>`). A worktree on `spec/<topic>`,
+    left by the spec stage, is removed first when `git status --porcelain` there is empty. Then the existing branch
+    is checked out, or the branch is created from `origin/<default>` after `git fetch origin <default>`. Any other
+    worktree is handled as `epic_worktree` does. Nothing is pushed. Raises ValueError for a spec worktree with
+    uncommitted changes and as `epic_worktree` does, RuntimeError when git fails (a fetch failure first, before
+    anything is removed)."""
+    held = _worktree_branch(main, epic)
+    spec_tree = held == f"spec/{branch.removeprefix('plan/')}"
+    if held is not None and not spec_tree:
+        return epic_worktree(main, epic, branch)
+    if spec_tree and _git(main / ".planning/worktrees" / epic, "status", "--porcelain").strip():
+        raise ValueError(f"spec worktree .planning/worktrees/{epic} has uncommitted changes")
+    existing = _exists(main, branch)
+    default = team_beads.default_branch(main, None)
+    if not existing:
+        try:
+            _git(main, "fetch", "origin", default)
+        except RuntimeError as error:
+            raise RuntimeError(f"git fetch origin {default}: {error}") from error
+    if spec_tree:
+        worktrees.cleanup(main, epic)
+    if existing:
+        return worktrees.checkout(main, epic, branch)
+    return worktrees.create(main, epic, branch, base_ref=f"origin/{default}")
+
+
+def _branch(main: Path, team: TeamConfig | None, stage: str, epic: str, topic: str,
+            record: Mapping[str, Any]) -> str:
+    """The epic's branch: in team mode `spec/<topic>` when `requirement_confirmed` has a policy for the epic's kind,
+    or `plan/<topic>` when `plan_approved` has one; else `feat/<topic>`."""
+    if team is not None:
+        # A kind that cannot be read comes back as capability, the default policy.
+        if stage == batch.SPEC and has_policy("requirement_confirmed", team,
+                                              epic_kind.lookup(main, epic, None, record)[0]):
+            return f"spec/{topic}"
+        if stage == batch.PLAN and has_policy("plan_approved", team):
+            return f"plan/{topic}"
+    return f"feat/{topic}"
 
 
 @dataclass(frozen=True)
@@ -268,7 +314,8 @@ def _spec(ctx: _Context, view: batch.EpicView, branches: frozenset[str]) -> _Spe
     # No local branch holds a spec of this epic, so a branch with the topic is taken unless this epic's worktree
     # holds it. simplified: an `origin` branch is not searched for a spec, so it is taken even when it holds one.
     def taken(topic: str) -> bool:
-        return any(branch in branches and branch != mine for branch in (f"feat/{topic}", f"spec/{topic}"))
+        return any(branch in branches and branch != mine
+                   for branch in (f"feat/{topic}", f"spec/{topic}", f"plan/{topic}"))
 
     return _Spec(None, None, batch.derive_topic(view.title, taken))
 
@@ -411,11 +458,10 @@ def _questions(view: batch.EpicView, stage: str, tqs: Sequence[tuple[str, str]] 
             {"key": name, "text": text, "options": [], "rejected": False} for name, text in tqs]
 
 
-def _entry_of(ctx: _Context, stage: str, view: batch.EpicView, step: str, spec: _Spec, worktree: Path,
-              record: Mapping[str, Any], templates: Mapping[str, str | None], guide: str | None,
-              today: str) -> dict[str, Any]:
-    """The input of the drafter of one epic."""
-    branch = f"feat/{spec.topic}"
+def _entry_of(ctx: _Context, stage: str, view: batch.EpicView, step: str, spec: _Spec, branch: str, worktree: Path,
+              record: Mapping[str, Any], templates: Mapping[str, str | None], guide: str | None, today: str,
+              technical: bool) -> dict[str, Any]:
+    """The input of the drafter of one epic; `technical` tells whether the runner has a technical role."""
     drafter, checker = _routes(ctx)
     entry: dict[str, Any] = {
         "epic": view.id, "title": view.title, "text": str(record.get("description") or ""),
@@ -428,7 +474,7 @@ def _entry_of(ctx: _Context, stage: str, view: batch.EpicView, step: str, spec: 
     if stage == batch.SPEC:
         output = f".planning/specs/{today}-{spec.topic}-design.md"
         entry.update({"file": spec.path, "output": output, "templates": templates, "points_guide": guide,
-                      "technical": True, "check": f"gin specs lint --spec {spec.path or output}"})
+                      "technical": technical, "check": f"gin specs lint --spec {spec.path or output}"})
         return entry
     output = f".planning/plans/{today}-{spec.topic}.md"
     entry.update({"file": view.plan, "spec": spec.path, "output": output, "templates": templates,
@@ -457,6 +503,13 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
         row = ctx.beads.get(bead) or {}
         if row.get("issue_type") != "epic" or row.get("status") not in _OPEN:
             raise BatchError(f"{bead} is not an open epic")
+    team = team_for_repo(ctx.main)
+    technical = True
+    if team is not None:
+        try:
+            technical = team.technical(require_member(ctx.main, team))
+        except TeamError as error:
+            raise BatchError(str(error), 2) from error
     reference = POINTS_GUIDE if stage == batch.SPEC else PLAN_SCHEMA
     guide = _skill_file(skills, reference) if skills is not None else None
     result: dict[str, Any] = {
@@ -492,9 +545,10 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
         if guide is None and any(step in batch.DRAFT_STEPS for _, step, _, _, _ in chosen):
             raise BatchError("drafting needs --skills DIR", 2)
         for view, step, spec, record, tqs in chosen:
-            branch = f"feat/{spec.topic}"
             try:
-                worktree = epic_worktree(ctx.main, view.id, branch)
+                branch = _branch(ctx.main, team, stage, view.id, spec.topic, record)
+                make = plan_worktree if branch.startswith("plan/") else epic_worktree
+                worktree = make(ctx.main, view.id, branch)
                 if step in batch.DRAFT_STEPS:
                     _tracker(ctx.main, ["update", view.id, "--add-label", batch.DRAFTING])
             except (ValueError, RuntimeError, BatchError) as error:
@@ -504,9 +558,11 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
                 result["pending"].append({"epic": view.id, "title": view.title, "step": step, "branch": branch,
                                           "worktree": str(worktree),
                                           "file": view.plan if stage == batch.PLAN else spec.path,
+                                          "pr": batch.pr_url(view.comments, stage),
                                           "questions": _questions(view, stage, tqs)})
                 continue
-            result["draft"].append(_entry_of(ctx, stage, view, step, spec, worktree, record, templates, guide, today))
+            result["draft"].append(_entry_of(ctx, stage, view, step, spec, branch, worktree, record, templates, guide,
+                                             today, technical))
     result["failed"].sort(key=lambda item: ids.index(item["epic"]))
     return result
 

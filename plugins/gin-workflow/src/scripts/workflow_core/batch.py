@@ -24,6 +24,7 @@ _QUESTION = re.compile(r"^\[gin question\] ([a-z]+)-(\d+): (.*)$", re.DOTALL)
 _ANSWER = re.compile(r"^\[gin answer\] ([a-z]+-\d+): (.*)$", re.DOTALL)
 _CORRECTION = re.compile(r"^\[gin correction\] ([a-z]+): (.*)$", re.DOTALL)
 _MEASURE = re.compile(r"^\[gin batch\] ([a-z]+)(?: (review))?: (.*)$", re.DOTALL)
+_PR = re.compile(r"^\[gin batch\] ([a-z]+): pr (\S.*)$", re.DOTALL)
 _PAIR = re.compile(r"(\w+)=(\d+)")
 
 
@@ -152,9 +153,21 @@ def later(time: str, than: str) -> bool:
     return _time(time) > _time(than)
 
 
+def pr_url(comments: Sequence[Mapping[str, Any]], stage: str) -> str | None:
+    """The url of the newest `[gin batch] <stage>: pr <url>` comment, or None when there is none."""
+    found = None
+    for item in _ordered(comments):
+        match = _PR.match(item["text"].strip())
+        if match and match.group(1) == stage:
+            found = match.group(2).strip()
+    return found
+
+
 def spec_step(epic: EpicView) -> str:
     if epic.requirement_confirmed:
         return "confirmed"
+    if pr_url(epic.comments, SPEC):
+        return "spec_pr"
     if open_questions(epic.comments, SPEC):
         return "spec_questions"
     if _newer_input(epic, SPEC, epic.spec_time):
@@ -174,6 +187,8 @@ def plan_step(epic: EpicView, closed: Callable[[str], bool]) -> str:
         return "orchestrated"
     if epic.plan_approved:
         return "orchestrate_pending"
+    if pr_url(epic.comments, PLAN):
+        return "plan_pr"
     if open_questions(epic.comments, PLAN) or epic.open_tqs:
         return "plan_questions"
     if _newer_input(epic, PLAN, epic.plan_time):
