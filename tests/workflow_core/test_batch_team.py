@@ -169,6 +169,29 @@ class TeamPrepare(unittest.TestCase):
         [entry] = self.prepare("plan", solo)["draft"]
         self.assertEqual(entry["branch"], "feat/solo")
 
+    def test_plan_stays_on_feat_when_spec_had_no_policy(self):
+        # the spec went through the solo flow on feat/<topic>; plan_approved keeps its default policy
+        self.policy("requirement_confirmed: [ba, be_lead, fe_lead]", "requirement_confirmed: []")
+        epic = self.epic("Solo spec")
+        [entry] = self.prepare("spec", epic)["draft"]
+        self.assertEqual(entry["branch"], "feat/solo-spec")
+        spec_tree = Path(entry["worktree"])
+        path = ".planning/specs/2026-01-01-solo-spec-design.md"
+        (spec_tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (spec_tree / path).write_text(CONFIRMED_SPEC.format(spec=spec_text(epic)), encoding="utf-8")
+        git(spec_tree, "add", path)
+        git(spec_tree, "commit", "-q", "-m", "spec")
+        self.tracker("update", epic, "--remove-label", batch.DRAFTING)  # the spec run closed
+        self.confirm(epic)
+        payload = self.prepare("plan", epic)
+        self.assertEqual(payload["failed"], [])
+        [entry] = payload["draft"]
+        self.assertEqual((entry["step"], entry["branch"], Path(entry["worktree"])),
+                         ("plan_draft", "feat/solo-spec", spec_tree.resolve()))
+        self.assertEqual(self.branch_of(spec_tree), "feat/solo-spec")
+        self.assertTrue((spec_tree / path).is_file())
+        self.assertNotIn("plan/solo-spec", git(self.root, "branch", "--list", "plan/*"))
+
     def test_dirty_spec_worktree_fails_the_epic(self):
         epic, spec_tree = self.merged_spec("Dirty spec")
         (spec_tree / "notes.txt").write_text("unsaved work\n", encoding="utf-8")

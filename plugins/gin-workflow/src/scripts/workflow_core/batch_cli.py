@@ -273,14 +273,16 @@ def plan_worktree(main: Path, epic: str, branch: str) -> Path:
 def _branch(main: Path, team: TeamConfig | None, stage: str, epic: str, topic: str,
             record: Mapping[str, Any]) -> str:
     """The epic's branch: in team mode `spec/<topic>` when `requirement_confirmed` has a policy for the epic's kind,
-    or `plan/<topic>` when `plan_approved` has one; else `feat/<topic>`."""
-    if team is not None:
+    and at the plan stage `plan/<topic>` when the spec went through `spec/<topic>` and `plan_approved` has a policy;
+    else `feat/<topic>`. A spec confirmed on `feat/<topic>` keeps its plan there, so the plan pull request carries
+    the spec as well."""
+    if team is not None and stage in (batch.SPEC, batch.PLAN):
         # A kind that cannot be read comes back as capability, the default policy.
-        if stage == batch.SPEC and has_policy("requirement_confirmed", team,
-                                              epic_kind.lookup(main, epic, None, record)[0]):
-            return f"spec/{topic}"
-        if stage == batch.PLAN and has_policy("plan_approved", team):
-            return f"plan/{topic}"
+        if has_policy("requirement_confirmed", team, epic_kind.lookup(main, epic, None, record)[0]):
+            if stage == batch.SPEC:
+                return f"spec/{topic}"
+            if has_policy("plan_approved", team):
+                return f"plan/{topic}"
     return f"feat/{topic}"
 
 
