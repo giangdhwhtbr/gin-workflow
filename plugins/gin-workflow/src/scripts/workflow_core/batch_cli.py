@@ -821,6 +821,7 @@ def _parser() -> argparse.ArgumentParser:
     done.add_argument("--repository", type=Path, default=None)
     page = sub.add_parser("page")
     page.add_argument("--close", required=True, type=Path, metavar="FILE")
+    page.add_argument("--summary", type=Path, default=None, metavar="FILE")
     page.add_argument("--translations", type=Path, default=None, metavar="FILE")
     page.add_argument("--out", required=True, type=Path, metavar="FILE")
     read_back = sub.add_parser("answers")
@@ -896,11 +897,14 @@ def _close_main(args: argparse.Namespace, root: Path) -> int:
 
 
 def _page_main(args: argparse.Namespace) -> int:
-    """Render the answers page of a close result to `--out`; reads no repository."""
+    """Render the answers page of a close result, with the drafter's notes of `--summary`, to `--out`; reads no
+    repository."""
     close = _results(args.close)
     try:
         listed = batch_page.questions(close)
-        vietnamese = (batch_page.translations(_results(args.translations), listed)
+        drafted = (batch_page.drafts(_results(args.summary), close["stage"], listed) if args.summary
+                   else batch_page.NO_DRAFTS)
+        vietnamese = (batch_page.translations(_results(args.translations), listed, drafted)
                       if args.translations else None)
     except ValueError as error:
         raise BatchError(str(error), 2) from error
@@ -908,8 +912,8 @@ def _page_main(args: argparse.Namespace) -> int:
         template = plugin_templates_dir() / "batch" / "answers-page.html"
     except SpecsError as error:
         raise BatchError(str(error)) from error
-    html = batch_page.render(_read(template, "the answers page template"), listed,
-                             close["stage"], vietnamese)
+    html = batch_page.render(_read(template, "the answers page template"), listed, close["stage"], drafted,
+                             vietnamese)
     try:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(html, encoding="utf-8")

@@ -575,7 +575,7 @@ Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is un
 gin batch prepare --stage spec|plan (--suggest | ID...) [--skills DIR] [--json] [--repository PATH]
 gin batch close --stage spec|plan (--results FILE | --epics ID...) [--json] [--repository PATH]
 gin batch close --abandon ID... [--repository PATH]
-gin batch page --close FILE [--translations FILE] --out FILE
+gin batch page --close FILE [--summary FILE] [--translations FILE] --out FILE
 gin batch answers --close FILE --db FILE
 gin batch report [--json] [ID...] [--repository PATH]
 ```
@@ -813,7 +813,7 @@ It needs no `--stage`.
 
 `page` renders the question list of a `close --json` result as one HTML page, from the plugin template `templates/batch/answers-page.html`.
 The batch skills publish it as a claude-artifacts page when the session has those tools.
-It reads no repository and writes only `--out`, then prints its path.
+It reads no repository and writes only `--out`, creating its parent folders, then prints its path.
 
 The page has one card per question, grouped by epic, with the options as radio buttons, the first checked and marked `recommended`.
 Each card also has a free-text answer and a box to ask Claude about the question.
@@ -821,8 +821,18 @@ A question whose text ends in ` (citation rejected)` shows it as a mark instead.
 A technical question has no options, only the free text.
 The question id is `<epic>-<n>`, or `<epic>-TQ<n>`, as in the question list.
 
+`--summary FILE` takes the summary of the run, the `results_file` that `close --results` read, and adds what the drafter wrote.
+Each card shows the drafter's `answer` and `citation` when either is set.
+Each epic shows its `assumed` items, with their answer and citation, in a collapsed list.
+Only epics of the summary with state `drafted` count.
+Their `asked` questions without `tq` map in order onto the epic's `<stage>-<n>` questions, the order in which `close` numbered them.
+A question with `tq` maps onto the `TQ-<n>` question it names, when the page has it.
+
 `--translations FILE` adds an English and Vietnamese switch.
-The file is `{"questions": {"<question id>": {"text": "...", "options": [...]}}}`; either key may be left out, and `options` must list one text per option.
+The file is `{"questions": {"<question id>": {"text": "...", "options": [...], "answer": "..."}}, "assumed": {"<epic>": [{"text": "...", "answer": "..."}, ...]}}`.
+Every key but `questions` may be left out.
+`options` must list one text per option, and `assumed` one item per assumed item of the epic, in order.
+An `answer` needs a drafter answer on the page to translate.
 The texts are embedded in a JSON script with each `<` written as `\u003c`, and every value is set as text, never as markup.
 
 The page saves through the claude-artifacts database:
@@ -839,7 +849,15 @@ It prints `<question id>: <answer>` per answered question, in the order of the q
 A choice prints the full text of the option at that index; `-1` prints the free text with its whitespace joined into single spaces.
 A free text that is empty prints no line, so the question takes its recommended option.
 
-Both commands exit 2 with `error: <cause>` for a file that cannot be read or parsed, a close result without stage `spec` or `plan` or without questions, a translation of an unknown question or with the wrong number of options, and an answer to an unknown question, a second answer to one question, or a choice that is neither `-1` nor an option index.
+Both commands exit 2 with `error: <cause>` for invalid input:
+
+- a file that cannot be read or parsed
+- a close result without stage `spec` or `plan`, or without questions
+- a summary that fails its schema or is of another stage, or one whose asked questions without `tq` for an epic differ in number from that epic's `<stage>-<n>` questions on the page, when it has any
+- a translation of an unknown question or epic, with the wrong number of options or items, or of an answer the page does not show
+- a `--db` file without an `answers` list
+- an answer to an unknown question, a second answer to one question, or a choice that is neither `-1` nor an option index
+
 `page` exits 1 when the template cannot be read or `--out` cannot be written.
 
 ### Report

@@ -25,6 +25,23 @@ CLOSE = {
 }
 
 
+def shown(ident: str, text: str, klass: str = "asked", answer=None, citation=None, tq=None, rejected=False) -> dict:
+    return {"id": ident, "text": text, "class": klass, "answer": answer, "citation": citation,
+            "options": ["alpha", "beta"], "tq": tq, "rejected": rejected}
+
+
+SUMMARY = {"stage": "plan", "pending": [], "epics": [
+    {"epic": "gin-a", "state": "drafted", "cause": None, "file": "p.md", "commits": ["abc"], "points": None,
+     "questions": [shown("q1", "Store is Beads", "evidence", "Beads", "a.py:1"),
+                   shown("q2", "Which store?", answer="Beads, the default", citation="docs/state.md:3"),
+                   shown("q3", "Lock timeout", "assumed", "60 s", "locking.py:9"),
+                   shown("q4", "Keep the lock?", answer="yes", citation="batch_cli.py:380", rejected=True),
+                   shown("q5", "Retry count", "assumed")]},
+    {"epic": "gin-b", "state": "drafted", "cause": None, "file": "p.md", "commits": ["def"], "points": None,
+     "questions": [shown("q1", "Which hash?", answer="sha256", citation="hash.py:2", tq="TQ-3"),
+                   shown("q2", "Old point", answer="x", citation="y", tq="TQ-1")]}]}
+
+
 def run(*argv: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -78,9 +95,73 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("<", data)
         self.assertIn("\\u003c/script>", data)
         parsed = json.loads(data)["translations"]
-        self.assertEqual(parsed["gin-a-1"]["text"], "Kho nào? </script><b>")
-        self.assertEqual(parsed["gin-a-1"]["options"], ["Beads, mặc định", "một tệp"])
+        self.assertEqual(parsed["q/gin-a-1/text"], "Kho nào? </script><b>")
+        self.assertEqual([parsed["q/gin-a-1/option/0"], parsed["q/gin-a-1/option/1"]], ["Beads, mặc định", "một tệp"])
+        self.assertEqual(parsed["q/gin-b-TQ3/text"], "Hàm băm nào?")
+        for key in parsed:
+            self.assertIn(f'data-tr="{key}"', html)
         self.assertIn('id="language"', html)
+
+    def summary_page(self, *extra: str) -> str:
+        return self.render("--summary", str(self.write("summary.json", SUMMARY)), *extra)
+
+    def test_summary_shows_the_drafter_answers_and_the_assumed_items(self):
+        html = self.summary_page()
+        cards = {ident: re.search(rf'<article [^>]*data-id="{ident}".*?</article>', html, re.DOTALL).group(0)
+                 for ident in ("gin-a-1", "gin-a-2", "gin-b-TQ3")}
+        # The asked questions without tq map in order onto plan-1 and plan-2; the evidence one is not asked.
+        self.assertIn("Beads, the default", cards["gin-a-1"])
+        self.assertIn("<code>docs/state.md:3</code>", cards["gin-a-1"])
+        self.assertIn("<code>batch_cli.py:380</code>", cards["gin-a-2"])
+        self.assertNotIn("a.py:1", html)
+        # A tq question maps onto its TQ-<n> card; a TQ without a card is left out.
+        self.assertIn("sha256", cards["gin-b-TQ3"])
+        self.assertIn("<code>hash.py:2</code>", cards["gin-b-TQ3"])
+        self.assertNotIn("Old point", html)
+        assumed = re.search(r'<section id="epic-gin-a">.*?<details class="assumed">(.*?)</details>', html,
+                            re.DOTALL).group(1)
+        self.assertIn("(2)", assumed)
+        for needle in ("Lock timeout", "60 s", "<code>locking.py:9</code>", "Retry count"):
+            self.assertIn(needle, assumed)
+        self.assertNotIn('class="assumed"', html.split('<section id="epic-gin-b">')[1])
+
+    def test_translations_of_the_drafter_notes(self):
+        translations = self.write("vi.json", {
+            "questions": {"gin-a-1": {"answer": "Beads, <mặc định>"}, "gin-b-TQ3": {"answer": "sha256 như cũ"}},
+            "assumed": {"gin-a": [{"text": "Thời gian chờ khóa", "answer": "60 giây"}, {"text": "Số lần thử"}]}})
+        html = self.summary_page("--translations", str(translations))
+        data = re.search(r'<script type="application/json" id="page-data">(.*?)</script>', html, re.DOTALL).group(1)
+        self.assertNotIn("<", data)
+        parsed = json.loads(data)["translations"]
+        self.assertEqual(parsed["q/gin-a-1/answer"], "Beads, <mặc định>")
+        self.assertEqual(parsed["a/gin-a/0/answer"], "60 giây")
+        self.assertEqual(parsed["a/gin-a/1/text"], "Số lần thử")
+        for key in parsed:
+            self.assertIn(f'data-tr="{key}"', html)
+
+    def test_invalid_summary_or_note_translation_exits_2(self):
+        wrong_count = json.loads(json.dumps(SUMMARY))
+        wrong_count["epics"][0]["questions"].append(shown("q6", "Extra"))
+        cases = {"schema": {"stage": "plan"}, "stage": {**SUMMARY, "stage": "spec"}, "count": wrong_count}
+        for name, value in cases.items():
+            with self.subTest(case=name):
+                code, _, err = run("page", "--close", str(self.close), "--summary", str(self.write("s.json", value)),
+                                   "--out", str(self.out))
+                self.assertEqual(code, 2, err)
+                self.assertIn("error:", err)
+        summary = self.write("summary.json", SUMMARY)
+        for name, value in {"answer not shown": {"questions": {"gin-a-2": {}, "gin-b-TQ3": {}},
+                                                 "assumed": {"gin-a": [{"answer": "x"}, {"answer": "y"}]}},
+                            "assumed count": {"questions": {}, "assumed": {"gin-a": [{"text": "x"}]}},
+                            "assumed of unknown epic": {"questions": {}, "assumed": {"gin-b": []}}}.items():
+            with self.subTest(case=name):
+                code, _, err = run("page", "--close", str(self.close), "--summary", str(summary), "--translations",
+                                   str(self.write("t.json", value)), "--out", str(self.out))
+                self.assertEqual(code, 2, err)
+        code, _, err = run("page", "--close", str(self.close), "--translations",
+                           str(self.write("t.json", {"questions": {"gin-a-1": {"answer": "x"}}})), "--out", str(self.out))
+        self.assertEqual(code, 2, err)
+        self.assertFalse(self.out.exists())
 
     def test_without_translations_the_page_has_no_switch(self):
         html = self.render()
@@ -131,6 +212,9 @@ class AnswersTests(unittest.TestCase):
         self.assertEqual(out.splitlines(), ["gin-a-1: Beads, the default", "gin-a-2: no", "gin-b-TQ3: sha256, as today"])
         self.assertNotIn("gin:ship", out)
 
+    def test_an_empty_answers_list_is_valid(self):
+        self.assertEqual(self.answers({"answers": []})[:2], (0, ""))
+
     def test_empty_free_text_is_left_out(self):
         code, out, err = self.answers({"answers": [{"id": "gin-a-1", "data": {"choice": -1, "text": "  "}}]})
         self.assertEqual((code, out), (0, ""), err)
@@ -144,6 +228,7 @@ class AnswersTests(unittest.TestCase):
             "duplicate id": {"answers": [{"id": "gin-a-1", "data": {"choice": 0}},
                                          {"id": "gin-a-1", "data": {"choice": 1}}]},
             "no answers list": {"answers": {"gin-a-1": 0}},
+            "no answers key": {"asks": []},
         }
         for name, db in cases.items():
             with self.subTest(case=name):
@@ -172,7 +257,8 @@ class SkillTextTests(unittest.TestCase):
     def test_page_procedure_keeps_asks_apart_and_reads_back(self):
         text = (self.SRC / "skills/batch-discuss/answers-page.md").read_text(encoding="utf-8")
         for needle in ("gin batch page --close", "--translations", "gin batch answers --close", "`asks`",
-                       "write no `[gin answer]`", "declare_capabilities", "review table stays in the chat"):
+                       "write no `[gin answer]`", "declare_capabilities", "review table stays in the chat",
+                       "--summary <results_file>", "On exit 1 or 2", "nextCursor"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
 
