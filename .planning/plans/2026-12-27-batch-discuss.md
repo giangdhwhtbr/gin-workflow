@@ -397,7 +397,7 @@ execution_strategy:
 - **Model:** `opus`
 - **Effort:** `high`
 - **Why:** this crosses team policy (`team.has_policy`, `authorize_record`), host pull requests, and per-member clones and branches. A wrong branch base or a removed worktree with uncommitted work loses a member's work.
-- **Acceptance criteria**: the named tests pass; all `test_batch*.py`, `test_team*.py`, and `test_execute_team.py` pass; the review approves. The roadmap constraint on team changes (`.planning/roadmap.md:45`) is met before the release: the change is checked on the team's project.
+- **Acceptance criteria**: the named tests pass; all `test_batch*.py`, `test_team*.py`, and `test_execute_team.py` pass; the review approves. The check on the team's project (`.planning/roadmap.md:45`) is dropped for this track: the user decided on 2026-12-29 that it cannot be done.
 - **Estimated complexity**: high
 - **Decisions**:
   - Steps: `spec_pr` comes right after `confirmed` in `spec_step`, and `plan_pr` right after `orchestrate_pending` in `plan_step`. Each applies when a `[gin batch] <stage>: pr <url>` comment exists. The url is the text after `pr `.
