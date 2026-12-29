@@ -171,7 +171,8 @@ def resolve_context(start: Path, args: argparse.Namespace) -> Context:
     return Context(
         main_root=main_root, worktree=worktree, branch=branch, base=_base(worktree, args.base, plan.get("base")),
         workflow_id=args.workflow_id, epic=epic, standalone=standalone, children=children,
-        topic=next((name.removeprefix("feat/") for name in (planned, branch) if name.startswith("feat/")), ""),
+        topic=(planned.removeprefix("feat/") or epic) if standalone else
+        next((name.removeprefix("feat/") for name in (planned, branch) if name.startswith("feat/")), ""),
         state=state, team=team, space=space, sdd=project.get("layout") == "sdd",
         ledger=bool(project.get("review_ledger")), run_at=str(project.get("run_at", "push")), backend=backend,
         actor=getattr(args, "actor", None) or _git(worktree, "config", "user.email").stdout.strip(),
@@ -1148,11 +1149,39 @@ def _on_feature(context: Context, subcommand: str) -> StepResult:
                       next=f"run gin ship {subcommand} from the {feature} checkout")
 
 
+def checkout_of(main_root: Path, branch: str) -> Path | None:
+    """The worktree that has `branch` checked out, or None."""
+    holder = _git(main_root, "branch", "--list", "--format=%(worktreepath)", branch).stdout.strip()
+    return Path(holder) if holder else None
+
+
+def _standalone_elsewhere(context: Context) -> StepResult | None:
+    """A standalone bead that recorded no branch ships `feat/<bead>`: refuse any other named checkout."""
+    if not context.standalone or context.lane_branch or _recorded_branch(context) or context.planned_branch:
+        return None
+    feature = f"feat/{context.epic}"
+    if context.branch in ("", feature, context.base):
+        return None
+    subcommand = context.subcommand
+    holder = checkout_of(context.main_root, feature)
+    again = f"run gin ship {subcommand} from {holder}" if holder else \
+        f"git checkout {feature}, then run gin ship {subcommand} again"
+    return StepResult("branch", "failed", f"HEAD is on {context.branch}", cause=f"{subcommand} runs on {feature}",
+                      next=again)
+
+
+def check_branch(context: Context) -> StepResult:
+    """`check`: the branch refusal of the subcommands, for a standalone bead on another checkout."""
+    return _standalone_elsewhere(context) or StepResult("branch", "ok", context.branch)
+
+
 def branch(context: Context) -> StepResult:
     """`merge`: HEAD is the feature branch, or a branch of a run that already merged it."""
     if not context.branch:
         return StepResult("branch", "failed", "detached HEAD", cause="merge needs a named branch",
                           next="choose the pr, keep, or discard option")
+    if (elsewhere := _standalone_elsewhere(context)) is not None:
+        return elsewhere
     if context.branch != _feature(context) and merge_commit(context):
         return StepResult("branch", "ok", f"{_feature(context)} is merged into {context.base}")
     return _on_feature(context, "merge")
@@ -1162,6 +1191,8 @@ def discard_branch(context: Context) -> StepResult:
     """`discard`: HEAD is the feature branch, or detached, and then only the tree is reset."""
     if not context.branch:
         return StepResult("branch", "ok", "detached HEAD: only the tree is reset")
+    if (elsewhere := _standalone_elsewhere(context)) is not None:
+        return elsewhere
     return _on_feature(context, "discard")
 
 
@@ -1636,6 +1667,8 @@ def pr_branch(context: Context) -> StepResult:
     """`pr`: HEAD is a named branch other than the base, or a detached HEAD that `--branch` names and creates."""
     wanted = context.new_branch
     if context.branch:
+        if (elsewhere := _standalone_elsewhere(context)) is not None:
+            return elsewhere
         if wanted and wanted != context.branch:
             return StepResult("branch", "failed", f"HEAD is on {context.branch}",
                               cause=f"--branch {wanted} names the branch of a detached HEAD only",
@@ -2423,6 +2456,8 @@ def steps_for(context: Context, subcommand: str, confirmed: bool) -> tuple[Step,
     """The steps of the subcommand in the context's mode."""
     if subcommand in ("merge", "discard") and context.team is not None and has_policy("ship", context.team):
         return (ship_policy,)
+    if subcommand == "check" and _standalone_elsewhere(context) is not None:
+        return (check_branch, *CHECK_STEPS)
     if confirmed:
         return CONFIRMED_DISCARD_STEPS
     if context.repositories and subcommand in ("merge", "pr", "close"):

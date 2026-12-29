@@ -886,14 +886,16 @@ While the newest commit since the base that touches `.planning/reviews/` is the 
 
 A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 
+A standalone bead that recorded no branch ships `feat/<bead>`, whatever branch is checked out. When `HEAD` is on any other named branch, `check` prints a first step, `branch`, that fails with `HEAD is on <branch>`, the cause `check runs on feat/<bead>`, and `next: run gin ship check from <path>` when a worktree has `feat/<bead>` checked out, else `git checkout feat/<bead>, then run gin ship check again`. The steps that follow run as before. In every other case `check` has no `branch` step. `merge`, `pr`, and `discard` fail at their own `branch` step in the same way, with their own subcommand in the cause and in `next:`.
+
 `options` lists `1. Merge back to <base> locally`, `2. Push and create a Pull Request`, `3. Keep the branch as-is`, and `4. Discard this work` on a named branch. On a detached HEAD it lists `1. Push as new branch and create a PR`, `2. Keep as-is`, and `3. Discard`. With a `team.approvals.ship` policy, only the pull request and keep options remain.
 
 ### `gin ship merge`
 
-`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it is a plain branch name, else `feat/<topic>`, else the current branch. For a standalone bead run from the base, it is `feat/<bead>`. In team mode it is the lane branch. The steps run in this order:
+`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it is a plain branch name, else `feat/<topic>`, else the current branch. For a standalone bead that recorded no branch, it is `feat/<bead>`, whatever the current branch is. In team mode it is the lane branch. The steps run in this order:
 
 1. `clean tree`: fails when the worktree or the main checkout has uncommitted or untracked files, and names them.
-2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch.
+2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch. A standalone bead fails on any branch other than `feat/<bead>` and the base, with the cause `merge runs on feat/<bead>`.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate`: in the worktree, `git merge --no-edit` of each track branch that `pending` lists. A conflict runs `git merge --abort` and fails with both branches and the conflicting files.
 5. `archive`: with the SDD layout, `gin specs archive --change <epic>`, then the commit `docs(specs): archive <epic>` of the living specs and changes folders. Exit 1 of the archive fails with its findings. It is skipped while `sdd` lists requirements left to other lanes.
@@ -933,7 +935,7 @@ A failed close stops the step with `next: fix the tracker, then run the same gin
 `pr` pushes the branch and opens a pull request. It closes no bead and removes no branch or worktree; after the pull request merges, [`close`](#gin-ship-close) does both. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails.
+2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails. A standalone bead fails on any branch other than `feat/<bead>` and the base, with the cause `pr runs on feat/<bead>`.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate` and `archive`, as in `merge`.
 5. `host`: the host CLI (`gh`, in team mode the CLI of `team.host`) is on PATH, answers its sign-in check, and `origin` exists. Otherwise the command exits 2 before anything is pushed. The output of the sign-in check is not shown.
@@ -956,14 +958,14 @@ Without `--confirm discard`, `discard` changes nothing: it lists what it deletes
 
 With `--confirm discard`, `reset` runs `git reset --hard HEAD` and `git clean -fd` in the worktree. For a named branch, `remove` then removes the track worktrees as `cleanup` does, runs `git checkout <base>` in the main checkout, and runs `git branch -D <feature branch>`. On a detached HEAD only the tree is reset, because the harness owns that checkout.
 
-`discard` fails when `HEAD` is a named branch other than the feature branch, and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
+`discard` fails when `HEAD` is a named branch other than the feature branch (for a standalone bead, `feat/<bead>`, with the cause `discard runs on feat/<bead>`), and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
 
 ### `gin ship close`
 
 `close` cleans up and closes out after a merge that happened on the host. It changes no bead and removes nothing unless its `merged` step proved the merge. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`. The feature branch is known from the lane in team mode, the workflow's record, the `Branch` line of the plan, or a standalone bead's `feat/<bead>`. The current branch alone never names it, and without a known one the step fails with `the feature branch is unknown`.
+2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`; for a standalone bead the cause is `close runs on feat/<bead> or on <base>`. The feature branch is known from the lane in team mode, the workflow's record, the `Branch` line of the plan, or a standalone bead's `feat/<bead>`. The current branch alone never names it, and without a known one the step fails with `the feature branch is unknown`.
 3. `gate`: as in `check`. Open tracks stop `close` before it looks at the merge.
 4. `merged`: proves that the feature branch was merged, then names the commit it found. Anything else fails with exit 1.
 5. `cleanup`: as in `merge`.
