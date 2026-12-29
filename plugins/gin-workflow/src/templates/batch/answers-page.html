@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open questions ({{stage}})</title>
+<!-- The answers page of `gin batch page`, filled from the question list of `gin batch close --json`.
+     Each answer is saved as answers/<question id> = {choice, text, at}: choice is the option index, or -1 for
+     the free text. A question asked from a card is saved as asks/<question id> = {text, at}; Claude writes
+     `reply` into that document. The finish button saves meta/status = {done, at, chosen}.
+     Values are set with textContent only. -->
+<style>
+  :root { --ink: #1f2328; --muted: #59636e; --line: #d1d9e0; --accent: #0b5cad; --card: #fff; --bg: #f6f8fa;
+          --warn: #9a3d00; --ok: #1a7f37; color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --ink: #e6edf3; --muted: #9198a1; --line: #3d444d; --accent: #4493f8;
+                                      --card: #151b23; --bg: #0d1117; --warn: #f0883e; --ok: #3fb950;
+                                      color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --ink: #e6edf3; --muted: #9198a1; --line: #3d444d; --accent: #4493f8; --card: #151b23;
+                             --bg: #0d1117; --warn: #f0883e; --ok: #3fb950; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink);
+         background: var(--bg); margin: 0; }
+  header { padding: 1rem; display: flex; flex-wrap: wrap; gap: .75rem; align-items: center;
+           justify-content: space-between; }
+  header h1 { margin: 0; font-size: 1.4rem; }
+  header p { margin: .25rem 0 0; color: var(--muted); max-width: 60rem; }
+  .sticky { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line);
+            padding: .5rem 1rem; }
+  nav, #strip { display: flex; flex-wrap: wrap; gap: .25rem; }
+  #strip { margin-top: .5rem; }
+  nav a, #strip a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .75rem;
+                    border-radius: 999px; border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+  #strip a { font-size: .85rem; }
+  #strip a.done { border-color: var(--ok); color: var(--ok); }
+  #strip a.done::before { content: "\2713\00a0"; }
+  main { padding: 0 1rem 2rem; max-width: 60rem; }
+  section h2 { margin: 1.5rem 0 .5rem; font-size: 1.15rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem;
+          margin: .75rem 0; scroll-margin-top: 9rem; }
+  .card.answered { border-left: 4px solid var(--ok); }
+  .card h3 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; }
+  .qid { color: var(--muted); font-weight: 400; margin-right: .25rem; }
+  fieldset { border: 0; margin: 0; padding: 0; }
+  .option { display: flex; align-items: center; gap: .5rem; min-height: 44px; padding: .25rem .5rem;
+            border-radius: 6px; cursor: pointer; }
+  .option:hover { background: var(--bg); }
+  input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0; flex: none; }
+  textarea { width: 100%; font: inherit; font-size: 16px; color: var(--ink); background: var(--card);
+             border: 1px solid var(--line); border-radius: 6px; padding: .5rem; margin-top: .5rem; min-height: 44px; }
+  .badge { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid var(--accent);
+           color: var(--accent); white-space: nowrap; }
+  .badge.warn { border-color: var(--warn); color: var(--warn); }
+  .card.rejected { border-color: var(--warn); }
+  details.ask { margin-top: .5rem; }
+  details.ask summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); }
+  .reply { white-space: pre-wrap; margin: .5rem 0 0; }
+  button { font: inherit; font-size: 16px; min-height: 44px; padding: 0 1rem; border-radius: 6px;
+           border: 1px solid var(--accent); background: var(--card); color: var(--accent); cursor: pointer; }
+  button[aria-pressed="true"], button.primary { background: var(--accent); color: #fff; }
+  button:disabled, textarea:disabled, input:disabled { opacity: .55; cursor: not-allowed; }
+  #language { display: flex; gap: .25rem; }
+  #status { margin: .5rem 0 0; color: var(--muted); min-height: 1.5em; }
+  footer { padding: 0 1rem 3rem; max-width: 60rem; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span data-ui="title">Open questions</span> ({{stage}}, {{count}})</h1>
+    <p data-ui="intro">Pick an option or write your own answer. A question you leave as it is takes its recommended option.</p>
+  </div>
+  {{language}}
+</header>
+<div class="sticky">
+  <nav aria-label="Epics">{{nav}}</nav>
+  <div id="strip" aria-label="Questions">{{strip}}</div>
+  <p id="status" role="status" aria-live="polite"></p>
+</div>
+<main>
+{{sections}}
+</main>
+<footer>
+  <button type="button" id="finish" class="primary" data-ui="finish" disabled>I am done</button>
+</footer>
+<script type="application/json" id="page-data">{{data}}</script>
+<script>
+(function () {
+  "use strict";
+  var data = JSON.parse(document.getElementById("page-data").textContent);
+  var UI = {
+    en: { title: "Open questions", recommended: "recommended", rejected: "citation rejected", own: "My own answer",
+          ask: "Ask Claude about this question", send: "Send", finish: "I am done",
+          intro: "Pick an option or write your own answer. A question you leave as it is takes its recommended option.",
+          loading: "Connecting. Answers can be saved once the page is connected.",
+          slow: "Not loaded yet. Answers cannot be saved until the page connects.",
+          noDb: "Answers cannot be saved: sign in, or allow this page to keep data.",
+          failed: "The page could not load its data", saveFailed: "An answer was not saved",
+          ready: "Connected. Each answer is saved when you change it.",
+          sent: "Question sent. Tell Claude in the chat to read it.",
+          done: "Saved. Tell Claude in the chat that you are done." },
+    vi: { title: "Câu hỏi đang mở", recommended: "khuyến nghị", rejected: "trích dẫn bị bác", own: "Câu trả lời của tôi",
+          ask: "Hỏi Claude về câu hỏi này", send: "Gửi", finish: "Tôi đã xong",
+          intro: "Chọn một phương án hoặc tự viết câu trả lời. Câu hỏi để nguyên sẽ nhận phương án khuyến nghị.",
+          loading: "Đang kết nối. Câu trả lời được lưu khi trang đã kết nối.",
+          slow: "Chưa tải xong. Chưa thể lưu câu trả lời cho đến khi trang kết nối.",
+          noDb: "Không thể lưu câu trả lời: hãy đăng nhập, hoặc cho phép trang này lưu dữ liệu.",
+          failed: "Trang không tải được dữ liệu", saveFailed: "Một câu trả lời chưa được lưu",
+          ready: "Đã kết nối. Mỗi câu trả lời được lưu khi bạn thay đổi.",
+          sent: "Đã gửi câu hỏi. Hãy nhắn Claude trong chat để đọc.",
+          done: "Đã lưu. Hãy nhắn Claude trong chat là bạn đã xong." }
+  };
+  var lang = "en";
+  var status = { key: "loading", detail: "" };
+  var cards = Array.prototype.slice.call(document.querySelectorAll("article.card"));
+  var original = new Map();
+  document.querySelectorAll("[data-text]").forEach(function (el) { original.set(el, el.textContent); });
+  var statusEl = document.getElementById("status");
+  var db = null;
+  var slots = new Map();
+  var answered = new Set();
+
+  function showStatus(key, detail) {
+    status = { key: key, detail: detail || "" };
+    statusEl.textContent = UI[lang][key] + (status.detail ? ": " + status.detail : "");
+  }
+
+  function applyLanguage() {
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-ui]").forEach(function (el) { el.textContent = UI[lang][el.dataset.ui]; });
+    cards.forEach(function (card) {
+      var tr = lang === "vi" && data.translations ? data.translations[card.dataset.id] : null;
+      card.querySelectorAll("[data-text]").forEach(function (el) {
+        var value = original.get(el);
+        var option = /^option-(\d+)$/.exec(el.dataset.text);
+        if (tr && el.dataset.text === "text" && tr.text) { value = tr.text; }
+        if (tr && option && tr.options) { value = tr.options[Number(option[1])]; }
+        el.textContent = value;
+      });
+    });
+    document.querySelectorAll("#language button").forEach(function (button) {
+      button.setAttribute("aria-pressed", String(button.dataset.lang === lang));
+    });
+    showStatus(status.key, status.detail);
+  }
+
+  // One write at a time per document, and only when its value changed.
+  function save(path, value, signature) {
+    var slot = slots.get(path) || { busy: false, next: null, last: null };
+    slots.set(path, slot);
+    if (signature === slot.last && !slot.next) { return; }
+    slot.next = { value: value, signature: signature };
+    if (!slot.busy) { flush(path, slot); }
+  }
+
+  async function flush(path, slot) {
+    slot.busy = true;
+    while (slot.next) {
+      var item = slot.next;
+      slot.next = null;
+      try {
+        await db.doc(path).set(item.value);
+        slot.last = item.signature;
+      } catch (error) {
+        showStatus("saveFailed", error && error.message);
+      }
+    }
+    slot.busy = false;
+  }
+
+  function markAnswered(card, yes) {
+    var id = card.dataset.id;
+    if (yes) { answered.add(id); } else { answered.delete(id); }
+    card.classList.toggle("answered", yes);
+    document.querySelectorAll("#strip a").forEach(function (link) {
+      if (link.dataset.for === id) { link.classList.toggle("done", yes); }
+    });
+  }
+
+  function answerOf(card) {
+    var checked = card.querySelector("input[type=radio]:checked");
+    var choice = checked ? Number(checked.value) : -1;
+    var text = choice === -1 ? card.querySelector("[data-role=text]").value.trim() : "";
+    return { choice: choice, text: text };
+  }
+
+  function onAnswer(card) {
+    var answer = answerOf(card);
+    markAnswered(card, answer.choice !== -1 || answer.text !== "");
+    save("answers/" + card.dataset.id, { choice: answer.choice, text: answer.text, at: new Date().toISOString() },
+         answer.choice + "|" + answer.text);
+  }
+
+  function applyAnswer(card, value) {
+    var box = card.querySelector("[data-role=text]");
+    var text = typeof value.text === "string" ? value.text : "";
+    card.querySelectorAll("input[type=radio]").forEach(function (radio) {
+      radio.checked = Number(radio.value) === value.choice;
+    });
+    if (document.activeElement !== box) { box.value = text; }
+    var slot = slots.get("answers/" + card.dataset.id) || { busy: false, next: null, last: null };
+    slot.last = value.choice + "|" + text;
+    slots.set("answers/" + card.dataset.id, slot);
+    markAnswered(card, value.choice !== -1 || text.trim() !== "");
+  }
+
+  function applyAsk(card, value) {
+    var box = card.querySelector("[data-role=ask]");
+    if (document.activeElement !== box && typeof value.text === "string") { box.value = value.text; }
+    card.querySelector("[data-role=reply]").textContent =
+      typeof value.reply === "string" && value.reply ? "Claude: " + value.reply : "";
+    if (value.reply) { card.querySelector("details.ask").open = true; }
+  }
+
+  function enable() {
+    document.querySelectorAll("input, textarea, button").forEach(function (el) { el.disabled = false; });
+  }
+
+  cards.forEach(function (card) {
+    var box = card.querySelector("[data-role=text]");
+    var own = card.querySelector("input[type=radio][value='-1']");
+    card.querySelectorAll("input[type=radio]").forEach(function (radio) {
+      radio.addEventListener("change", function () { onAnswer(card); });
+    });
+    box.addEventListener("input", function () { if (own && box.value.trim()) { own.checked = true; } });
+    box.addEventListener("change", function () { onAnswer(card); });
+    card.querySelector("[data-role=send]").addEventListener("click", function () {
+      var text = card.querySelector("[data-role=ask]").value.trim();
+      if (!text) { return; }
+      save("asks/" + card.dataset.id, { text: text, at: new Date().toISOString() }, text);
+      showStatus("sent");
+    });
+  });
+  document.querySelectorAll("#language button").forEach(function (button) {
+    button.addEventListener("click", function () { lang = button.dataset.lang; applyLanguage(); });
+  });
+  document.getElementById("finish").addEventListener("click", function () {
+    save("meta/status", { done: true, at: new Date().toISOString(), chosen: answered.size }, "done|" + answered.size);
+    showStatus("done");
+  });
+
+  function byId(id) { return document.getElementById("q-" + id); }
+
+  showStatus("loading");
+  var timer = setTimeout(function () { showStatus("slow"); }, 10000);
+  function failed(error) { clearTimeout(timer); showStatus("failed", error && error.message); }
+
+  (async function () {
+    try {
+      db = await window.claude?.use?.("db");
+    } catch (error) {
+      failed(error);
+      return;
+    }
+    if (!db) { clearTimeout(timer); showStatus("noDb"); return; }
+    var ready = false;
+    db.collection("answers").onSnapshot(function (snap) {
+      clearTimeout(timer);
+      snap.docs.forEach(function (doc) { var card = byId(doc.id); if (card) { applyAnswer(card, doc.data()); } });
+      if (!ready && !(snap.metadata && snap.metadata.fromCache)) { ready = true; enable(); showStatus("ready"); }
+    }, failed);
+    db.collection("asks").onSnapshot(function (snap) {
+      snap.docs.forEach(function (doc) { var card = byId(doc.id); if (card) { applyAsk(card, doc.data()); } });
+    }, failed);
+  })();
+})();
+</script>
+</body>
+</html>

@@ -575,6 +575,8 @@ Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is un
 gin batch prepare --stage spec|plan (--suggest | ID...) [--skills DIR] [--json] [--repository PATH]
 gin batch close --stage spec|plan (--results FILE | --epics ID...) [--json] [--repository PATH]
 gin batch close --abandon ID... [--repository PATH]
+gin batch page --close FILE [--translations FILE] --out FILE
+gin batch answers --close FILE --db FILE
 gin batch report [--json] [ID...] [--repository PATH]
 ```
 
@@ -806,6 +808,39 @@ With `--json`, each `review` item also has `approvals`, a list.
 `close --abandon ID...` removes the label `batch:drafting` from each epic that has it, under the same lock, and changes nothing else.
 It prints `<id>: abandoned` or `<id>: not held` per epic, and exits 1 with `error: <id> is not a bead` for an unknown id.
 It needs no `--stage`.
+
+### Answers page
+
+`page` renders the question list of a `close --json` result as one HTML page, from the plugin template `templates/batch/answers-page.html`.
+The batch skills publish it as a claude-artifacts page when the session has those tools.
+It reads no repository and writes only `--out`, then prints its path.
+
+The page has one card per question, grouped by epic, with the options as radio buttons, the first checked and marked `recommended`.
+Each card also has a free-text answer and a box to ask Claude about the question.
+A question whose text ends in ` (citation rejected)` shows it as a mark instead.
+A technical question has no options, only the free text.
+The question id is `<epic>-<n>`, or `<epic>-TQ<n>`, as in the question list.
+
+`--translations FILE` adds an English and Vietnamese switch.
+The file is `{"questions": {"<question id>": {"text": "...", "options": [...]}}}`; either key may be left out, and `options` must list one text per option.
+The texts are embedded in a JSON script with each `<` written as `\u003c`, and every value is set as text, never as markup.
+
+The page saves through the claude-artifacts database:
+
+| Document | Value |
+|---|---|
+| `answers/<question id>` | `choice`, the option index or `-1` for the free text; `text`; and `at` |
+| `asks/<question id>` | `text` and `at`; Claude adds `reply`, which the page shows under the question |
+| `meta/status` | `done`, `at`, and `chosen`, the number of answered questions, when the user presses `I am done` |
+
+`answers` reads the documents back as the reply lines of the question list.
+`--db FILE` holds `{"answers": [{"id": "<question id>", "data": {...}}, ...]}`; other keys, such as `asks`, are not read.
+It prints `<question id>: <answer>` per answered question, in the order of the question list.
+A choice prints the full text of the option at that index; `-1` prints the free text with its whitespace joined into single spaces.
+A free text that is empty prints no line, so the question takes its recommended option.
+
+Both commands exit 2 with `error: <cause>` for a file that cannot be read or parsed, a close result without stage `spec` or `plan` or without questions, a translation of an unknown question or with the wrong number of options, and an answer to an unknown question, a second answer to one question, or a choice that is neither `-1` nor an option index.
+`page` exits 1 when the template cannot be read or `--out` cannot be written.
 
 ### Report
 

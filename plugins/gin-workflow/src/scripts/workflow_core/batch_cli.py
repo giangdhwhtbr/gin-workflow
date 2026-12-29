@@ -1,6 +1,7 @@
-"""`gin batch prepare`, `close`, and `report`: the epics of one batch discuss or plan run, each with its step, and the
-input of the `batch-draft` workflow; the close of a run; and the sums of the measurement comments. Exit 0 ok, 1
-refused or failed, 2 usage.
+"""`gin batch prepare`, `close`, `page`, `answers`, and `report`: the epics of one batch discuss or plan run, each
+with its step, and the input of the `batch-draft` workflow; the close of a run; the answers page of its question list
+and the reply lines read back from it; and the sums of the measurement comments. Exit 0 ok, 1 refused or failed, 2
+usage.
 
 `--suggest` lists the epics ready for the stage and writes nothing. With ids, `prepare` takes the batch lock, gives
 each epic to draft, or at a question, review, or pull request step, its worktree `.planning/worktrees/<epic>` on
@@ -27,7 +28,7 @@ import sys
 import tempfile
 from typing import Any, Iterator, Mapping, Sequence
 
-from . import (batch, batch_schemas, checkout, epic_kind, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file,
+from . import (batch, batch_page, batch_schemas, checkout, epic_kind, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file,
                schedule, schedule_cli, tasks, team_beads, workspace, worktrees)
 from .catalog import catalog_for
 from .configuration import ConfigValidationError, resolve_effective_config
@@ -818,6 +819,13 @@ def _parser() -> argparse.ArgumentParser:
     what.add_argument("--abandon", nargs="+", metavar="ID")
     done.add_argument("--json", action="store_true")
     done.add_argument("--repository", type=Path, default=None)
+    page = sub.add_parser("page")
+    page.add_argument("--close", required=True, type=Path, metavar="FILE")
+    page.add_argument("--translations", type=Path, default=None, metavar="FILE")
+    page.add_argument("--out", required=True, type=Path, metavar="FILE")
+    read_back = sub.add_parser("answers")
+    read_back.add_argument("--close", required=True, type=Path, metavar="FILE")
+    read_back.add_argument("--db", required=True, type=Path, metavar="FILE")
     summed = sub.add_parser("report")
     summed.add_argument("ids", nargs="*", metavar="ID")
     summed.add_argument("--json", action="store_true")
@@ -887,9 +895,50 @@ def _close_main(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
+def _page_main(args: argparse.Namespace) -> int:
+    """Render the answers page of a close result to `--out`; reads no repository."""
+    close = _results(args.close)
+    try:
+        listed = batch_page.questions(close)
+        vietnamese = (batch_page.translations(_results(args.translations), listed)
+                      if args.translations else None)
+    except ValueError as error:
+        raise BatchError(str(error), 2) from error
+    try:
+        template = plugin_templates_dir() / "batch" / "answers-page.html"
+    except SpecsError as error:
+        raise BatchError(str(error)) from error
+    html = batch_page.render(_read(template, "the answers page template"), listed,
+                             close["stage"], vietnamese)
+    try:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(html, encoding="utf-8")
+    except OSError as error:
+        raise BatchError(f"cannot write {args.out}: {error}") from error
+    print(args.out)
+    return 0
+
+
+def _answers_main(args: argparse.Namespace) -> int:
+    """Print the reply lines of the answers the page saved; reads no repository."""
+    try:
+        lines = batch_page.reply_lines(batch_page.questions(_results(args.close)), _results(args.db))
+    except ValueError as error:
+        raise BatchError(str(error), 2) from error
+    for line in lines:
+        print(line)
+    return 0
+
+
 def main(argv: Sequence[str]) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command in ("page", "answers"):
+        try:
+            return _page_main(args) if args.command == "page" else _answers_main(args)
+        except BatchError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return error.code
     if args.command == "prepare" and args.suggest == bool(args.ids):
         parser.error("give --suggest or epic ids")
     root = workspace.repository_root(args.repository)
