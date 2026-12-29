@@ -64,8 +64,8 @@ class ParseTests(unittest.TestCase):
 
 class StepTests(unittest.TestCase):
     def test_spec_steps_in_order(self):
-        q = comment("[gin question] spec-1: q | a", "2026-01-02T00:00:00Z")
-        newer_answer = comment("[gin answer] spec-1: a", "2026-01-04T00:00:00Z")
+        q = comment("[gin question] spec-1: q | a | b", "2026-01-02T00:00:00Z")
+        newer_answer = comment("[gin answer] spec-1: b", "2026-01-04T00:00:00Z")
         newer_fix = comment("[gin correction] spec: fix", "2026-01-04T00:00:00Z")
         old_answer = comment("[gin answer] spec-1: a", "2026-01-02T12:00:00Z")
         base = dict(spec="s", spec_time="2026-01-03T00:00:00Z")
@@ -76,6 +76,23 @@ class StepTests(unittest.TestCase):
         self.assertEqual(batch.spec_step(view(comments=(q, old_answer), **base)), "spec_review")
         self.assertEqual(batch.spec_step(view()), "no_spec")
 
+    def test_answer_equal_to_the_drafters_option_needs_no_redraft(self):
+        # gin-workflow-17rn: an answer that picks the first option, the drafter's own answer already drafted,
+        # leaves the draft as it is, so the batch converges instead of redrafting and re-asking.
+        closed = {"done"}.__contains__
+        for stage, step, draft in ((SPEC, batch.spec_step, dict(spec="s", spec_time="2026-01-03T00:00:00Z")),
+                                   (PLAN, lambda v: batch.plan_step(v, closed),
+                                    dict(requirement_confirmed=True, plan="p", plan_time="2026-01-03T00:00:00Z"))):
+            q = comment(f"[gin question] {stage}-1: Which store? | sqlite | postgres", "2026-01-02T00:00:00Z")
+            same = comment(f"[gin answer] {stage}-1:  sqlite ", "2026-01-04T00:00:00Z")
+            other = comment(f"[gin answer] {stage}-1: postgres", "2026-01-04T00:00:00Z")
+            free = comment(f"[gin answer] {stage}-1: files", "2026-01-04T00:00:00Z")
+            with self.subTest(stage=stage):
+                self.assertEqual(step(view(comments=(q, same), **draft)), f"{stage}_review")
+                self.assertEqual(step(view(comments=(same, q), **draft)), f"{stage}_review")
+                self.assertEqual(step(view(comments=(q, other), **draft)), f"{stage}_redraft")
+                self.assertEqual(step(view(comments=(q, free), **draft)), f"{stage}_redraft")
+
     def test_redraft_without_draft_time(self):
         ans = comment("[gin answer] spec-1: a", "2026-01-01T00:00:00Z")
         self.assertEqual(batch.spec_step(view(comments=(ans,), spec="s", spec_time=None)), "spec_redraft")
@@ -84,8 +101,8 @@ class StepTests(unittest.TestCase):
         self.assertEqual(batch.DRAFT_STEPS, frozenset({"no_spec", "spec_redraft", "plan_draft", "plan_redraft"}))
 
     def test_plan_steps_in_order(self):
-        q = comment("[gin question] plan-1: q | a", "2026-01-02T00:00:00Z")
-        newer_answer = comment("[gin answer] plan-1: a", "2026-01-04T00:00:00Z")
+        q = comment("[gin question] plan-1: q | a | b", "2026-01-02T00:00:00Z")
+        newer_answer = comment("[gin answer] plan-1: b", "2026-01-04T00:00:00Z")
         newer_fix = comment("[gin correction] plan: fix", "2026-01-04T00:00:00Z")
         spec_answer = comment("[gin answer] spec-1: a", "2026-01-04T00:00:00Z")
         old_answer = comment("[gin answer] plan-1: a", "2026-01-02T12:00:00Z")

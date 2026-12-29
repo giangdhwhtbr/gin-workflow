@@ -136,13 +136,21 @@ def corrections(comments: Sequence[Mapping[str, Any]], stage: str) -> list[str]:
 
 
 def _newer_input(epic: EpicView, stage: str, since: str | None) -> bool:
-    """True when an answer or correction of the stage is newer than the draft."""
+    """True when a correction of the stage, or an answer of the stage that is not the first option of its question
+    (the drafter's own answer, already in the draft), is newer than the draft."""
     limit = _time(since) if since else None
+    drafted: dict[str, str] = {}
+    for item in epic.comments:
+        question = parse_question(item["text"])
+        if question and question.options:
+            drafted[question.key] = question.options[0]
     for item in epic.comments:
         text = item["text"].strip()
         answer = _ANSWER.match(text)
         correction = _CORRECTION.match(text)
-        mine = (answer and answer.group(1).startswith(f"{stage}-")) or (correction and correction.group(1) == stage)
+        mine = ((answer and answer.group(1).startswith(f"{stage}-")
+                 and answer.group(2).strip() != drafted.get(answer.group(1)))
+                or (correction and correction.group(1) == stage))
         if mine and (limit is None or _time(item["created_at"]) > limit):
             return True
     return False
