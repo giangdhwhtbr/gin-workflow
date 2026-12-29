@@ -190,3 +190,4 @@ Acceptance criteria:
 ## Open Technical Questions
 
 - TQ-1: Which commit does `gin specs delivery collect` read without `--ref`? Collect 1 says "the tip of the default branch" but cites `specs.default_base` (`plugins/gin-workflow/src/scripts/workflow_core/specs.py:1177-1182`), which returns the merge-base of HEAD with `main` or `master`; on a feature branch the two commits differ. Options: (a, recommended) the tip of `main`, else of `master`, the branches `default_base` tries, so a build on any branch holds exactly what is merged; (b) `specs.default_base`, the merge-base of HEAD and the default branch.
+  Decision: option (a): the tip of `main`, else of `master`, the branches `default_base` tries, so a build on any branch holds exactly what is merged.
