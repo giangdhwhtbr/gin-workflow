@@ -93,3 +93,15 @@ def resolve(root: Path, checkout: Path, workflow_id: str, events: Sequence[Workf
     asks_tracker = not recorded and not topic_branch and current == base
     return choose(recorded=recorded, topic_branch=topic_branch, current=current, base=base,
                   standalone=_standalone(root, events, workflow_id) if asks_tracker else "")
+
+
+def of_workflow(root: Path, events: Sequence[WorkflowEvent], workflow_id: str, *, standalone_bead: str) -> str:
+    """The feature branch of a workflow, read from the main checkout alone: the recorded branch, else the approved
+    plan's `feat/` branch, else a standalone bead's `feat/<bead>`; "" when none. It never reads the current branch."""
+    recorded = recorded_branch(root, events, workflow_id)
+    if recorded:
+        return recorded
+    planned = integration(approved_plan(events, (main_checkout(root),), workflow_id)).get("branch", "")
+    if planned.startswith("feat/"):
+        return planned
+    return f"feat/{standalone_bead}" if standalone_bead else ""

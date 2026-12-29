@@ -2478,6 +2478,7 @@ def _parser() -> argparse.ArgumentParser:
     common.add_argument("--repository", type=Path, default=None)
     parser = argparse.ArgumentParser(prog="gin ship")
     commands = parser.add_subparsers(dest="subcommand", required=True)
+    commands.add_parser("batch", add_help=False, help="list, check, or merge several finished workflows")
     commands.add_parser("check", parents=[common], help="run every ship check; writes nothing")
     merging = commands.add_parser("merge", parents=[common],
                                   help="integrate, merge into the base locally, clean up, and close out")
@@ -2498,6 +2499,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str]) -> int:
+    if list(argv)[:1] == ["batch"]:
+        from . import ship_batch  # imports ship
+
+        return ship_batch.main(list(argv)[1:])
     try:
         args = _parser().parse_args(list(argv))
     except SystemExit as error:

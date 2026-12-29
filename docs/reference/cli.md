@@ -849,6 +849,9 @@ gin ship pr      [same flags] [--branch NAME] [--title TEXT] [--body-file PATH]
 gin ship keep    [same flags]
 gin ship discard [same flags] [--confirm discard]
 gin ship close   [same flags] [--actor ID] [--evidence COMMIT|PR-URL]
+gin ship batch list  [--format text|json] [--repository PATH]
+gin ship batch check --workflow-id ID [--workflow-id ID ...] [--base BRANCH] [--format text|json]
+gin ship batch merge --workflow-id ID [--workflow-id ID ...] [--base BRANCH] [--actor ID] [--format text|json]
 ```
 
 `gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` names the lane to ship in [team mode](#lanes-in-team-mode); outside team mode it exits 2. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
@@ -1030,6 +1033,14 @@ Outside team mode, a workspace ships one item per child repository that a track 
 In a workspace, `close` takes `--evidence <repo>:<merge commit>` once per child repository and `--evidence parent:<merge commit>`, each optional. A repository without one is looked up on the host. Any other value, a repeated repository, or a hash that does not resolve in that repository exits 2.
 
 `discard` exits 2 in a workspace, and `next:` names `gin worktree cleanup --repository` and the `git checkout` and `git branch -D` commands for each repository. `check` and `keep` run in every mode.
+
+### `gin ship batch`
+
+`gin ship batch list`, `check`, and `merge` work on several finished workflows. `check` and `merge` exit 2 with `cause: not implemented yet` until their description lands here.
+
+A workflow is finished when its `orchestration.ready` event is in the event log of the main checkout, all its tracks are closed (a standalone bead: the bead itself is closed), and it is not shipped (the epic is closed, or a standalone bead has a `delivery.shipped` event). `list` reads the tracker once for all workflows and writes nothing. It runs in every mode.
+
+Each line is `<workflow_id> <epic> <branch or unknown> <checkout or none> <base>: <title>`, oldest `orchestration.ready` first; with none, the line is `no finished workflow`. The branch is the recorded one, else the `feat/` branch of the approved plan, else `feat/<bead>` for a standalone bead; the current branch is never used. The checkout is the worktree that has the branch checked out. `--format json` prints `{"status": "ok", "subcommand": "batch list", "workflows": [{"workflow_id", "epic", "title", "branch", "checkout", "base"}]}`, with `checkout` null when there is none. An unavailable tracker exits 2 with `next: fix the tracker, then run the same gin ship command again`.
 
 ## `review-ledger.py`
 
