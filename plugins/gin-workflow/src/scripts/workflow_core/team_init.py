@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 from pathlib import Path
 import subprocess
 from typing import Any, Mapping
@@ -23,6 +24,10 @@ def _ours(text: str) -> bool:
 
 
 HOOK = ".githooks/commit-msg"
+SETTINGS = ".claude/settings.json"
+MARKETPLACE = "gin-workflow-marketplace"
+MARKETPLACE_REPO = "giangdhwhtbr/gin-workflow"
+PLUGIN_ID = f"gin@{MARKETPLACE}"
 
 
 def codeowners_path(team: TeamConfig) -> str | None:
@@ -138,10 +143,43 @@ def planned_files(root: Path, team: TeamConfig, config: Mapping[str, Any], *, ci
     return files
 
 
+def planned_settings(root: Path, config: Mapping[str, Any], *, force: bool) -> tuple[str, bytes | None, str | None]:
+    """The `.claude/settings.json` merge: (status, content, reason); status is written, unchanged, skipped, or off."""
+    harness = config.get("_original_harness", config.get("harness"))
+    if harness not in (None, "", "claude"):
+        return "off", None, None
+    path = Path(root) / SETTINGS
+    data: Any = {}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return "skipped", None, "not a JSON object"
+    plugins = data.get("enabledPlugins")
+    markets = data.get("extraKnownMarketplaces")
+    if not isinstance(plugins, dict):
+        plugins = {}
+    if not isinstance(markets, dict):
+        markets = {}
+    if plugins.get(PLUGIN_ID) is False and not force:
+        return "skipped", None, "gin is disabled; --force enables it"
+    plugins[PLUGIN_ID] = True
+    markets.setdefault(MARKETPLACE, {"source": {"source": "github", "repo": MARKETPLACE_REPO}})
+    data["enabledPlugins"] = plugins
+    data["extraKnownMarketplaces"] = markets
+    content = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    if path.is_file() and path.read_bytes() == content:
+        return "unchanged", None, None
+    return "written", content, None
+
+
 def init(root: Path, team: TeamConfig, config: Mapping[str, Any], *, ci: bool = False,
          force: bool = False, child: str | None = None,
          template_root: Path | None = None) -> dict[str, Any]:
     written, skipped, unchanged = [], [], []
+    reasons: dict[str, str] = {}
     writes: dict[Path, bytes] = {}
     for relative, text in planned_files(root, team, config, ci=ci, child=child,
                                         template_root=template_root).items():
@@ -161,7 +199,17 @@ def init(root: Path, team: TeamConfig, config: Mapping[str, Any], *, ci: bool = 
         atomic_write_many({hook: writes.pop(hook)}, mode=0o755)
     if writes:
         atomic_write_many(writes, mode=0o644)
-    return {"written": written, "skipped": skipped, "unchanged": unchanged}
+    if child is None:
+        status, content, reason = planned_settings(root, config, force=force)
+        if status == "written" and content is not None:
+            atomic_write_many({Path(root) / SETTINGS: content}, mode=0o644)
+            written.append(SETTINGS)
+        elif status == "unchanged":
+            unchanged.append(SETTINGS)
+        elif status == "skipped":
+            skipped.append(SETTINGS)
+            reasons[SETTINGS] = reason or ""
+    return {"written": written, "skipped": skipped, "unchanged": unchanged, "reasons": reasons}
 
 
 def codeowners_drift(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> bool:

@@ -127,7 +127,7 @@ def _run(args: argparse.Namespace) -> int:
                         for item in row.get("unchanged", []):
                             text_lines.append(f"{p}: unchanged {item}")
                         for item in row.get("skipped", []):
-                            text_lines.append(f"{p}: skipped {item} (no marker; --force overwrites)")
+                            text_lines.append(f"{p}: skipped {item} ({row.get('reasons', {}).get(item, 'no marker; --force overwrites')})")
                         if "note" in row:
                             text_lines.append(f"{p}: note: {row['note']}")
                 if gap:
@@ -142,7 +142,8 @@ def _run(args: argparse.Namespace) -> int:
             result = team_init.init(root, team, config, ci=args.ci, force=args.force)
             lines = [f"wrote {item}" for item in result["written"]]
             lines += [f"unchanged {item}" for item in result["unchanged"]]
-            lines += [f"skipped {item} (no marker; --force overwrites)" for item in result["skipped"]]
+            lines += [f"skipped {item} ({result['reasons'].get(item, 'no marker; --force overwrites')})"
+                      for item in result["skipped"]]
             gap = team_init.gate_policy_gap(team)
             if gap:
                 lines.append(f"warning: gates without a role policy: {', '.join(gap)} (set team.approvals.<gate>, "
