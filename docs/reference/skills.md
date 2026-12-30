@@ -262,3 +262,7 @@ Base URL: <url>. Accounts come from environment variables <names>. Flows: browse
 /gin:ship
 Epic: <epic-id>. Open a pull request; do not merge yet.
 ```
+
+```text
+/gin:ship <id-1> <id-2>
+```
