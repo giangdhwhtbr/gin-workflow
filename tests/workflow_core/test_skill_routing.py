@@ -830,6 +830,10 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("--set verify.run_at=host", read("skills/setup/SKILL.md"))
         self.assertTrue(line_with(read("skills/setup/SKILL.md"), "**Host CI**", "CI on pull requests"))
         team_setup = read("skills/team-setup/SKILL.md")
+        member = team_setup.split("## Member: join", 1)[1]
+        self.assertIn("`gin team join`", member)
+        self.assertNotIn("gin team whoami", member)
+        self.assertNotIn("bd init", member)
         self.assertTrue(line_with(team_setup, "`host`", "`requirement_confirmed`", "`plan_approved`", "`ship`",
                                   "`roadmap`"))
         self.assertTrue(line_with(team_setup, "branch protection", "required status checks"))
