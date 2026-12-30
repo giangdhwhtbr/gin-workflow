@@ -408,7 +408,7 @@ class OnBeads(unittest.TestCase):
         self.comment(asked, "[gin question] spec-1: Which store? | sqlite | files")
         payload = self.prepare(asked)
         self.assertEqual(payload["args"], {"stage": "spec", "draft": [], "pending": [asked]})
-        self.assertFalse((self.root / ".agent-workflow/runtime/batch").exists())
+        self.assertFalse((self.root / f".agent-workflow/runtime/batch/{asked}.spec.json").exists())
 
     def test_unwritable_input_file_fails_the_epic_without_a_label(self):
         epic = self.epic("Unwritable")

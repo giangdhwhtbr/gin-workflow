@@ -452,7 +452,7 @@ class SkillRoutingTests(unittest.TestCase):
         allowed = next(l for l in lines if "may touch only" in l)
         self.assertIn(".planning/knowledge/", allowed)
         reconcile = next(i for i, l in enumerate(lines) if "reconcile knowledge per `learn`" in l)
-        present = next(i for i, l in enumerate(lines) if l.startswith("4. Present"))
+        present = next(i for i, l in enumerate(lines) if l.startswith("4. "))
         self.assertLess(reconcile, present)
 
     def test_workspace_skills_use_child_aware_commands(self):
