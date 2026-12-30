@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from . import close_guard, orchestrate, routes, tasks, team_beads, team_host, workspace, worktrees
 from .assignments import _SAFE_WORKFLOW_ID
-from .atomic import atomic_write_text
+from .atomic import atomic_write_many
 from .catalog import catalog_for
 from .checkout import main_checkout
 from .configuration import ConfigValidationError, resolve_effective_config
@@ -348,7 +348,7 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
     result: dict[str, Any] = {
         "status": "ready", "reason": None, "workflow_id": workflow_id, "epic": epic, "parallel": False, "team": None,
         "run_file": f"{RUNTIME}/{workflow_id}.run.json", "results_file": f"{RUNTIME}/{workflow_id}.results.json",
-        "tracks": [], "left": []}
+        "tracks": [], "left": [], "args": None}
     harness = config.harness or str(detect_project(root).get("harness") or "")
     reason = _in_session(checkout, harness, settings.review_ledger)
     if reason:
@@ -465,12 +465,20 @@ def prepare(root: Path, workflow_id: str, *, lane: str | None = None) -> tuple[d
                 raise PrepareError(f"cannot claim {bead}: {error}", 1) from error
     result["parallel"] = modes == {"parallel"} and all(own)
     run_file = checkout / result["run_file"]
+    files: dict[Path, bytes] = {}
+    args_tracks = []  # each track without its text, which the agents read from `text_file`
+    for entry in result["tracks"]:
+        path = checkout / RUNTIME / f"{entry['id']}.md"
+        files[path] = entry["text"].encode("utf-8")
+        args_tracks.append({**{key: value for key, value in entry.items() if key != "text"}, "text_file": str(path)})
+    result["args"] = {"workflow_id": workflow_id, "epic": epic, "parallel": result["parallel"], "tracks": args_tracks}
+    files[run_file] = (json.dumps(result, indent=2) + "\n").encode("utf-8")
     try:
         run_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(run_file, json.dumps(result, indent=2) + "\n")
+        atomic_write_many(files)
         (checkout / result["results_file"]).unlink(missing_ok=True)
     except OSError as error:
-        raise PrepareError(f"cannot write {run_file}: {error}", 1) from error
+        raise PrepareError(f"cannot write the run files in {run_file.parent}: {error}", 1) from error
     return result, 0
 
 

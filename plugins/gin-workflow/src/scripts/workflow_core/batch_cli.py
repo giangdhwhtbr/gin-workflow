@@ -5,9 +5,10 @@ usage.
 
 `--suggest` lists the epics ready for the stage and writes nothing. With ids, `prepare` takes the batch lock, gives
 each epic to draft, or at a question, review, or pull request step, its worktree `.planning/worktrees/<epic>` on
-`feat/<topic>`, and labels each epic to draft `batch:drafting`. In team mode a gate with a policy puts the spec on
-`spec/<topic>` and the plan on `plan/<topic>`, from `origin/<default>`. An error of one epic fails that epic only; it
-gets no comment. Stage `plan` takes only epics with a confirmed spec and reads the spec's open technical questions.
+`feat/<topic>`, and writes the input file of each epic to draft, then labels it `batch:drafting`. In team mode a
+gate with a policy puts the spec on `spec/<topic>` and the plan on `plan/<topic>`, from `origin/<default>`. An error
+of one epic fails that epic only; it gets no comment. Stage `plan` takes only epics with a confirmed spec and reads
+the spec's open technical questions.
 
 `close` checks each reported commit and file (spec lint, or `gin orchestrate --check` for a plan), writes the
 question, measurement, and failure comments, removes the label, and prints the question list or the review table."""
@@ -30,6 +31,7 @@ from typing import Any, Iterator, Mapping, Sequence
 
 from . import (batch, batch_page, batch_schemas, checkout, epic_kind, execute, lifecycle_cli, locking, milestone, orchestrate, roadmap_file,
                schedule, schedule_cli, tasks, team_beads, workspace, worktrees)
+from .atomic import atomic_write_text
 from .catalog import catalog_for
 from .configuration import ConfigValidationError, resolve_effective_config
 from .events import WorkflowEvent
@@ -487,6 +489,18 @@ def _entry_of(ctx: _Context, stage: str, view: batch.EpicView, step: str, spec: 
     return entry
 
 
+def _write_input(main: Path, stage: str, rules: Mapping[str, str], entry: Mapping[str, Any]) -> str:
+    """Write the rules and the draft entry of one epic to its input file, which only the run holding the epic's
+    label writes; return the absolute path."""
+    path = main / RUNTIME / f"{entry['epic']}.{stage}.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps({"rules": rules, "input": entry}, indent=2) + "\n")
+    except OSError as error:
+        raise BatchError(f"cannot write {path}: {error}") from error
+    return str(path)
+
+
 def _plan_skip(ctx: _Context, view: batch.EpicView, step: str) -> dict[str, str] | None:
     """Why an epic at a plan step is not drafted or shown: its plan is orchestrated, or a dependency is open."""
     if step == "orchestrated":
@@ -498,8 +512,9 @@ def _plan_skip(ctx: _Context, view: batch.EpicView, step: str) -> dict[str, str]
 
 
 def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> dict[str, Any]:
-    """The run's epics in `draft`, `pending`, `skipped`, and `failed`, each epic in exactly one. Raises BatchError
-    before anything is written, or when the batch lock is held."""
+    """The run's epics in `draft`, `pending`, `skipped`, and `failed`, each epic in exactly one, and `args`, the
+    input of the `batch-draft` workflow. Raises BatchError before anything is written, or when the batch lock is
+    held."""
     ctx = _context(root, stage)
     ids = list(dict.fromkeys(ids))
     for bead in ids:
@@ -547,13 +562,12 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
             chosen.append((view, step, spec, records[bead], tqs))
         if guide is None and any(step in batch.DRAFT_STEPS for _, step, _, _, _ in chosen):
             raise BatchError("drafting needs --skills DIR", 2)
+        drafts: list[dict[str, Any]] = []  # the workflow's view of each `draft` entry
         for view, step, spec, record, tqs in chosen:
             try:
                 branch = _branch(ctx.main, team, stage, view.id, spec.topic, record)
                 make = plan_worktree if branch.startswith("plan/") else epic_worktree
                 worktree = make(ctx.main, view.id, branch)
-                if step in batch.DRAFT_STEPS:
-                    _tracker(ctx.main, ["update", view.id, "--add-label", batch.DRAFTING])
             except (ValueError, RuntimeError, BatchError) as error:
                 result["failed"].append({"epic": view.id, "cause": str(error)})
                 continue
@@ -564,9 +578,19 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
                                           "pr": batch.pr_url(view.comments, stage),
                                           "questions": _questions(view, stage, tqs)})
                 continue
-            result["draft"].append(_entry_of(ctx, stage, view, step, spec, branch, worktree, record, templates, guide,
-                                             today, technical))
+            entry = _entry_of(ctx, stage, view, step, spec, branch, worktree, record, templates, guide, today,
+                              technical)
+            try:  # the input file first, so an epic whose file cannot be written gets no label
+                path = _write_input(ctx.main, stage, result["rules"], entry)
+                _tracker(ctx.main, ["update", view.id, "--add-label", batch.DRAFTING])
+            except (ValueError, RuntimeError, BatchError) as error:
+                result["failed"].append({"epic": view.id, "cause": str(error)})
+                continue
+            result["draft"].append(entry)
+            drafts.append({"epic": view.id, "worktree": entry["worktree"], "input_file": path,
+                           "drafter": entry["drafter"], "checker": entry["checker"]})
     result["failed"].sort(key=lambda item: ids.index(item["epic"]))
+    result["args"] = {"stage": stage, "draft": drafts, "pending": [item["epic"] for item in result["pending"]]}
     return result
 
 

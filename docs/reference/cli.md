@@ -582,7 +582,7 @@ gin batch report [--json] [ID...] [--repository PATH]
 
 `prepare` gives the step of each epic in one batch run, and the input of the `batch-draft` workflow for each epic to draft.
 It reads the epics, their comments and labels, the event log, and the branches of the main checkout.
-It writes no state file.
+It writes no state file, only the input file of each epic to draft.
 
 It first runs these checks, in this order, and stops at the first that fails:
 
@@ -654,9 +654,12 @@ Nothing is pushed.
 A worktree on another branch fails the epic with `worktree .planning/worktrees/<id> is on <branch>, not feat/<topic>`.
 
 `prepare` takes a lock on `.agent-workflow/runtime/batch.lock` and reads the labels and comments inside it.
-It then labels each epic of `draft` `batch:drafting`.
+It then writes the input file of each epic of `draft` and labels the epic `batch:drafting`.
+The input file is `.agent-workflow/runtime/batch/<id>.<stage>.json` in the main checkout, with `rules` and `input`, the epic's `draft` item.
+The workflow's agents read their rules and input from it, so the workflow input stays short.
 When the lock stays held for 60 seconds, it exits 1 with `error: another batch prepare or close is running`.
-An epic whose spec search, worktree, or label fails goes to `failed` with its `cause`; `prepare` writes no comment.
+An epic whose spec search, worktree, input file, or label fails goes to `failed` with its `cause`; `prepare` writes no comment.
+An epic whose input file cannot be written gets no label.
 
 Drafting needs `--skills DIR`, the plugin's `skills/` folder, from which `prepare` reads `roadmap/references/story-points.md`.
 When the folder has no such file, it exits 2 with `error: --skills <dir> has no roadmap/references/story-points.md`.
@@ -676,6 +679,7 @@ Neither error writes a label or a worktree.
 | `skipped` | each epic with `epic`, `reason`, and `next` |
 | `failed` | each epic with `epic` and `cause` |
 | `warnings` | a list of strings |
+| `args` | the input of the `batch-draft` workflow: `stage`; `draft`, each draft item's `epic`, `worktree`, `drafter`, and `checker`, with `input_file`, the absolute path of its input file; and `pending`, the ids of the `pending` epics |
 
 Each `draft` item of the spec stage holds these keys:
 
@@ -972,6 +976,7 @@ When `gin team deps --bead <id>` would report a missing merge for a track, the t
 Every selected track is reviewed `independent` with reason `null`, and `parallel` is `false`, because the tracks of a lane share one worktree.
 
 `--json` prints one object, and with `status: ready` the same object is written to `run_file` in the main checkout.
+The `text` of each track is also written to `.agent-workflow/runtime/execute/<track id>.md` there, which the workflow's agents read.
 `prepare` then removes a `results_file` left from an earlier run.
 
 | Key | Value |
@@ -984,6 +989,7 @@ Every selected track is reviewed `independent` with reason `null`, and `parallel
 | `run_file`, `results_file` | `.agent-workflow/runtime/execute/<id>.run.json` and `.results.json`, relative to the main checkout |
 | `tracks` | the selected tracks |
 | `left` | the open tracks not selected, each with `id`, `title`, `reason`, and `next` |
+| `args` | with `status: ready`, the input of the `run-tracks` workflow: `workflow_id`, `epic`, `parallel`, and `tracks`, each track without `text` and with `text_file`, the absolute path of its text file; else `null` |
 
 Each `tracks` item holds these keys:
 
@@ -1003,7 +1009,7 @@ With nothing to select, `status` is `nothing_ready` and `tracks` is `[]`.
 The `reason` is then `every track of epic <epic> is closed`, `open tracks wait on dependencies`, or `only tracks that need a person are left`.
 Without `--json`, it prints one line per selected track and per left track, and with `status: ready` a line with a `reason` that is not `null`.
 
-Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, a track's worktree `HEAD` cannot be read, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, a track's worktree `HEAD` cannot be read, or `run_file` or a text file cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
 In team mode it also exits 1 when git `user.email` is not in `team.members` or the member has no claimed lane.
 It exits 2 when the member holds two claimed lanes without `--lane`, or when `--lane` names a lane with no open track.
 

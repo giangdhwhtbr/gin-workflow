@@ -20,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import init_beads  # noqa: E402
+from test_batch_workflow_script import NODE, draft, run_raw  # noqa: E402
 from test_orchestrate import ENV, git, make_template  # noqa: E402
 from workflow_core import batch, batch_cli, orchestrate, specs  # noqa: E402
 from workflow_core.catalog import Catalog  # noqa: E402
@@ -342,7 +343,7 @@ class OnBeads(unittest.TestCase):
             self.comment(epic, text)
         payload = self.prepare(epic)
         self.assertEqual(set(payload), {"stage", "results_file", "in_session", "rules", "draft", "pending",
-                                        "skipped", "failed", "warnings"})
+                                        "skipped", "failed", "warnings", "args"})
         self.assertEqual((payload["stage"], payload["results_file"], payload["in_session"], payload["warnings"]),
                          ("spec", ".agent-workflow/runtime/batch/spec.results.json", None, []))
         templates = specs.plugin_templates_dir()
@@ -372,11 +373,42 @@ class OnBeads(unittest.TestCase):
         self.assertEqual(entry["check"], f"gin specs lint --spec {output}")
         self.assertEqual((entry["drafter"], entry["checker"]),
                          ({"model": "opus", "effort": "high"}, {"model": "haiku", "effort": "low"}))
+        self.assert_input_file(payload)
         self.tracker("update", epic, "--remove-label", batch.DRAFTING)
         with mock.patch.object(batch_cli, "catalog_for", return_value=Catalog(("small", "big"), ())):
             [entry] = self.prepare(epic)["draft"]
         self.assertEqual((entry["drafter"], entry["checker"]),
                          ({"model": "big", "effort": None}, {"model": "small", "effort": None}))
+
+    def assert_input_file(self, payload: dict) -> None:
+        """The workflow args name the input file of the draft epic, which holds the rules and its draft entry."""
+        stage, [entry] = payload["stage"], payload["draft"]
+        path = (self.root / f".agent-workflow/runtime/batch/{entry['epic']}.{stage}.json").resolve()
+        self.assertEqual(payload["args"], {
+            "stage": stage, "pending": [item["epic"] for item in payload["pending"]],
+            "draft": [{"epic": entry["epic"], "worktree": entry["worktree"], "input_file": str(path),
+                       "drafter": entry["drafter"], "checker": entry["checker"]}]})
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"rules": payload["rules"], "input": entry})
+        if NODE:  # the batch-draft script takes the args as they are
+            out = run_raw(payload["args"], {f"{entry['epic']} draft": [draft(entry["epic"])]})
+            self.assertEqual(["drafted"], [item["state"] for item in out["result"]["epics"]])
+            self.assertIn(f"Read the JSON file {path}.", out["calls"][0]["prompt"])
+
+    def test_args_list_pending_ids_and_no_draft_without_drafts(self):
+        asked = self.epic("Asked")
+        self.comment(asked, "[gin question] spec-1: Which store? | sqlite | files")
+        payload = self.prepare(asked)
+        self.assertEqual(payload["args"], {"stage": "spec", "draft": [], "pending": [asked]})
+        self.assertFalse((self.root / ".agent-workflow/runtime/batch").exists())
+
+    def test_unwritable_input_file_fails_the_epic_without_a_label(self):
+        epic = self.epic("Unwritable")
+        with mock.patch.object(batch_cli, "atomic_write_text", side_effect=OSError("disk full")):
+            payload = self.prepare(epic)
+        path = self.root / f".agent-workflow/runtime/batch/{epic}.spec.json"
+        self.assertEqual(payload["failed"], [{"epic": epic, "cause": f"cannot write {path}: disk full"}])
+        self.assertEqual((payload["draft"], payload["args"]["draft"]), ([], []))
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
 
     def test_in_session_when_workflows_disabled(self):
         epic = self.epic("In session")
@@ -447,6 +479,7 @@ class OnBeads(unittest.TestCase):
                          ({"model": "opus", "effort": "high"}, {"model": "haiku", "effort": "low"}))
         self.assertIn(batch.DRAFTING, self.labels(epic))
         self.assertEqual(self.branch_of(Path(worktree)), "feat/x")
+        self.assert_input_file(payload)
 
     def test_plan_on_branch_is_reviewed_and_open_tq_is_a_question(self):
         reviewed = self.confirmed("Reviewed", **{PLAN_PATH: plan_file("{epic}")})

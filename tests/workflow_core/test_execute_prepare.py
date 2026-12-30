@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import init_beads  # noqa: E402
 from test_orchestrate import PLAN_PATH, git, make_template  # noqa: E402
+from test_workflow_script import NODE, dev, rev, run_raw  # noqa: E402
 from workflow_core import execute, lifecycle_cli, orchestrate  # noqa: E402
 from workflow_core.configuration import require_yaml  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
@@ -462,6 +463,24 @@ class Shared:
         self.assertEqual(f".agent-workflow/runtime/execute/{WORKFLOW}.results.json", payload["results_file"])
         self.assertFalse(stale.exists())
 
+    def test_args_hold_each_track_with_its_text_in_a_file(self):
+        payload = self.ready()
+        tracks = []
+        for entry in payload["tracks"]:
+            path = (self.root / f".agent-workflow/runtime/execute/{entry['id']}.md").resolve()
+            self.assertEqual(entry["text"], path.read_text(encoding="utf-8"))
+            tracks.append({**{key: value for key, value in entry.items() if key != "text"}, "text_file": str(path)})
+        self.assertEqual({"workflow_id": WORKFLOW, "epic": self.epic, "parallel": payload["parallel"],
+                          "tracks": tracks}, payload["args"])
+        if NODE:  # the run-tracks script takes the args as they are
+            responses = {}
+            for entry in tracks:
+                responses[f"{entry['id']} develop"] = [dev(entry["id"])]
+                responses[f"{entry['id']} review {entry['review']['cycle']}"] = [rev(entry["id"])]
+            out = run_raw(payload["args"], responses)
+            self.assertEqual(["approved"] * len(tracks), [item["state"] for item in out["result"]["tracks"]])
+            self.assertIn(f"Track text: read the file {tracks[0]['text_file']}.", out["calls"][0]["prompt"])
+
     def test_first_prepare_records_the_start_of_each_track(self):
         payload = self.ready()
         head = git(self.root, "rev-parse", "HEAD")
@@ -507,7 +526,7 @@ class Shared:
     def test_json_keys_and_types(self):
         payload = self.ready()
         self.assertEqual(["status", "reason", "workflow_id", "epic", "parallel", "team", "run_file", "results_file",
-                          "tracks", "left"], list(payload))
+                          "tracks", "left", "args"], list(payload))
         self.assertEqual((None, WORKFLOW, self.epic, False, None), (payload["reason"], payload["workflow_id"],
                                                                    payload["epic"], payload["parallel"], payload["team"]))
         for entry in payload["tracks"]:
