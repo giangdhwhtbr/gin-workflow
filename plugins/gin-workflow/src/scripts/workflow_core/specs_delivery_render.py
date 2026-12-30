@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Mapping
 
-from . import specs
+from . import executables, specs
 from .atomic import atomic_write_many
 from .specs_delivery import (
     Unit, delivery_config, item_entries, leak_patterns, leak_text, leaks as find_leaks, shown, snapshot,
@@ -26,6 +26,9 @@ from .specs_export import (
 DEFAULT_OUT = ".agent-workflow/runtime/delivery"
 PAGE = "delivery.html"
 _HEADING_END = re.compile(r"(</h[1-6]>)")
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_HEADER_LINE = re.compile(r"^(?:Type|Category|Measure|Status|Source|Epic|Actor|Requirements):", re.IGNORECASE)
+_MERMAID = re.compile(r"```mermaid[ \t]*\n(.*?)```", re.DOTALL)
 
 
 @dataclass
@@ -123,17 +126,69 @@ class _Writer:
         return (f'<section class="screen" id="{escape(_anchor(unit.id))}">'
                 f'{self._blocks(unit, tail)}</section>')
 
-    def _link(self, screen: Unit, lang: str) -> str:
-        """The link of a screen to its use case, titled in `lang` (the translation's heading, else the source's)."""
+    def link_target(self, screen: Unit, lang: str) -> tuple[Unit, str] | None:
+        """The use case a screen links to and its title in `lang` (the translation's heading, else the source's)."""
         item = self.approved.get((screen.id, "link", None))
         target = self.units.get(item.body) if item is not None else None
         if target is None:
-            return ""
+            return None
         title = target.title
         translated = self.approved.get((target.id, "translation", lang)) if lang != self.languages[0] else None
         if translated is not None:
             title = _title_of(translated.body, title)
+        return target, title
+
+    def _link(self, screen: Unit, lang: str) -> str:
+        """The link of a screen to its use case."""
+        found = self.link_target(screen, lang)
+        if found is None:
+            return ""
+        target, title = found
         return f'<p class="use-case-link"><a href="#{escape(_anchor(target.id))}">{escape(title)}</a></p>'
+
+    def deck_text(self, unit: Unit, lang: str) -> str:
+        """The text of a unit in `lang` for a slide: the approved translation, else the source, with the strip
+        expressions applied and no heading, comment, or `Key: value` header line."""
+        text = unit.text
+        if lang != self.languages[0]:
+            item = self.approved.get((unit.id, "translation", lang))
+            text = item.body if item is not None else text
+        text = _COMMENT.sub("", shown(text, self.dcfg))
+        lines = [line.strip() for line in text.splitlines()]
+        return "\n".join(line for line in lines if line and not line.startswith("#") and not _HEADER_LINE.match(line))
+
+    def deck_title(self, unit: Unit, lang: str) -> str:
+        item = self.approved.get((unit.id, "translation", lang)) if lang != self.languages[0] else None
+        return _title_of(item.body, unit.title) if item is not None else unit.title
+
+    def deck_diagram(self, unit: Unit, lang: str) -> str:
+        """The Mermaid source of a diagram in `lang`: the approved item, else the source file."""
+        item = self.approved.get((unit.id, "diagram", lang)) if lang != self.languages[0] else None
+        found = _MERMAID.search(shown(item.body if item is not None else unit.text, self.dcfg))
+        return found.group(1) if found else ""
+
+    def deck_chapter(self, title: str, members: list[Unit], lang: str) -> dict[str, Any]:
+        """One capability for `specs_delivery_deck.deck`, over the same approved items as the page."""
+        chapter: dict[str, Any] = {"title": title, "purpose": "", "screens": [], "diagrams": [], "requirements": []}
+        for unit in members:
+            if unit.kind == "purpose":
+                chapter["purpose"] = self.deck_text(unit, lang)
+            elif unit.kind == "requirement":
+                body = self.deck_text(unit, lang).splitlines()
+                shall = next((line for line in body if "SHALL" in line), body[0] if body else "")
+                chapter["requirements"].append(f"{unit.id}: {shall}" if shall else unit.id)
+            elif unit.kind == "diagram":
+                chapter["diagrams"].append({"id": f"{unit.id} ({lang})", "source": self.deck_diagram(unit, lang)})
+            elif unit.kind == "screen":
+                item = self.approved.get((unit.id, "annotation", lang))
+                found = self.link_target(unit, lang)
+                image = unit.image
+                inside = image is not None and image.is_file() and image.resolve().is_relative_to(self.tree.resolve())
+                chapter["screens"].append({
+                    "title": self.deck_title(unit, lang), "image": image.read_bytes() if inside else None,
+                    "boxes": [{**box, "label": shown(box["label"], self.dcfg)} for box in item.body] if item else [],
+                    "use_case": found[1] if found else ""})
+        return chapter
 
     def diagram(self, unit: Unit) -> str:
         """One `l10n` block per language: the source file, the approved diagram item, or the source marked as not
@@ -175,7 +230,9 @@ def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: st
     if not folder.is_relative_to(root):
         raise specs.SpecsError(f"--out must stay inside the repository: {out}")
     if decks:
-        raise specs.SpecsError("slide decks are not built yet")
+        from .specs_delivery_deck import require_pptx
+
+        require_pptx()
     dcfg = delivery_config(config)
     languages = list(dcfg["languages"])
     patterns = leak_patterns(root, dcfg)
@@ -198,6 +255,7 @@ def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: st
         chapter_template = _template(root, "delivery-capability.html", page_embed)
         document = _template(root, PAGE, page_embed)
         chapters, toc = [], []
+        mmdc = executables.tool("mmdc", root) if decks else None
         for cap, members in caps.items():
             title = titles.get(cap, cap)
             parts = {"purpose": [], "screen": [], "use-case": [], "diagram": [], "requirement": []}
@@ -213,14 +271,25 @@ def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: st
                             for unit in members if unit.kind == "requirement")
             toc.append(f'<li><a href="#{escape(cap)}">{escape(title)}</a>' + (f"<ul>{links}</ul>" if links else "")
                        + "</li>")
+        heading, today_text = root.name, (today or date.today()).isoformat()
+        deck_files: dict[Path, bytes] = {}
+        left_out: list[str] = []
+        if decks:
+            from .specs_delivery_deck import deck
+
+            for lang in languages:
+                data, gone = deck(lang, heading, today_text, [writer.deck_chapter(titles.get(cap, cap), members, lang)
+                                                              for cap, members in caps.items()], mmdc)
+                deck_files[folder / f"deck-{lang}.pptx"] = data
+                left_out += gone
     buttons = "".join(f'<button type="button" data-lang="{escape(lang)}">{escape(lang.upper())}</button>'
                       for lang in languages)
     values = {"title": escape(root.name), "date": (today or date.today()).isoformat(),
               "switch": f'<nav class="switch" aria-label="Language">{buttons}</nav>' if len(languages) > 1 else "",
               "toc": f'<ul>{"".join(toc)}</ul>', "chapters": "\n".join(chapters), "history": ""}
     values["mermaid"] = mermaid_script("".join(values.values()))
-    return Build({folder / PAGE: fill(document, values).encode("utf-8")}, _unique(writer.untranslated),
-                 _unique(embed.missing + page_embed.missing), [], [])
+    return Build({folder / PAGE: fill(document, values).encode("utf-8"), **deck_files}, _unique(writer.untranslated),
+                 _unique(embed.missing + page_embed.missing), [], left_out)
 
 
 def write(build: Build) -> None:
@@ -234,11 +303,14 @@ def write(build: Build) -> None:
 def render(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: str | None, *, ref: str | None = None,
            decks: bool = False) -> dict[str, Any]:
     """Build and, with no finding, write the delivery. `path` is the page relative to the repository, null when a
-    finding kept it from being written."""
+    finding kept it from being written; with `decks`, `left_out` lists the diagrams a deck could not draw."""
     root = Path(root).resolve()
     built = build(root, config, cfg, out, ref=ref, decks=decks)
     path = None
     if built.clean:
         write(built)
         path = next(iter(built.files)).relative_to(root).as_posix()
-    return {"path": path, "untranslated": built.untranslated, "missing": built.missing, "leaks": built.leaks}
+    result = {"path": path, "untranslated": built.untranslated, "missing": built.missing, "leaks": built.leaks}
+    if decks:
+        result["left_out"] = built.left_out
+    return result

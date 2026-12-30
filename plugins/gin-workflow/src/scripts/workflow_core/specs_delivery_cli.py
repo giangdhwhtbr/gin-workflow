@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 from typing import Any, Mapping
 
 from . import specs
+from .models import DependencyUnavailableError
 from .specs_delivery_items import KINDS, STATES
 
 
@@ -35,6 +37,7 @@ def add_parser(sub: Any, common: argparse.ArgumentParser) -> None:
     item = delivery.add_parser("render", parents=[common])
     item.add_argument("--out")
     item.add_argument("--ref")
+    item.add_argument("--decks", action="store_true")
 
 
 def _emit(payload: Any, output_format: str, text: str) -> None:
@@ -112,7 +115,13 @@ def _review(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], args:
 def _render(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], args: argparse.Namespace) -> int:
     from .specs_delivery_render import render
 
-    result = render(root, config, cfg, args.out, ref=args.ref)
+    try:
+        result = render(root, config, cfg, args.out, ref=args.ref, decks=args.decks)
+    except DependencyUnavailableError as error:
+        print(f"specs error: {error}", file=sys.stderr)
+        return 2
+    for line in result.get("left_out", []):
+        print(f"diagram left out of the deck: {line}", file=sys.stderr)
     findings = [*(f"not translated: {line}" for line in result["untranslated"]),
                 *(f"missing image: {line}" for line in result["missing"]), *result["leaks"]]
     _emit(result, args.format, "\n".join([result["path"]] if result["path"] else findings))
