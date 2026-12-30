@@ -1151,6 +1151,9 @@ gin ship pr      [same flags] [--branch NAME] [--title TEXT] [--body-file PATH]
 gin ship keep    [same flags]
 gin ship discard [same flags] [--confirm discard]
 gin ship close   [same flags] [--actor ID] [--evidence COMMIT|PR-URL]
+gin ship batch list  [--format text|json] [--repository PATH]
+gin ship batch check --workflow-id ID [--workflow-id ID ...] [--base BRANCH] [--format text|json]
+gin ship batch merge --workflow-id ID [--workflow-id ID ...] [--base BRANCH] [--actor ID] [--format text|json]
 ```
 
 `gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` names the lane to ship in [team mode](#lanes-in-team-mode); outside team mode it exits 2. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
@@ -1188,14 +1191,16 @@ While the newest commit since the base that touches `.planning/reviews/` is the 
 
 A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 
+A standalone bead that recorded no branch ships `feat/<bead>`, whatever branch is checked out. When `HEAD` is on any other named branch, `check` prints a first step, `branch`, that fails with `HEAD is on <branch>`, the cause `check runs on feat/<bead>`, and `next: run gin ship check from <path>` when a worktree has `feat/<bead>` checked out, else `git checkout feat/<bead>, then run gin ship check again`. The steps that follow run as before. In every other case `check` has no `branch` step. `merge`, `pr`, and `discard` fail at their own `branch` step in the same way, with their own subcommand in the cause and in `next:`.
+
 `options` lists `1. Merge back to <base> locally`, `2. Push and create a Pull Request`, `3. Keep the branch as-is`, and `4. Discard this work` on a named branch. On a detached HEAD it lists `1. Push as new branch and create a PR`, `2. Keep as-is`, and `3. Discard`. With a `team.approvals.ship` policy, only the pull request and keep options remain.
 
 ### `gin ship merge`
 
-`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it is a plain branch name, else `feat/<topic>`, else the current branch. For a standalone bead run from the base, it is `feat/<bead>`. In team mode it is the lane branch. The steps run in this order:
+`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it is a plain branch name, else `feat/<topic>`, else the current branch. For a standalone bead that recorded no branch, it is `feat/<bead>`, whatever the current branch is. In team mode it is the lane branch. The steps run in this order:
 
 1. `clean tree`: fails when the worktree or the main checkout has uncommitted or untracked files, and names them.
-2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch.
+2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch. A standalone bead fails on any branch other than `feat/<bead>` and the base, with the cause `merge runs on feat/<bead>`.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate`: in the worktree, `git merge --no-edit` of each track branch that `pending` lists. A conflict runs `git merge --abort` and fails with both branches and the conflicting files.
 5. `archive`: with the SDD layout, `gin specs archive --change <epic>`, then the commit `docs(specs): archive <epic>` of the living specs and changes folders. Exit 1 of the archive fails with its findings. It is skipped while `sdd` lists requirements left to other lanes.
@@ -1235,7 +1240,7 @@ A failed close stops the step with `next: fix the tracker, then run the same gin
 `pr` pushes the branch and opens a pull request. It closes no bead and removes no branch or worktree; after the pull request merges, [`close`](#gin-ship-close) does both. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails.
+2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails. A standalone bead fails on any branch other than `feat/<bead>` and the base, with the cause `pr runs on feat/<bead>`.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate` and `archive`, as in `merge`.
 5. `host`: the host CLI (`gh`, in team mode the CLI of `team.host`) is on PATH, answers its sign-in check, and `origin` exists. Otherwise the command exits 2 before anything is pushed. The output of the sign-in check is not shown.
@@ -1258,14 +1263,14 @@ Without `--confirm discard`, `discard` changes nothing: it lists what it deletes
 
 With `--confirm discard`, `reset` runs `git reset --hard HEAD` and `git clean -fd` in the worktree. For a named branch, `remove` then removes the track worktrees as `cleanup` does, runs `git checkout <base>` in the main checkout, and runs `git branch -D <feature branch>`. On a detached HEAD only the tree is reset, because the harness owns that checkout.
 
-`discard` fails when `HEAD` is a named branch other than the feature branch, and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
+`discard` fails when `HEAD` is a named branch other than the feature branch (for a standalone bead, `feat/<bead>`, with the cause `discard runs on feat/<bead>`), and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
 
 ### `gin ship close`
 
 `close` cleans up and closes out after a merge that happened on the host. It changes no bead and removes nothing unless its `merged` step proved the merge. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`. The feature branch is known from the lane in team mode, the workflow's record, the `Branch` line of the plan, or a standalone bead's `feat/<bead>`. The current branch alone never names it, and without a known one the step fails with `the feature branch is unknown`.
+2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`; for a standalone bead the cause is `close runs on feat/<bead> or on <base>`. The feature branch is known from the lane in team mode, the workflow's record, the `Branch` line of the plan, or a standalone bead's `feat/<bead>`. The current branch alone never names it, and without a known one the step fails with `the feature branch is unknown`.
 3. `gate`: as in `check`. Open tracks stop `close` before it looks at the merge.
 4. `merged`: proves that the feature branch was merged, then names the commit it found. Anything else fails with exit 1.
 5. `cleanup`: as in `merge`.
@@ -1330,6 +1335,32 @@ Outside team mode, a workspace ships one item per child repository that a track 
 In a workspace, `close` takes `--evidence <repo>:<merge commit>` once per child repository and `--evidence parent:<merge commit>`, each optional. A repository without one is looked up on the host. Any other value, a repeated repository, or a hash that does not resolve in that repository exits 2.
 
 `discard` exits 2 in a workspace, and `next:` names `gin worktree cleanup --repository` and the `git checkout` and `git branch -D` commands for each repository. `check` and `keep` run in every mode.
+
+### `gin ship batch`
+
+`gin ship batch list`, `check`, and `merge` work on several finished workflows.
+
+A workflow is finished when its `orchestration.ready` event is in the event log of the main checkout, all its tracks are closed (a standalone bead: the bead itself is closed), and it is not shipped (the epic is closed, or a standalone bead has a `delivery.shipped` event). `list` reads the tracker once for all workflows and writes nothing. It runs in every mode.
+
+Each line is `<workflow_id> <epic> <branch or unknown> <checkout or none> <base>: <title>`, oldest `orchestration.ready` first; with none, the line is `no finished workflow`. The branch is the recorded one, else the `feat/` branch of the approved plan, else `feat/<bead>` for a standalone bead; the current branch is never used. The checkout is the worktree that has the branch checked out. `--format json` prints `{"status": "ok", "subcommand": "batch list", "workflows": [{"workflow_id", "epic", "title", "branch", "checkout", "base"}]}`, with `checkout` null when there is none. An unavailable tracker exits 2 with `next: fix the tracker, then run the same gin ship command again`.
+
+`check` and `merge` take two or more `--workflow-id` values, each once, in the order the items merge. In team mode and in a workspace they exit 2 with `next: /gin:ship <id> for each workflow`. `check` writes no commit, bead, or event, and no file outside the trial worktree it removes. `merge` runs every step of `check` first, so a failure there changes nothing. The steps of `check` are:
+
+- `items`: each id is finished, as `list` reads it, or already shipped. A shipped item is `already done`: it is listed with that status and left out of every later step. Fewer than two ids exit 2 with `next: gin ship check --workflow-id <id>`, and a repeated id exits 2. An item that is neither finished nor shipped, or whose feature branch is unknown, exits 2. A feature branch that does not exist exits 2 with `next: gin ship close --workflow-id <id> --evidence <merge commit> when it was merged`, and one checked out nowhere with `next: git worktree add .planning/worktrees/<id> <branch>`. Only the first item to merge may be checked out in the main checkout, because its `base` step checks out the base there; a later one exits 2 and `next:` names the order or the commands that move it to a linked worktree. `merge` also refuses a standalone item without an actor here, as `gin ship merge` does.
+- `base`: every item resolves the same base, as `gin ship` resolves it, or `--base`. Two bases exit 2 and name each item's base.
+- `checks`: `gin ship check` of each item in its checkout, in order, under a line `item <id>: <branch> in <checkout>`, its step lines indented by two spaces. The first failed item fails the step with `cause: <id>: <step>: <cause>` and that step's `next:`. An item for which `check` offers no `merge` option fails with `next: /gin:ship <id>`.
+- `trial`: removes any `.planning/worktrees/ship-batch-trial-*` that a killed run left, then adds a detached worktree `.planning/worktrees/ship-batch-trial-<pid>` at the base. It merges each item's feature branch there, then that item's track branches that `gin ship merge` would integrate, in order, as `gin <gin@localhost>`. The detail names each merged branch and the trial tree. A conflict fails with `cause: <id>: merging <branch> conflicts in <files>; merged before it: <ids or none>`.
+- `trial checks`: one run of the pre-push verify commands in the trial worktree, recorded nowhere; their output goes to stderr. With `verify.run_at: host` the step is `skipped`, and the trial proves only that the branches merge. A failure names the trial tree.
+
+The trial worktree is removed after `trial checks`, on success and on failure, before any merge starts.
+
+`merge` then runs the steps of `gin ship merge` for each item in its checkout, in order, under the same `item` lines. The `evidence` step of each item reads `ok` with `covered by the batch trial <tree>` when `trial checks` ran, and runs nothing. The first failed step stops the batch; the merges that landed stay, and nothing is rolled back.
+
+After the steps, text output prints one line per item: `<id>: merged <commit>`, `<id>: already done`, `<id>: failed` with indented `cause:` and `next:` lines, or `<id>: not merged`. `check` prints `checked`, `failed`, `not checked`, or `already done`. `--format json` prints `{"status": "ok" | "failed", "subcommand": "batch check" | "batch merge", "steps", "items", "done"}`. `steps` holds the batch steps; each item has `workflow_id`, `branch`, `checkout`, `status`, `merge_commit`, and `steps`, its check steps then its merge steps. `done` lists the ids merged or already done. Exit 2 prints `{"status": "error", "subcommand", "cause", "next", "steps", "items"}`.
+
+Exit codes: 0 every item checked, merged, or already done; 1 a failure at `checks`, `trial`, `trial checks`, or an item's merge; 2 team mode, a workspace, a problem at `items` or `base`, bad arguments, or an unavailable tracker.
+
+A second run with the same ids goes on where the first stopped: the items merged before are `already done`, and the trial runs again from the new tip of the base.
 
 ## `review-ledger.py`
 

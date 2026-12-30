@@ -159,18 +159,34 @@ def _delivery_state(
         record, cause = _epic_record(repo_path, epic, comments=True)
         if cause:
             return unknown, True, cause, None
-        closed = bool(record and record.get("status") == "closed")
-        shipped = closed and any(
-            event.workflow_id == workflow_id and event.event_type == "delivery.shipped" for event in events
-        )
-        return {"implementation_complete": closed, "shipped": shipped}, True, None, record
+        return dict(delivery_gates([], record, events, workflow_id)), True, None, record
     if isinstance(children, list) and all(
         isinstance(child, Mapping) and child.get("status") == "closed" for child in children
     ):
         record, cause = _epic_record(repo_path, epic, comments=True)
-        closed = bool(record and record.get("status") == "closed")
-        return {"implementation_complete": True, "shipped": None if cause else closed}, False, cause, record
+        gates: dict[str, bool | None] = dict(delivery_gates(children, record, events, workflow_id))
+        if cause:
+            gates["shipped"] = None
+        return gates, False, cause, record
     return {"implementation_complete": False, "shipped": False}, False, None, None
+
+
+def delivery_gates(
+    children: Sequence[Mapping[str, Any]], record: Mapping[str, Any] | None, events: Sequence[WorkflowEvent],
+    workflow_id: str,
+) -> dict[str, bool]:
+    """The delivery gates of one epic from its track rows (already through `tracks_of`) and its own record.
+    No tracks: a standalone bead, implemented when closed and shipped only with a `delivery.shipped` event.
+    Otherwise implemented when every track is closed, and shipped when the epic is closed."""
+    closed = bool(record and record.get("status") == "closed")
+    if not children:
+        shipped = closed and any(
+            event.workflow_id == workflow_id and event.event_type == "delivery.shipped" for event in events
+        )
+        return {"implementation_complete": closed, "shipped": shipped}
+    if all(child.get("status") == "closed" for child in children):
+        return {"implementation_complete": True, "shipped": closed}
+    return {"implementation_complete": False, "shipped": False}
 
 
 REMOVED_VERIFY_MESSAGE = ("the verify stage and verification_passed gate were removed; quality checks run in git hooks "

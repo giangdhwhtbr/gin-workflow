@@ -3,6 +3,8 @@ host is mocked at `team_host`; pushes go to bare repositories; no test needs `bd
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Callable
 from unittest import mock
 
 from workflow_core import team_host, worktrees
+from workflow_core.cli import main as cli_main
 from workflow_core.events import WorkflowEventStore
 from tests.workflow_core.team_fixtures import calls, fake_cli
 from tests.workflow_core.test_ship_cli import (EPIC, PLAN, STEWARD, SUITE, URL, ShipCloseCase,
@@ -33,6 +36,21 @@ def listing(*numbers: int, url: str = "https://github.com/org/app/pull/4") -> te
     """A merged pull request whose text lists `numbers` of the plan, as `gin team deps` reads it."""
     body = f"Plan: {PLAN}\nTracks: {', '.join(map(str, numbers))}\n"
     return team_host.PrInfo(url, "merged", True, "m" * 40, "", "", (), (), body)
+
+
+def batch_refused(case, *ids: str) -> None:
+    """`gin ship batch check` and `merge` exit 2 with `/gin:ship <id> for each workflow`, and change nothing."""
+    main = git(case.root, "rev-parse", "main")
+    for action in ("check", "merge"):
+        argv = ["ship", "batch", action, "--repository", str(case.root)]
+        for workflow in ids:
+            argv += ["--workflow-id", workflow]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli_main(argv)
+        case.assertEqual(2, code, out.getvalue() + err.getvalue())
+        case.assertIn("next: /gin:ship <id> for each workflow", err.getvalue())
+    case.assertEqual(main, git(case.root, "rev-parse", "main"))
 
 
 class TeamMixin:
@@ -117,6 +135,9 @@ class TestTeamCheck(TeamMixin, ShipMergeCase):
         self.assertEqual(1, code, out)
         self.assertIn(f"failed lane plan: gin team check-plan {lane_plan}", out)
         self.assertIn("lane api is not declared", out)
+
+    def test_batch_check_and_merge_exit_2_in_team_mode(self):
+        batch_refused(self, "wf", "wf2")
 
     def test_branch_review_always_passes_in_team_mode(self):
         self.event("review.completed", {"task_id": f"{EPIC}.1", "scope": "track", "mode": "self_check",
@@ -681,6 +702,9 @@ class TestWorkspaceClose(WorkspaceCase):
 
 
 class TestWorkspaceSteps(WorkspaceCase):
+    def test_batch_check_and_merge_exit_2_in_a_workspace(self):
+        batch_refused(self, "wf", "wf2")
+
     def test_workspace_child_evidence_stops_before_its_merge(self):
         self.write_config(SUITE + WORKSPACE.replace("      shape: backend\n",
                                                     "      shape: backend\n      verify: {checks: {test: 'false'}}\n"))
