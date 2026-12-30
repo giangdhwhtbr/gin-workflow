@@ -78,6 +78,27 @@ def _ordered(comments: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return sorted(comments, key=lambda c: _time(c["created_at"]))
 
 
+def _fields(body: str) -> list[str]:
+    """Split on `|`; a backslash escapes the next character (`\\|` is a literal pipe, `\\\\` a backslash)."""
+    fields, current, chars = [], [], iter(body)
+    for char in chars:
+        if char == "\\":
+            current.append(next(chars, char))
+        elif char == "|":
+            fields.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    fields.append("".join(current))
+    return fields
+
+
+def question_comment(stage: str, number: int, text: str, options: Sequence[str]) -> str:
+    """The `[gin question]` comment; `\\` and `|` inside the text or an option are escaped, so parse_question reads them back."""
+    fields = (field.replace("\\", "\\\\").replace("|", "\\|") for field in (text, *options))
+    return f"[gin question] {stage}-{number}: " + " | ".join(fields)
+
+
 def parse_question(text: str) -> Question | None:
     match = _QUESTION.match(text.strip())
     if not match:
@@ -86,7 +107,7 @@ def parse_question(text: str) -> Question | None:
     rejected = body.endswith(REJECTED)
     if rejected:
         body = body[: -len(REJECTED)]
-    parts = [part.strip() for part in body.split("|")]
+    parts = [part.strip() for part in _fields(body)]
     question = parts[0] + (REJECTED if rejected else "")
     return Question(stage, n, question, tuple(part for part in parts[1:] if part))
 

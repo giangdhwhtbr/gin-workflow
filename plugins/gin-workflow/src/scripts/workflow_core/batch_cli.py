@@ -669,8 +669,7 @@ def _record(ctx: _Context, stage: str, item: Mapping[str, Any],
         if entry["tq"] is not None:
             continue
         text = entry["text"] + (batch.REJECTED if entry["rejected"] else "")
-        _tracker(ctx.main, ["comments", "add", epic,
-                            " | ".join((f"[gin question] {stage}-{number}: {text}", *entry["options"]))])
+        _tracker(ctx.main, ["comments", "add", epic, batch.question_comment(stage, number, text, entry["options"])])
         number += 1
     _tracker(ctx.main, ["comments", "add", epic, batch.measurement_comment(stage, _counts(item["questions"]))])
     return None, None
