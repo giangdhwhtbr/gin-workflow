@@ -26,6 +26,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("codeowners", parents=[common]).add_argument("--check", action="store_true")
     item = sub.add_parser("hooks", parents=[common])
     item.add_argument("--all-repos", action="store_true")
+    sub.add_parser("join", parents=[common])
     sub.add_parser("whoami", parents=[common])
     item = sub.add_parser("check", parents=[common])
     item.add_argument("url")
@@ -208,6 +209,17 @@ def _run(args: argparse.Namespace) -> int:
         text = team_init.codeowners(team, config)
         _emit({"path": team_init.codeowners_path(team), "text": text}, args.format, text.rstrip("\n"))
         return 0
+    if args.command == "join":
+        from . import team_join
+
+        result = team_join.join(root, team, config)
+        if result["steps"]:
+            text = "\n".join(f"{number}. {step['action']}" for number, step in enumerate(result["steps"], 1))
+        else:
+            member = team.member(result["member"])
+            text = f"joined: {member.email} ({', '.join(member.roles)}); nothing left to do"
+        _emit(result, args.format, text)
+        return 1 if result["steps"] else 0
     if args.command == "check-plan":
         findings = (team_core.check_lane_plan(team, args.plan, root) if team_core.plan_lane(args.plan)
                     else team_core.check_plan(team, args.plan))
