@@ -2,6 +2,18 @@
 
 This page lists what changed in each release of gin-workflow and its add-ons (gin-qa, gin-ba), newest first. Releases before 3.1.0 are on the [GitHub releases page](https://github.com/giangdhwhtbr/gin-workflow/releases).
 
+## [Unreleased]
+
+### Upgrade notes
+
+- Update gin-workflow for every member before adding the `delivery` section or `artifacts.delivery` to the config: older versions reject both.
+- The slide decks of `gin specs delivery render --decks` and `release` need `python3 -m pip install python-pptx`. Without `--decks`, nothing imports it.
+
+### Added
+
+- `gin specs delivery` builds a customer document from the living specs on `main`: `collect` lists the units and stops on an internal detail that would leak, `items` keeps reviewed translations, screenshot annotations, links, and diagrams, `review` writes a page to read them, `render` writes `delivery.html` in every language (and `--decks` a slide deck per language), and `release` records a numbered revision. A translation is shown only once a person approved it. See [Delivering to a customer](guides/sdd.md#delivering-to-a-customer), the [`delivery`](reference/config.md#delivery) config, and the [delivery templates](guides/customizing-templates.md#delivery-templates).
+- `/gin-ba:deliver <capability|--all> [--lang L]` drafts the items and runs the sequence with the BA; it approves only on the BA's explicit word and never edits a spec or commits. See [BA](guides/ba.md#build-a-delivery).
+
 ## [3.6.2] - 2026-12-18
 
 ### Upgrade notes

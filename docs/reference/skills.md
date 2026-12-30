@@ -80,14 +80,15 @@ Where the harness has subagents, `e2e` gives each case to the add-on's `e2e-test
 
 ## gin-ba (optional add-on)
 
-Skills for the BA's inputs to a capability, written into its dated asset folders with the SDD layout. Neither has a CLI. See [BA](../guides/ba.md).
+Skills for the BA's inputs to a capability, written into its dated asset folders with the SDD layout, and `deliver` for the customer build. None has a CLI of its own. See [BA](../guides/ba.md).
 
 | Skill | Purpose |
 |---|---|
 | `capture` | Describe an existing feature from screenshots under `assets/<date>/legacy/`: per-screen fields, rules, and open questions in `description.md` |
 | `mockup` | Build a self-contained interactive HTML mockup at `assets/<date>/mockup/index.html`, one section per screen, revised until the BA confirms |
+| `deliver` | Build the customer delivery from the living specs with `gin specs delivery`: draft translations, screenshot annotations, links, and diagrams, let the BA approve them, then render the page and decks |
 
-Each skill sets `Confirmed: <date>` in `description.md` only after the BA confirms; SDD discuss cites only confirmed folders.
+`capture` and `mockup` set `Confirmed: <date>` in `description.md` only after the BA confirms; SDD discuss cites only confirmed folders. `deliver` writes no asset folder: it approves an item only on the BA's explicit word and never edits a spec or commits.
 
 ## Prompt templates
 

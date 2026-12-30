@@ -26,6 +26,7 @@ gin specs template <template-name>
 Các template khả dụng:
 - Spec, story, và roadmap: `spec.md`, `spec-delta.md`, `proposal.md`, `design.md`, `design-spec.md`, `user-story.md`, `epic.md`, `task.md`, `roadmap.md`, `tests.md`, `adr.md`, `specs-README.md`, `iteration.md`, `activity.md`, `state.md`, `use-case.md`
 - Xuất SRS (`specs export`): `srs.html`, `srs-capability.html`
+- Bản giao khách hàng (`specs delivery render`): `delivery.html`, `delivery-capability.html`
 - Trang explain (`specs explain`): `explain.html`
 - Tài liệu codebase (`/gin:tech-doc`): `codebase/<FILE>.md`, ví dụ `codebase/05-API.md`
 - Quy ước của team: `team/pull_request_template.md`, `team/commit-msg`, `team/github-ci.yml`, `team/gitlab-ci.yml`
@@ -44,6 +45,7 @@ Các template khả dụng:
 | Sơ đồ activity và state (layout SDD) | `/gin:discuss` | `.agent-workflow/templates/activity.md`, `state.md` |
 | Use case (layout SDD) | `/gin:discuss` | `.agent-workflow/templates/use-case.md` |
 | Tài liệu SRS và chương (layout SDD) | `specs export` | `.agent-workflow/templates/srs.html`, `srs-capability.html` |
+| Bản giao khách hàng và chương (layout SDD) | `specs delivery render` | `.agent-workflow/templates/delivery.html`, `delivery-capability.html` |
 | Trang explain (layout SDD) | `specs explain` | `.agent-workflow/templates/explain.html` |
 | `codebase/*` | `/gin:tech-doc` | `.agent-workflow/templates/codebase/<FILE>.md` |
 | `team/*` | `gin team init` | `.agent-workflow/templates/team/<file>` |
@@ -121,6 +123,10 @@ Các placeholder `{{...}}` trong `spec.md`, các file SDD, và các file `team/*
 ```
 
 Một `src` tương đối trong template được đọc từ gốc repository và nhúng vào file xuất ra; khi file không tồn tại, nằm ngoài repository hoặc không phải ảnh, `specs export` thoát với mã 1 và nêu tên file đó.
+
+### Template bản giao { #delivery-templates }
+
+`gin specs delivery render` điền `delivery.html` một lần và `delivery-capability.html` một lần cho mỗi capability. `delivery.html` nhận `{{title}}`, `{{date}}`, `{{switch}}` (công tắc ngôn ngữ, rỗng khi chỉ có một ngôn ngữ), `{{history}}` (bảng lịch sử revision), `{{toc}}`, `{{chapters}}`, và `{{mermaid}}`. `delivery-capability.html` nhận `{{cap}}` (anchor của chương), `{{capability}}`, `{{purpose}}`, `{{screens}}`, `{{use_cases}}`, `{{diagrams}}`, và `{{requirements}}`: đổi thứ tự chúng để đổi thứ tự trong chương, hoặc xóa một placeholder cùng heading của nó để bỏ phần đó. Như các template SRS, mỗi placeholder được điền một lần, comment bị bỏ, và một `src` tương đối được đọc từ gốc repository rồi nhúng vào. [Giao cho khách hàng](sdd.md#delivering-to-a-customer) nói mỗi phần chứa gì.
 
 ### Template trang explain { #explain-page-template }
 
