@@ -8,7 +8,8 @@ PLUGIN = ROOT / "plugins/gin-workflow/src"
 SCRIPTS = PLUGIN / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from workflow_core.configuration import require_yaml, retired_keys, validate_portable_config  # noqa: E402
+from workflow_core.configuration import (  # noqa: E402
+    ConfigValidationError, require_yaml, retired_keys, validate_portable_config)
 
 
 class ConfigExampleTests(unittest.TestCase):
@@ -23,6 +24,20 @@ class ConfigExampleTests(unittest.TestCase):
         self.assertEqual(2, portable["routing"]["review"]["max_cycles"])
         self.assertEqual(86400, portable["policy"]["approval"]["ttl_seconds"])
         self.assertEqual("beads", portable["providers"]["task_tracking"])  # the example shows team mode
+
+    def test_delivery_section_and_artifact_validate_and_reject_unknown_keys(self):
+        portable = self.load(PLUGIN / "examples/config.full.yaml")
+        portable.setdefault("artifacts", {})["delivery"] = "docs/delivery"
+        portable["delivery"] = {
+            "languages": ["en", "vi", "pt-BR"], "exclude": ["billing/*"], "open_changes": False,
+            "requirement_types": ["functional", "business-rule"], "drop_sections": ["Open questions"],
+            "strip": ["`[^`\\s]+:\\d+`"], "leak_patterns": ["JIRA-\\d+"],
+        }
+        validate_portable_config(portable)
+        for bad in ({"colour": "red"}, {"languages": []}, {"languages": ["EN"]}, {"languages": ["en", "en"]},
+                    {"requirement_types": ["ui"]}, {"strip": [""]}, {"open_changes": "yes"}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigValidationError):
+                validate_portable_config({**portable, "delivery": bad})
 
     def test_setup_quick_flow_asks_five_questions_without_advanced_groups(self):
         setup = (PLUGIN / "skills/setup/SKILL.md").read_text(encoding="utf-8")

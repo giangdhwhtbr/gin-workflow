@@ -21,7 +21,8 @@ from .executables import tool
 DEFAULT_TEST_GLOBS = ("**/test_*.py", "**/*_test.py", "**/*.test.*", "**/*.spec.*", "tests/**", "__tests__/**")
 SDD_DEFAULTS: dict[str, Any] = {
     "layout": "legacy", "specs": "docs/specs", "changes": "docs/changes", "adr": "docs/adr",
-    "codebase": "docs/codebase", "explain": ".agent-workflow/runtime/explain", "spec_review": "chat", "test_globs": list(DEFAULT_TEST_GLOBS),
+    "codebase": "docs/codebase", "explain": ".agent-workflow/runtime/explain", "delivery": "docs/delivery",
+    "spec_review": "chat", "test_globs": list(DEFAULT_TEST_GLOBS),
 }
 DELTA_SECTIONS = ("ADDED", "MODIFIED", "REMOVED", "RETIRED")
 # The living spec's section for retired ids; a delta spells it RETIRED.

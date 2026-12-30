@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 from typing import Any, Sequence
 
-from . import epic_kind, specs, workspace
+from . import epic_kind, specs, specs_delivery_cli, workspace
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -70,6 +70,7 @@ def _parser() -> argparse.ArgumentParser:
     item.add_argument("--agreed-with")
     item = assets.add_parser("list", parents=[common])
     item.add_argument("cap")
+    specs_delivery_cli.add_parser(sub, common)
     return parser
 
 
@@ -141,6 +142,8 @@ def _run(args: argparse.Namespace) -> int:
             print("[]")
         return 0
     specs.require_layout(cfg, "sdd")
+    if args.command == "delivery":
+        return specs_delivery_cli.run(root, config, cfg, args)
     if args.command == "assets":
         from .specs_assets import add, confirm, listing
 

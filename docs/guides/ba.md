@@ -90,6 +90,12 @@ Two commands share the spec with people who do not read the repository. `gin spe
 
 `/gin:explain <capability> --legacy` writes one page per frozen legacy app that has code for the capability. The page explains what that app's code does, so you can compare it with the spec page. `artifacts.explain` can name a folder in an internal repository of the workspace; committing that folder is a team convention that gin does not enforce.
 
+### Build a delivery
+
+To hand a customer a document in their language, run `/gin-ba:deliver <capability|--all> [--lang L]`. It builds `delivery.html` from the specs merged on `main`, so merge your spec first. The skill checks that no internal detail (a bead id, a technical question, a code citation) would leak, and stops with the unit you must fix in the specs when one would. It then drafts each translation, the numbered boxes over each screenshot, a link per screen, and each translated diagram.
+
+You approve what the customer sees. Open the review page the skill gives you, read the drafts, and name the items you approve; the skill runs `gin specs delivery items approve` with your name only then. A translation no person approved never reaches a customer. The skill then writes the page, and the slide decks (`python3 -m pip install python-pptx`) when you ask. `release` records a numbered revision under `docs/delivery`; you commit it. See [delivering to a customer](sdd.md#delivering-to-a-customer).
+
 ### Prep tasks
 
 The tech lead may assign you [prep tasks](../concepts/lifecycle.md#prep-tasks) before the spec, such as a capture or a mockup. In team mode, `gin team ready` lists them. Otherwise run `gin task list --label prep --status open,in_progress`.

@@ -82,14 +82,15 @@ Xem [QA](../guides/qa.md).
 
 ## gin-ba (add-on tùy chọn) { #gin-ba-optional-add-on }
 
-Các skill cho đầu vào của BA cho một capability, ghi vào các thư mục asset có tên ngày của nó với layout SDD. Cả hai đều không có CLI. Xem [BA](../guides/ba.md).
+Các skill cho đầu vào của BA cho một capability, ghi vào các thư mục asset có tên ngày của nó với layout SDD, và `deliver` cho bản giao khách hàng. Không skill nào có CLI riêng. Xem [BA](../guides/ba.md).
 
 | Skill | Mục đích |
 |---|---|
 | `capture` | Mô tả một feature hiện có từ screenshot trong `assets/<date>/legacy/`: các field, rule và câu hỏi mở theo từng màn hình trong `description.md` |
 | `mockup` | Dựng một mockup HTML tương tác tự chứa tại `assets/<date>/mockup/index.html`, mỗi màn hình một section, sửa tới khi BA xác nhận |
+| `deliver` | Dựng bản giao cho khách hàng từ living spec bằng `gin specs delivery`: soạn bản dịch, annotation trên screenshot, link và sơ đồ, để BA duyệt, rồi render trang và deck |
 
-Mỗi skill chỉ đặt `Confirmed: <date>` trong `description.md` sau khi BA xác nhận; discuss của SDD chỉ trích dẫn thư mục đã xác nhận.
+`capture` và `mockup` chỉ đặt `Confirmed: <date>` trong `description.md` sau khi BA xác nhận; discuss của SDD chỉ trích dẫn thư mục đã xác nhận. `deliver` không ghi thư mục asset: nó chỉ duyệt một item khi BA nói rõ, và không bao giờ sửa spec hay commit.
 
 ## Prompt templates { #prompt-templates }
 

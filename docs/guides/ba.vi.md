@@ -90,6 +90,12 @@ Hai lệnh chia sẻ spec với những người không đọc repository. `gin 
 
 `/gin:explain <capability> --legacy` ghi một trang cho mỗi ứng dụng frozen có mã triển khai capability đó. Trang giải thích mã của ứng dụng làm gì, để bạn so sánh với trang spec. `artifacts.explain` có thể trỏ đến một thư mục trong repository nội bộ của workspace; việc commit thư mục đó là một quy ước của nhóm mà gin không bắt buộc.
 
+### Dựng bản giao { #build-a-delivery }
+
+Để đưa khách hàng một tài liệu bằng ngôn ngữ của họ, chạy `/gin-ba:deliver <capability|--all> [--lang L]`. Skill dựng `delivery.html` từ spec đã merge vào `main`, nên hãy merge spec trước. Skill kiểm tra không có chi tiết nội bộ nào (bead id, câu hỏi kỹ thuật, trích dẫn code) bị lộ, và dừng kèm unit bạn phải sửa trong spec khi có. Sau đó nó soạn từng bản dịch, các ô đánh số trên mỗi screenshot, một link cho mỗi màn hình, và từng sơ đồ đã dịch.
+
+Bạn duyệt những gì khách hàng sẽ thấy. Mở trang review mà skill đưa, đọc các bản nháp, và nêu tên các item bạn duyệt; chỉ khi đó skill mới chạy `gin specs delivery items approve` với tên bạn. Bản dịch chưa ai duyệt không bao giờ tới tay khách hàng. Skill rồi ghi trang, và các deck slide (`python3 -m pip install python-pptx`) khi bạn yêu cầu. `release` ghi một revision đánh số dưới `docs/delivery`; bạn tự commit. Xem [giao cho khách hàng](sdd.md#delivering-to-a-customer).
+
 ### Prep task { #prep-tasks }
 
 Tech lead có thể giao cho bạn [prep task](../concepts/lifecycle.md#prep-tasks) trước spec, như capture hoặc mockup. Ở chế độ nhóm, `gin team ready` liệt kê chúng. Nếu không, chạy `gin task list --label prep --status open,in_progress`.
