@@ -83,6 +83,7 @@ class Context:
     repository_evidence: tuple[str, ...] = ()  # workspace close: each --evidence `<repo>:<commit>` or `parent:<commit>`
     repositories: tuple[str, ...] = ()  # workspace, outside team mode: the child paths the plan's tracks name, in order
     parent: Path | None = None  # a child's context: the workspace parent, which holds the events and track worktrees
+    batch_trial: str = ""      # gin ship batch merge: the trial tree the verify commands passed on; "" outside a batch
     # The one mutable part: what a step finds for later steps of the same run ("merge commit"); not hashed or compared.
     found: dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
 
@@ -1306,7 +1307,9 @@ def _stdout_to_stderr():
 
 
 def evidence(context: Context) -> StepResult:
-    """`verify.run_at: push`: `gin evidence run` on the feature branch."""
+    """`verify.run_at: push`: `gin evidence run` on the feature branch; in a batch, the trial's run covers it."""
+    if context.batch_trial and context.run_at == "push":
+        return StepResult("evidence", "ok", f"covered by the batch trial {context.batch_trial[:12]}")
     if context.run_at != "push":
         return StepResult("evidence", "skipped", f"verify.run_at is {context.run_at}")
     try:

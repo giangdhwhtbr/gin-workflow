@@ -1036,11 +1036,29 @@ In a workspace, `close` takes `--evidence <repo>:<merge commit>` once per child 
 
 ### `gin ship batch`
 
-`gin ship batch list`, `check`, and `merge` work on several finished workflows. `check` and `merge` exit 2 with `cause: not implemented yet` until their description lands here.
+`gin ship batch list`, `check`, and `merge` work on several finished workflows.
 
 A workflow is finished when its `orchestration.ready` event is in the event log of the main checkout, all its tracks are closed (a standalone bead: the bead itself is closed), and it is not shipped (the epic is closed, or a standalone bead has a `delivery.shipped` event). `list` reads the tracker once for all workflows and writes nothing. It runs in every mode.
 
 Each line is `<workflow_id> <epic> <branch or unknown> <checkout or none> <base>: <title>`, oldest `orchestration.ready` first; with none, the line is `no finished workflow`. The branch is the recorded one, else the `feat/` branch of the approved plan, else `feat/<bead>` for a standalone bead; the current branch is never used. The checkout is the worktree that has the branch checked out. `--format json` prints `{"status": "ok", "subcommand": "batch list", "workflows": [{"workflow_id", "epic", "title", "branch", "checkout", "base"}]}`, with `checkout` null when there is none. An unavailable tracker exits 2 with `next: fix the tracker, then run the same gin ship command again`.
+
+`check` and `merge` take two or more `--workflow-id` values, each once, in the order the items merge. In team mode and in a workspace they exit 2 with `next: /gin:ship <id> for each workflow`. `check` writes no commit, bead, or event, and no file outside the trial worktree it removes. `merge` runs every step of `check` first, so a failure there changes nothing. The steps of `check` are:
+
+- `items`: each id is finished, as `list` reads it, or already shipped. A shipped item is `already done`: it is listed with that status and left out of every later step. Fewer than two ids exit 2 with `next: gin ship check --workflow-id <id>`, and a repeated id exits 2. An item that is neither finished nor shipped, or whose feature branch is unknown, exits 2. A feature branch that does not exist exits 2 with `next: gin ship close --workflow-id <id> --evidence <merge commit> when it was merged`, and one checked out nowhere with `next: git worktree add .planning/worktrees/<id> <branch>`. Only the first item to merge may be checked out in the main checkout, because its `base` step checks out the base there; a later one exits 2 and `next:` names the order or the commands that move it to a linked worktree. `merge` also refuses a standalone item without an actor here, as `gin ship merge` does.
+- `base`: every item resolves the same base, as `gin ship` resolves it, or `--base`. Two bases exit 2 and name each item's base.
+- `checks`: `gin ship check` of each item in its checkout, in order, under a line `item <id>: <branch> in <checkout>`, its step lines indented by two spaces. The first failed item fails the step with `cause: <id>: <step>: <cause>` and that step's `next:`. An item for which `check` offers no `merge` option fails with `next: /gin:ship <id>`.
+- `trial`: removes any `.planning/worktrees/ship-batch-trial-*` that a killed run left, then adds a detached worktree `.planning/worktrees/ship-batch-trial-<pid>` at the base. It merges each item's feature branch there, then that item's track branches that `gin ship merge` would integrate, in order, as `gin <gin@localhost>`. The detail names each merged branch and the trial tree. A conflict fails with `cause: <id>: merging <branch> conflicts in <files>; merged before it: <ids or none>`.
+- `trial checks`: one run of the pre-push verify commands in the trial worktree, recorded nowhere; their output goes to stderr. With `verify.run_at: host` the step is `skipped`, and the trial proves only that the branches merge. A failure names the trial tree.
+
+The trial worktree is removed after `trial checks`, on success and on failure, before any merge starts.
+
+`merge` then runs the steps of `gin ship merge` for each item in its checkout, in order, under the same `item` lines. The `evidence` step of each item reads `ok` with `covered by the batch trial <tree>` when `trial checks` ran, and runs nothing. The first failed step stops the batch; the merges that landed stay, and nothing is rolled back.
+
+After the steps, text output prints one line per item: `<id>: merged <commit>`, `<id>: already done`, `<id>: failed` with indented `cause:` and `next:` lines, or `<id>: not merged`. `check` prints `checked`, `failed`, `not checked`, or `already done`. `--format json` prints `{"status": "ok" | "failed", "subcommand": "batch check" | "batch merge", "steps", "items", "done"}`. `steps` holds the batch steps; each item has `workflow_id`, `branch`, `checkout`, `status`, `merge_commit`, and `steps`, its check steps then its merge steps. `done` lists the ids merged or already done. Exit 2 prints `{"status": "error", "subcommand", "cause", "next", "steps", "items"}`.
+
+Exit codes: 0 every item checked, merged, or already done; 1 a failure at `checks`, `trial`, `trial checks`, or an item's merge; 2 team mode, a workspace, a problem at `items` or `base`, bad arguments, or an unavailable tracker.
+
+A second run with the same ids goes on where the first stopped: the items merged before are `already done`, and the trial runs again from the new tip of the base.
 
 ## `review-ledger.py`
 
