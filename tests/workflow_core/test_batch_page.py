@@ -70,6 +70,7 @@ class PageTests(unittest.TestCase):
         html = self.render()
         self.assertRegex(html, r"\.sticky \{[^}]*max-height: 40vh; overflow-y: auto")
         self.assertRegex(html, r"nav, #strip \{[^}]*flex-wrap: nowrap; overflow-x: auto")
+        self.assertRegex(html, r"nav, #strip \{[^}]*padding: 5px")
         self.assertRegex(html, r"nav a, #strip a \{[^}]*flex: none; white-space: nowrap")
         self.assertRegex(html, r"nav a, #strip a \{[^}]*min-height: 44px")
 
