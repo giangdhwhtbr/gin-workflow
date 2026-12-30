@@ -146,6 +146,8 @@ def _parser() -> argparse.ArgumentParser:
     item.add_argument("id")
     item.add_argument("--cause", required=True)
     sub.add_parser("goal", parents=[common])
+    sub.add_parser("tick", parents=[common]).add_argument("--permissions", choices=("auto", "allowlist"),
+                                                          default="auto")
     return parser
 
 
@@ -188,6 +190,10 @@ def _remove(root: Path, shot: schedule.Snapshot, ids: Sequence[str]) -> int:
 
 
 def _run(args: argparse.Namespace, root: Path) -> int:
+    if args.command == "tick":
+        from . import schedule_runner  # it imports this module
+
+        return schedule_runner.tick(root, args.permissions)
     if tasks.backend(root) != "beads":
         raise ScheduleError("the schedule needs Beads")
     slow = threading.Timer(_SLOW_READ_SECONDS, print, ["gin schedule: still reading the tracker"],

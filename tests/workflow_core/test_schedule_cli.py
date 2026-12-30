@@ -17,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from team_fixtures import init_beads  # noqa: E402
+from test_schedule_runner import FakeClaude  # noqa: E402
 from test_execute_prepare import SPEC_PATH, WORKFLOW, plan_text  # noqa: E402
 from test_orchestrate import PLAN_PATH, git, make_template  # noqa: E402
 from workflow_core import execute, lifecycle_cli, orchestrate, schedule_cli, tasks  # noqa: E402
@@ -43,6 +44,12 @@ class MarkdownBackend(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = make_template(Path(directory) / "repo")
             code, out, err = run(root, "list")
+        self.assertEqual((code, out, err), (1, "", "error: the schedule needs Beads\n"))
+
+    def test_tick_exits_1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = make_template(Path(directory) / "repo")
+            code, out, err = run(root, "tick")
         self.assertEqual((code, out, err), (1, "", "error: the schedule needs Beads\n"))
 
 
@@ -303,6 +310,45 @@ class OnBeads(unittest.TestCase):
             code, out, err = run(self.root, "goal")
         self.assertEqual((code, out), (0, "No goal: the schedule is empty.\n"))
         self.assertEqual(err, "gin schedule: still reading the tracker\n")
+
+    def fake_claude(self) -> FakeClaude:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        fake = FakeClaude(Path(directory.name))
+        patcher = mock.patch.dict(os.environ, fake.env())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+    def test_tick_removes_and_idles(self):
+        fake = self.fake_claude()
+        bead = self.standalone("Done bead")
+        self.assertEqual(run(self.root, "add", bead)[0], 0)
+        orchestrate._tracker(self.root, ["close", bead])
+        code, out, _ = run(self.root, "tick")
+        self.assertEqual((code, out), (0, f"removed {bead}\nidle: nothing to run\n"))
+        self.assertEqual(labels(self.root)[bead][0], [])
+        self.assertEqual(fake.calls(), [])
+
+    @unittest.skipIf(sys.platform == "win32", "the fake claude is a POSIX script")
+    def test_tick_runs_one_step_and_blocks_after_two_failures(self):
+        fake = self.fake_claude()
+        fake.script({"fixture": "finished.jsonl", "exit": 1})
+        bead = self.standalone("Failing bead")
+        self.assertEqual(run(self.root, "add", bead)[0], 0)
+        code, out, _ = run(self.root, "tick")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, rf"^step {bead}: failed \(log .*\.log\)\n$")
+        self.assertIn(schedule_cli.schedule.QUEUED, labels(self.root)[bead][0])
+        code, out, _ = run(self.root, "tick")
+        log = out.rsplit("(log ", 1)[1].rstrip(")\n")
+        self.assertEqual((code, out), (0, f"blocked {bead}\nstep {bead}: failed (log {log})\n"))
+        self.assertEqual(len(fake.calls()), 2)
+        self.assertEqual(labels(self.root)[bead][0], [schedule_cli.schedule.BLOCKED])
+        shown = orchestrate._tracker(self.root, ["show", bead])
+        record = shown[0] if isinstance(shown, list) else shown
+        self.assertIn(f"schedule blocked: runner: exit 1; see {log}", record.get("notes", ""))
+        self.assertEqual(run(self.root, "tick")[:2], (0, "idle: nothing to run\n"))
 
     def test_selection_error_lands_in_needs_you(self):
         error = execute.PrepareError("no lane could be chosen", 1)

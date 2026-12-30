@@ -14,10 +14,11 @@ _CONTENTION = {errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.E
 
 
 @contextmanager
-def file_lock(path: Path, *, exclusive: bool = True) -> Iterator[None]:
+def file_lock(path: Path, *, exclusive: bool = True, timeout: float | None = None) -> Iterator[None]:
     """Hold a lock on `path` (created if missing) for the body of the `with`.
 
-    Waits at most `LOCK_TIMEOUT` seconds, then raises `TimeoutError`."""
+    Waits at most `timeout` seconds (`LOCK_TIMEOUT` when None, read at call time), then raises `TimeoutError`; with
+    `timeout=0` the first contention raises at once, without sleeping."""
     try:
         import fcntl
     except ImportError:
@@ -50,7 +51,7 @@ def file_lock(path: Path, *, exclusive: bool = True) -> Iterator[None]:
             def release() -> None:
                 stream.seek(0)
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        timeout = LOCK_TIMEOUT
+        timeout = LOCK_TIMEOUT if timeout is None else timeout
         deadline = time.monotonic() + timeout
         while True:
             try:

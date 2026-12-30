@@ -129,6 +129,15 @@ class PosixLockTests(unittest.TestCase):
                 release.set()
                 thread.join()
 
+    def test_timeout_zero_fails_at_once_without_sleeping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "run.lock"
+            with file_lock(path), mock.patch.object(locking.time, "sleep") as sleep:
+                with self.assertRaisesRegex(TimeoutError, re.escape(str(path))):
+                    with file_lock(path, timeout=0):
+                        self.fail("lock must not be acquired")
+            sleep.assert_not_called()
+
 
 class SingleImplementationTests(unittest.TestCase):
     def test_only_locking_imports_fcntl_or_msvcrt(self):
