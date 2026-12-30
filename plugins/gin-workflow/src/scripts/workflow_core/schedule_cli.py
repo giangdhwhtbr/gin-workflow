@@ -132,6 +132,42 @@ def _print_groups(groups: Mapping[str, Sequence[schedule.Item]], headings: Mappi
                 print(f"  {_line(item)}")
 
 
+def _minutes(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid integer: {text!r}") from None
+    if value < 5:
+        raise argparse.ArgumentTypeError("must be 5 or more")
+    return value
+
+
+def _status(root: Path, fmt: str) -> int:
+    """Read-only: it never creates the runtime folder or replaces an unreadable state file."""
+    from . import schedule_install, schedule_runner  # they import this module
+
+    folder = schedule_runner.runtime_dir(root)
+    try:
+        state = schedule_runner._checked(json.loads((folder / "state.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        state = schedule_runner._empty_state()
+    report = {"timer": schedule_install.installed_timer(root),
+              "running": (folder / "run.lock").exists() and schedule_runner.is_running(root),
+              "resets_at": state["resets_at"], "resets_source": state["resets_source"],
+              "last_step": state["last_step"]}
+    if fmt == "json":
+        print(json.dumps(report, indent=2))
+        return 0
+    timer, last = report["timer"], report["last_step"]
+    print(f"timer: {timer['unit']} every {timer['every_minutes']} minutes" if timer else "timer: none")
+    print(f"running: {'yes' if report['running'] else 'no'}")
+    print(f"usage limit: until {report['resets_at']} ({report['resets_source']})" if report["resets_at"]
+          else "usage limit: none")
+    print(f"last step: {last.get('item')} {last.get('outcome')} ({last.get('started')}, log {last.get('log')})"
+          if last else "last step: none")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--repository", type=Path, default=None)
@@ -148,6 +184,11 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("goal", parents=[common])
     sub.add_parser("tick", parents=[common]).add_argument("--permissions", choices=("auto", "allowlist"),
                                                           default="auto")
+    item = sub.add_parser("install", parents=[common])
+    item.add_argument("--every", type=_minutes, default=15, metavar="MINUTES")
+    item.add_argument("--permissions", choices=("auto", "allowlist"), default="auto")
+    item.add_argument("--remove", action="store_true")
+    sub.add_parser("status", parents=[common]).add_argument("--format", choices=("text", "json"), default="text")
     return parser
 
 
@@ -196,6 +237,12 @@ def _run(args: argparse.Namespace, root: Path) -> int:
         return schedule_runner.tick(root, args.permissions)
     if tasks.backend(root) != "beads":
         raise ScheduleError("the schedule needs Beads")
+    if args.command == "install":
+        from . import schedule_install  # it imports this module
+
+        return schedule_install.install(root, args.every, args.permissions, args.remove)
+    if args.command == "status":
+        return _status(root, args.format)
     slow = threading.Timer(_SLOW_READ_SECONDS, print, ["gin schedule: still reading the tracker"],
                            {"file": sys.stderr, "flush": True})
     slow.daemon = True

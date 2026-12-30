@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,7 @@ from team_fixtures import init_beads  # noqa: E402
 from test_schedule_runner import FakeClaude  # noqa: E402
 from test_execute_prepare import SPEC_PATH, WORKFLOW, plan_text  # noqa: E402
 from test_orchestrate import PLAN_PATH, git, make_template  # noqa: E402
-from workflow_core import execute, lifecycle_cli, orchestrate, schedule_cli, tasks  # noqa: E402
+from workflow_core import execute, lifecycle_cli, orchestrate, schedule_cli, schedule_install, tasks  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
 
@@ -51,6 +52,13 @@ class MarkdownBackend(unittest.TestCase):
             root = make_template(Path(directory) / "repo")
             code, out, err = run(root, "tick")
         self.assertEqual((code, out, err), (1, "", "error: the schedule needs Beads\n"))
+
+    def test_install_and_status_exit_1(self):
+        for argv in (["install"], ["install", "--remove"], ["status"], ["status", "--format", "json"]):
+            with tempfile.TemporaryDirectory() as directory:
+                root = make_template(Path(directory) / "repo")
+                code, out, err = run(root, *argv)
+            self.assertEqual((code, out, err), (1, "", "error: the schedule needs Beads\n"), argv)
 
 
 @unittest.skipUnless(shutil.which("bd"), "bd is not installed")
@@ -357,6 +365,80 @@ class OnBeads(unittest.TestCase):
         self.assertEqual(code, 0)
         found = [item for item in json.loads(out)["needs_you"] if item["id"] == self.epic]
         self.assertEqual([item["reason"] for item in found], ["no lane could be chosen"])
+
+    def folder(self) -> Path:
+        return self.root / ".agent-workflow/runtime/schedule"
+
+    def write_state(self, **values) -> None:
+        self.folder().mkdir(parents=True, exist_ok=True)
+        state = {"resets_at": None, "resets_source": None, "resume": None, "failures": {}, "last_step": None}
+        (self.folder() / "state.json").write_text(json.dumps({**state, **values}), encoding="utf-8")
+
+    def install_timer(self, every: int = 30) -> str:
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        patcher = mock.patch.dict(os.environ, {"HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        name = schedule_install.unit_name(self.root.resolve())
+        (home / ".config/systemd/user").mkdir(parents=True)
+        (home / ".config/systemd/user" / f"{name}.timer").write_text(
+            schedule_install.timer_text(name, self.root, every), encoding="utf-8")
+        return f"{name}.timer"
+
+    LAST = {"item": "x-1", "started": "2026-01-01T00:00:00Z", "ended": "2026-01-01T00:05:00Z", "exit_code": 0,
+            "outcome": "finished", "detail": "", "log": "/tmp/x.log"}
+
+    def test_status_json_keys(self):  # US-5
+        code, out, _ = run(self.root, "status", "--format", "json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {"timer": None, "running": False, "resets_at": None,
+                                           "resets_source": None, "last_step": None})
+        unit = self.install_timer(30)
+        self.write_state(resets_at="2026-01-01T05:00:00Z", resets_source="stream", last_step=self.LAST)
+        code, out, _ = run(self.root, "status", "--format", "json")
+        self.assertEqual(list(json.loads(out)), ["timer", "running", "resets_at", "resets_source", "last_step"])
+        self.assertEqual(json.loads(out), {"timer": {"unit": unit, "every_minutes": 30}, "running": False,
+                                           "resets_at": "2026-01-01T05:00:00Z", "resets_source": "stream",
+                                           "last_step": self.LAST})
+
+    def test_status_text_lines(self):  # US-5
+        self.assertEqual(run(self.root, "status")[1], "timer: none\nrunning: no\nusage limit: none\n"
+                                                     "last step: none\n")
+        unit = self.install_timer(30)
+        self.write_state(resets_at="2026-01-01T05:00:00Z", resets_source="fallback", last_step=self.LAST)
+        self.assertEqual(run(self.root, "status")[1],
+                         f"timer: {unit} every 30 minutes\nrunning: no\n"
+                         "usage limit: until 2026-01-01T05:00:00Z (fallback)\n"
+                         "last step: x-1 finished (2026-01-01T00:00:00Z, log /tmp/x.log)\n")
+
+    def snapshot_of_folder(self) -> dict[str, bytes | None]:
+        return {str(path.relative_to(self.folder())): path.read_bytes() if path.is_file() else None
+                for path in self.folder().rglob("*")} if self.folder().exists() else {}
+
+    def test_status_changes_nothing(self):
+        before = self.snapshot_of_folder()
+        run(self.root, "status")
+        self.assertEqual(self.snapshot_of_folder(), before)
+        self.assertFalse(self.folder().exists())
+        self.folder().mkdir(parents=True)
+        (self.folder() / "state.json").write_text("{not json", encoding="utf-8")
+        before = self.snapshot_of_folder()
+        code, out, _ = run(self.root, "status")
+        self.assertEqual((code, out.splitlines()[0]), (0, "timer: none"))
+        self.assertEqual(self.snapshot_of_folder(), before)
+
+    def test_status_reports_a_held_lock(self):
+        self.folder().mkdir(parents=True)
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import sys, time\nfrom workflow_core.locking import file_lock\n"
+             "with file_lock(sys.argv[1]):\n    print('held', flush=True)\n    time.sleep(30)",
+             str(self.folder() / "run.lock")], stdout=subprocess.PIPE, text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(schedule_cli.__file__).parent.parent)})
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline(), "held\n")
+        out = run(self.root, "status", "--format", "json")[1]
+        self.assertTrue(json.loads(out)["running"])
 
 
 if __name__ == "__main__":
