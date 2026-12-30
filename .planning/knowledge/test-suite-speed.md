@@ -30,6 +30,7 @@ Bead `gin-workflow-a21c` (2026-11-14). Every track runs the full suite at least 
   - `check_approval` drops the author's own approval, and `team_fixtures.gh_pr` defaults the author to `an-ba`; a test that needs a ba approval sets another author.
   - To prove fail-first for a committed change without `git stash`, `git archive <base> pytest.ini tests plugins/gin-workflow/src` into a scratch folder, copy the new tests in, and run pytest there.
 - To reuse helpers of an existing `TestCase` class in a new module, import the module (not the class) and instantiate the class, calling `setUp`/`doCleanups` by hand; subclassing it or importing the class by name makes pytest collect its tests again (`test_json_contract`: 89 tests in 209 s before, 7 tests in 33 s after; `gin-workflow-agent-roles.3`).
+- By 2026-12-30 the full suite (`python3 -m pytest -n auto`) took about 21 minutes on this host (3859 passed in 1262 s, `gin-workflow-98du.3`), more than the 10-minute foreground limit of a Bash tool call: run it in the background with its output in a log file. A full `tests/workflow_core` run once hung on a worker waiting for a child `bd` process (`gin-workflow-dsu6.2`); check `pstree` before waiting longer, and for a track run its own test files plus the docs, token-budget, and config tests.
 - Copied fixtures keep `core.hooksPath` and the Dolt backup URL of the template. This has no effect today, but it would matter if a test ran hooks or a Dolt backup.
 
 **References**
