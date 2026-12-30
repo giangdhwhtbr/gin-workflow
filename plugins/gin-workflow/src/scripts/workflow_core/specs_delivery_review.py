@@ -37,7 +37,8 @@ def _reason(item: Item, unit: Unit | None) -> str | None:
     return None
 
 
-def _preview(item: Item, unit: Unit | None, image: str | None, dcfg: Mapping[str, Any]) -> str:
+def _preview(item: Item, unit: Unit | None, image: str | None, dcfg: Mapping[str, Any],
+             units: Mapping[str, Unit]) -> str:
     if item.kind == "annotation":
         boxes = item.body
         picture = f'<img src="{escape(image)}" alt="">' if image else '<p class="meta">no screenshot to show</p>'
@@ -46,6 +47,12 @@ def _preview(item: Item, unit: Unit | None, image: str | None, dcfg: Mapping[str
         legend = "".join(f'<li value="{b["n"]}">{escape(b["label"])}</li>' for b in boxes)
         return f'<div class="shot">{picture}{drawn}</div><ol class="legend">{legend}</ol>'
     body = item.body if isinstance(item.body, str) else json.dumps(item.body, ensure_ascii=False)
+    if item.kind == "diagram" and unit is not None:
+        return (f'<div class="pair"><div><h4>Source</h4><pre>{escape(shown(unit.text, dcfg))}</pre></div>'
+                f'<div><h4>Diagram ({escape(item.lang or "?")})</h4><pre>{escape(body)}</pre></div></div>')
+    if item.kind == "link":
+        target = units.get(body)
+        return f"<p>Links to <code>{escape(body)}</code>" + (f": {escape(target.title)}" if target else "") + "</p>"
     if item.kind == "translation" and unit is not None:
         return (f'<div class="pair"><div><h4>Source</h4><pre>{escape(shown(unit.text, dcfg))}</pre></div>'
                 f'<div><h4>Translation ({escape(item.lang or "?")})</h4><pre>{escape(body)}</pre></div></div>')
@@ -66,7 +73,7 @@ def _item(item: Item, unit: Unit | None, units: Mapping[str, Unit], languages: l
         image = None
         if item.kind == "annotation" and unit is not None and unit.image is not None and tree is not None:
             image = embed.src(os.path.relpath(unit.image, tree), tree, unit.id)
-        parts.append(_preview(item, unit, image, dcfg))
+        parts.append(_preview(item, unit, image, dcfg, units))
     if found == "approved":
         parts.append(f'<p class="meta">Approved by {escape(item.approved_by or "?")} on '
                      f'{escape(item.approved_at or "?")}.</p>')

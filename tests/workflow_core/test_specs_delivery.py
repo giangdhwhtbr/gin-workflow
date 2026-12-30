@@ -390,7 +390,8 @@ class ItemTests(unittest.TestCase):
         self.assertEqual("Ann", self.stored("auth/2026-05-11/sign-in-form/annotation.en.json")["approved_by"])
         checked = self.items("check")
         self.assertEqual(1, checked.returncode)
-        self.assertEqual([f"stale: {item}", f"draft: {RESET}#annotation@en"], checked.stdout.splitlines())
+        self.assertEqual([f"stale: {item}", f"draft: {RESET}#annotation@en"],
+                         [line for line in checked.stdout.splitlines() if "#link" not in line])
 
     def test_approve_refuses_all_when_one_is_refused(self):
         self.set(SIGN_IN, "annotation", BOXES, "en")
@@ -410,7 +411,8 @@ class ItemTests(unittest.TestCase):
         commit_all(self.root, "unrelated edit")
         self.assertEqual(f"{item} approved", self.items("list", "--lang", "en").stdout.strip())
         self.assertEqual("", self.items("list", "--lang", "vi").stdout.strip())
-        self.assertEqual([f"missing: {RESET}#annotation@en"], self.items("check").stdout.splitlines())
+        self.assertEqual([f"missing: {RESET}#annotation@en"],
+                         [line for line in self.items("check").stdout.splitlines() if "#link" not in line])
         rows = json.loads(self.items("list", "--format", "json").stdout)
         self.assertEqual(["approved"], [row["state"] for row in rows])
         self.assertEqual(self.hash_of(SIGN_IN), rows[0]["source_hash"])
@@ -430,7 +432,7 @@ class ItemTests(unittest.TestCase):
         self.configure("")
         self.assertEqual([f"missing: {SIGN_IN}#annotation@en", f"invalid: {SIGN_IN}#annotation@vi: "
                           "language 'vi' is not in delivery.languages", f"missing: {RESET}#annotation@en"],
-                         self.items("check").stdout.splitlines())
+                         annotations())
 
     def test_annotation_box_outside_0_100_is_invalid(self):
         # REQ US-2 AC6 (annotation part)
@@ -609,6 +611,10 @@ class RenderTests(unittest.TestCase):
                     continue
                 if kind == "translation":
                     body = (bodies or {}).get(unit.id, f"# VI heading {unit.id}\n\nVI body {unit.id}\n")
+                elif kind == "link":
+                    body = "auth/sign-in"
+                elif kind == "diagram":
+                    body = unit.text.replace("How a user signs in.", "VI diagram text.")
                 else:
                     body = ((boxes or {}).get(lang) or BOXES)
                 specs_delivery_items.set_item(self.root, cfg, unit, kind, lang, body, languages)
@@ -639,9 +645,9 @@ class RenderTests(unittest.TestCase):
         page = self.page()
         self.assertIn('<nav class="switch"', page)
         self.assertIn('<button type="button" data-lang="vi">VI</button>', page)
-        # one block per language of each of the ten text units
-        self.assertEqual(10, page.count('<div class="l10n" lang="en">'))
-        self.assertEqual(10, page.count('<div class="l10n" lang="vi">'))
+        # one block per language of each of the ten text units and two diagrams
+        self.assertEqual(12, page.count('<div class="l10n" lang="en">'))
+        self.assertEqual(12, page.count('<div class="l10n" lang="vi">'))
         self.assertNotIn('class="untranslated"', page)
         for needle in ("VI body auth/purpose", "VI body REQ-AUTH-002", "VI body billing/purpose",
                        "The system SHALL reject a wrong password.", "Sign-in."):
@@ -661,7 +667,7 @@ class RenderTests(unittest.TestCase):
         page = self.page()
         self.assertNotIn('<nav class="switch"', page)
         self.assertNotIn("<button", page)
-        self.assertEqual(10, page.count('<div class="l10n" lang="en">'))
+        self.assertEqual(12, page.count('<div class="l10n" lang="en">'))
         self.assertNotIn('lang="vi"', page)
 
     def test_missing_translation_shows_source_marked_and_exits_1(self):
@@ -820,6 +826,89 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(first, (self.root / "srs-after.html").read_bytes())
         self.assertNotIn(b"l10n", first)
 
+
+ACTIVITY_ID = "auth/diagrams/login-activity"
+
+
+class LinkDiagramTests(unittest.TestCase):
+    """Link and diagram items: the check, the render, and their validation (US-2 AC5 AC6, US-4)."""
+
+    configure, bilingual, context, fill, render, built, built_page = (
+        RenderTests.configure, RenderTests.bilingual, RenderTests.context, RenderTests.fill, RenderTests.render,
+        RenderTests.built, RenderTests.built_page)
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        self.root = make_delivery_repo(Path(self._directory.name)).resolve()
+        self.scratch = Path(self._directory.name)
+
+    def set(self, unit: str, kind: str, body, lang: str | None = None):
+        path = self.scratch / "body"
+        path.write_text(body, encoding="utf-8")
+        extra = ["--lang", lang] if lang else []
+        return run_specs(self.root, "delivery", "items", "set", unit, "--kind", kind, *extra, "--file", str(path))
+
+    def check(self, needle: str) -> list[str]:
+        out = run_specs(self.root, "delivery", "items", "check").stdout.splitlines()
+        return [line for line in out if needle in line]
+
+    def section(self, css: str, anchor: str) -> str:
+        return re.search(rf'<section class="{css}" id="{anchor}">.*?</section>', self.built_page(), re.DOTALL).group(0)
+
+    def test_check_names_a_screen_without_a_link(self):
+        # REQ US-2 AC5 (link half)
+        self.bilingual()
+        self.assertEqual([f"missing: {SIGN_IN}#link", f"missing: {RESET}#link"], self.check("#link"))
+        self.assertEqual(0, self.set(SIGN_IN, "link", "auth/sign-in\n").returncode)
+        self.assertEqual([f"draft: {SIGN_IN}#link", f"missing: {RESET}#link"], self.check("#link"))
+        self.assertEqual([f"missing: {ACTIVITY_ID}#diagram@vi", "missing: billing/diagrams/invoice-state#diagram@vi"],
+                         self.check("#diagram"))
+
+    def test_link_to_unknown_use_case_and_other_mermaid_type_are_invalid(self):
+        # REQ US-2 AC6 (the other two parts)
+        self.bilingual()
+        self.set(SIGN_IN, "link", "auth/nope")
+        self.set(ACTIVITY_ID, "diagram", "# Login\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n", "vi")
+        self.assertEqual(f"invalid: {SIGN_IN}#link: body must name a use case unit; 'auth/nope' is not one",
+                         self.check("#link")[0])
+        self.assertEqual([f"invalid: {ACTIVITY_ID}#diagram@vi: Mermaid type is 'sequenceDiagram', the source diagram "
+                          "is 'flowchart'"], self.check("#diagram@vi")[:1])
+        self.set(ACTIVITY_ID, "diagram", "# Dang nhap\n\n```mermaid\nflowchart LR\n  A --> B\n```\n", "vi")
+        self.assertEqual([f"draft: {ACTIVITY_ID}#diagram@vi"], self.check(f"{ACTIVITY_ID}#diagram"))
+
+    def test_linked_screen_shows_the_use_case_title_as_a_link(self):
+        # REQ US-4 AC1
+        self.bilingual()
+        self.fill()
+        section = self.section("screen", "auth-2026-05-11-sign-in-form")
+        en, vi = section.split('<div class="l10n" lang="vi">')
+        self.assertIn('<a href="#auth-sign-in">Sign in</a>', en)
+        self.assertIn('<a href="#auth-sign-in">VI heading auth/sign-in</a>', vi)
+        self.assertIn('<section class="use-case" id="auth-sign-in">', self.built_page())
+
+    def test_vietnamese_diagram_in_vi_view_and_source_in_en_view(self):
+        # REQ US-4 AC2
+        self.bilingual()
+        self.fill()
+        en, vi = self.section("diagram", "auth-diagrams-login-activity").split('<div class="l10n" lang="vi">')
+        self.assertIn("How a user signs in.", en)
+        self.assertNotIn("VI diagram text.", en)
+        self.assertIn("VI diagram text.", vi)
+        self.assertNotIn("How a user signs in.", vi)
+        self.assertIn('<pre class="mermaid">', vi)
+        self.assertEqual([], self.built().untranslated)
+
+    def test_diagram_without_approved_item_is_listed_as_not_translated(self):
+        # REQ US-4 AC3
+        self.bilingual()
+        self.fill(skip=[f"{ACTIVITY_ID}#diagram@vi"])
+        done = self.render()
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(f"not translated: {ACTIVITY_ID}#diagram (vi)", done.stdout.strip())
+        vi = self.section("diagram", "auth-diagrams-login-activity").split('<div class="l10n" lang="vi">')[1]
+        self.assertIn('<p class="untranslated-label">not translated</p>', vi)
+        self.assertIn("How a user signs in.", vi)
 
 if __name__ == "__main__":
     unittest.main()

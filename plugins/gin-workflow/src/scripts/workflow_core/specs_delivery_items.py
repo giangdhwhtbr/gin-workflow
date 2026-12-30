@@ -10,6 +10,7 @@ from datetime import date
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any, Callable, Iterable, Mapping
 
 from . import specs
@@ -200,10 +201,44 @@ def _translation_problems(body: Any) -> list[str]:
     return [] if isinstance(body, str) and body.strip() else ["body must be a non-empty text"]
 
 
+_MERMAID = re.compile(r"^```mermaid[^\n]*\n(.*?)^```", re.MULTILINE | re.DOTALL)
+
+
+def mermaid_type(text: str) -> str | None:
+    """The diagram type (first word after comments) of the first Mermaid block of `text`, or of `text` itself when it
+    holds no fence; none when there is no such word."""
+    found = _MERMAID.search(text)
+    for line in (found.group(1) if found else text).splitlines():
+        if line.strip() and not line.strip().startswith("%%"):
+            return line.split()[0]
+    return None
+
+
+def _link_problems(item: Item, units: Mapping[str, Unit]) -> list[str]:
+    target = units.get(item.body) if isinstance(item.body, str) else None
+    if target is None or target.kind != "use-case":
+        return [f"body must name a use case unit; {item.body!r} is not one"
+                if isinstance(item.body, str) and item.body.strip() else "body must name a use case unit"]
+    return []
+
+
+def _diagram_problems(item: Item, unit: Unit | None) -> list[str]:
+    if not isinstance(item.body, str) or not item.body.strip():
+        return ["body must be a non-empty text"]
+    if unit is None:
+        return []
+    wanted, found = mermaid_type(unit.text), mermaid_type(item.body)
+    if wanted != found:
+        return [f"Mermaid type is {found!r}, the source diagram is {wanted!r}"]
+    return []
+
+
 # Body checks per kind; each returns reasons, none when the body is usable.
 _BODY: dict[str, Callable[[Item, Unit | None, Mapping[str, Unit]], list[str]]] = {
     "annotation": lambda item, unit, units: _annotation_problems(item.body),
     "translation": lambda item, unit, units: _translation_problems(item.body),
+    "link": lambda item, unit, units: _link_problems(item, units),
+    "diagram": lambda item, unit, units: _diagram_problems(item, unit),
 }
 
 
@@ -223,12 +258,14 @@ def invalid(item: Item, unit: Unit | None, units: Mapping[str, Unit], languages:
 
 def required(unit: Unit, languages: list[str]) -> list[tuple[str, str | None]]:
     """The `(kind, lang)` items a unit is owed: a translation per target language of a text unit, and an annotation
-    per configured language of a screen."""
+    per configured language of a screen, a link per screen, and a diagram per target language of a diagram."""
     owed: list[tuple[str, str | None]] = []
     if unit.kind in APPLIES["translation"]:
         owed += [("translation", lang) for lang in languages[1:]]
     if unit.kind == "screen":
-        owed += [("annotation", lang) for lang in languages]
+        owed += [("annotation", lang) for lang in languages] + [("link", None)]
+    if unit.kind == "diagram":
+        owed += [("diagram", lang) for lang in languages[1:]]
     return owed
 
 

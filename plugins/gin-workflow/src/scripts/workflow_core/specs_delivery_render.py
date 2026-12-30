@@ -21,7 +21,7 @@ from .specs_delivery import (
     units as collect_units)
 from .specs_delivery_items import Item, invalid, load_items, state
 from .specs_export import (
-    Embed, _FIELD, _REQUIREMENT_FIELD, _header_fields, _template, _title, fill, markdown_html, mermaid_script)
+    Embed, _title_of, _FIELD, _REQUIREMENT_FIELD, _header_fields, _template, _title, fill, markdown_html, mermaid_script)
 
 DEFAULT_OUT = ".agent-workflow/runtime/delivery"
 PAGE = "delivery.html"
@@ -62,8 +62,10 @@ class _Writer:
     """The HTML of each unit, once per language, over the approved items."""
 
     def __init__(self, dcfg: Mapping[str, Any], languages: list[str],
-                 approved: Mapping[tuple[str, str, str | None], Item], embed: Embed, tree: Path) -> None:
+                 approved: Mapping[tuple[str, str, str | None], Item], embed: Embed, tree: Path,
+                 units: Mapping[str, Unit]) -> None:
         self.dcfg, self.languages, self.approved, self.embed, self.tree = dcfg, languages, approved, embed, tree
+        self.units = units
         self.untranslated: list[str] = []
 
     def _html(self, unit: Unit, text: str) -> str:
@@ -115,13 +117,42 @@ class _Writer:
             shot = f'<div class="shot">{picture}{drawn}</div>' if picture else ""
             return shot + f'<ol class="legend">{legend}</ol>'
 
+        def tail(lang: str) -> str:
+            return figure(lang) + self._link(unit, lang)
+
         return (f'<section class="screen" id="{escape(_anchor(unit.id))}">'
-                f'{self._blocks(unit, figure)}</section>')
+                f'{self._blocks(unit, tail)}</section>')
+
+    def _link(self, screen: Unit, lang: str) -> str:
+        """The link of a screen to its use case, titled in `lang` (the translation's heading, else the source's)."""
+        item = self.approved.get((screen.id, "link", None))
+        target = self.units.get(item.body) if item is not None else None
+        if target is None:
+            return ""
+        title = target.title
+        translated = self.approved.get((target.id, "translation", lang)) if lang != self.languages[0] else None
+        if translated is not None:
+            title = _title_of(translated.body, title)
+        return f'<p class="use-case-link"><a href="#{escape(_anchor(target.id))}">{escape(title)}</a></p>'
 
     def diagram(self, unit: Unit) -> str:
-        """The source file, once: the diagram of a language is Track 4's item."""
-        return (f'<section class="diagram" id="{escape(_anchor(unit.id))}">'
-                f'{markdown_html(shown(unit.text, self.dcfg), unit.path.parent, unit.id, self.embed)}</section>')
+        """One `l10n` block per language: the source file, the approved diagram item, or the source marked as not
+        translated."""
+        def draw(text: str) -> str:
+            return markdown_html(shown(text, self.dcfg), unit.path.parent, unit.id, self.embed)
+
+        source = draw(unit.text)
+        blocks = []
+        for index, lang in enumerate(self.languages):
+            body = source
+            item = self.approved.get((unit.id, "diagram", lang)) if index else None
+            if item is not None:
+                body = draw(item.body)
+            elif index:
+                self.untranslated.append(f"{unit.id}#diagram ({lang})")
+                body = f'<div class="untranslated"><p class="untranslated-label">not translated</p>{source}</div>'
+            blocks.append(f'<div class="l10n" lang="{escape(lang)}">{body}</div>')
+        return f'<section class="diagram" id="{escape(_anchor(unit.id))}">{"".join(blocks)}</section>'
 
 
 def _usable(stored: list[Item], by_id: Mapping[str, Unit],
@@ -157,7 +188,7 @@ def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: st
         if found:
             return Build(leaks=found)
         embed = Embed(snap.tree)
-        writer = _Writer(dcfg, languages, _usable(stored, by_id, languages), embed, snap.tree)
+        writer = _Writer(dcfg, languages, _usable(stored, by_id, languages), embed, snap.tree, by_id)
         titles = {cap: _title(path.read_text(encoding="utf-8"), cap)
                   for cap, path in specs.living_files(snap.tree, cfg).items()}
         caps: dict[str, list[Unit]] = {}
