@@ -1,7 +1,7 @@
 """`gin specs delivery collect`: the customer units of one commit's specs, through a filter and a leak check.
 
-The specs and changes folders of a commit are extracted into a temporary folder, so uncommitted and feature-branch
-edits never reach a customer, and the existing readers run on that folder as the repository root."""
+The specs and changes folders of a commit are read from its tree into a temporary folder, so uncommitted and
+feature-branch edits never reach a customer, and the existing readers run on that folder as the repository root."""
 
 from __future__ import annotations
 
@@ -9,11 +9,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 import hashlib
-import io
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
-import tarfile
 import tempfile
 from typing import Any, Iterable, Iterator, Mapping
 
@@ -87,49 +85,63 @@ def default_ref(root: Path) -> str:
     raise specs.SpecsError("cannot find a main or master branch; pass --ref")
 
 
-def _extract(data: bytes, tree: Path) -> None:
-    """Regular files and folders only; a link, a device, or a path outside `tree` refuses the snapshot."""
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
-        for member in archive:
-            name = PurePosixPath(member.name)
-            target = (tree / name).resolve()
-            if name.is_absolute() or ".." in name.parts or not target.is_relative_to(tree):
-                raise specs.SpecsError(f"snapshot refuses {member.name}: outside the snapshot folder")
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            elif member.isfile():
-                source = archive.extractfile(member)
-                if source is None:
-                    raise specs.SpecsError(f"snapshot cannot read {member.name}")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(source.read())
-            else:
-                raise specs.SpecsError(f"snapshot refuses {member.name}: not a regular file or folder")
+def _blobs(root: Path, commit: str, path: str) -> list[tuple[str, str]]:
+    """`(object, path)` of each file under `path` in `commit`; a link or a submodule refuses the snapshot."""
+    listed = subprocess.run(["git", "ls-tree", "-r", "-z", commit, "--", path], cwd=root, capture_output=True,
+                            check=False)
+    if listed.returncode != 0:
+        raise specs.SpecsError(f"git ls-tree {commit} {path} failed: {listed.stderr.decode(errors='replace').strip()}")
+    found = []
+    for entry in filter(None, listed.stdout.split(b"\0")):
+        meta, _, name = entry.partition(b"\t")
+        mode, kind, obj = meta.decode().split(" ")
+        member = name.decode(errors="surrogateescape")
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise specs.SpecsError(f"snapshot refuses {member}: not a regular file or folder")
+        found.append((obj, member))
+    return found
+
+
+def _write(root: Path, blobs: list[tuple[str, str]], tree: Path) -> None:
+    """Each blob as stored, through `git cat-file --batch`, so no `.gitattributes` export rule or filter applies; a
+    path outside `tree` refuses the snapshot."""
+    read = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True, check=False,
+                          input="".join(f"{obj}\n" for obj, _ in blobs).encode())
+    if read.returncode != 0:
+        raise specs.SpecsError(f"git cat-file failed: {read.stderr.decode(errors='replace').strip()}")
+    data, offset = read.stdout, 0
+    for obj, member in blobs:
+        newline = data.index(b"\n", offset)
+        header = data[offset:newline].decode().split(" ")
+        if len(header) != 3 or header[0] != obj or header[1] != "blob":
+            raise specs.SpecsError(f"snapshot cannot read {member}")
+        size = int(header[2])
+        content = data[newline + 1:newline + 1 + size]
+        offset = newline + 1 + size + 1
+        name = PurePosixPath(member)
+        target = (tree / name).resolve()
+        if name.is_absolute() or ".." in name.parts or not target.is_relative_to(tree):
+            raise specs.SpecsError(f"snapshot refuses {member}: outside the snapshot folder")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
 
 
 @contextmanager
 def snapshot(root: Path, cfg: Mapping[str, Any], ref: str | None) -> Iterator[Snapshot]:
-    """The specs and changes folders of `ref` (default: `default_ref`) in a temporary folder."""
+    """The specs and changes folders of `ref` (default: `default_ref`) in a temporary folder, read from the
+    commit's tree so `export-ignore` and `export-subst` attributes change nothing."""
     root = Path(root)
     commit = _commit(root, ref) if ref else default_ref(root)
     if commit is None:
         raise specs.SpecsError(f"cannot resolve {ref}")
-    paths = []
+    blobs: dict[str, str] = {}
     for key in ("specs", "changes"):
-        path = str(cfg[key]).strip("/")
-        listed = _git(root, "ls-tree", "--name-only", commit, "--", path)
-        if listed.returncode != 0:
-            raise specs.SpecsError(f"git ls-tree {commit} {path} failed: {listed.stderr.strip()}")
-        if listed.stdout.strip() and path not in paths:
-            paths.append(path)
+        for obj, member in _blobs(root, commit, str(cfg[key]).strip("/")):
+            blobs[member] = obj
     with tempfile.TemporaryDirectory(prefix="gin-delivery-") as directory:
         tree = Path(directory).resolve()
-        if paths:
-            archived = subprocess.run(["git", "archive", "--format=tar", commit, "--", *paths], cwd=root,
-                                      capture_output=True, check=False)
-            if archived.returncode != 0:
-                raise specs.SpecsError(f"git archive {commit} failed: {archived.stderr.decode(errors='replace').strip()}")
-            _extract(archived.stdout, tree)
+        if blobs:
+            _write(root, [(obj, member) for member, obj in blobs.items()], tree)
         yield Snapshot(tree, commit)
 
 

@@ -240,6 +240,20 @@ class CollectTests(unittest.TestCase):
                 self.assertEqual(2, done.returncode, done.stdout)
                 self.assertIn(f"delivery.{key}[0]: invalid regular expression", done.stderr)
 
+    def test_export_attributes_do_not_change_the_snapshot(self):
+        before = self.collect()
+        write(self.root, ".gitattributes",
+              "docs/specs/billing/** export-ignore\ndocs/specs/auth/spec.md export-subst\n")
+        write(self.root, "docs/specs/auth/spec.md",
+              (self.root / "docs/specs/auth/spec.md").read_text() + "\n$Format:%H$\n")
+        commit_all(self.root, "export attributes")
+        after = self.collect()
+        self.assertEqual([row["id"] for row in before["units"]], [row["id"] for row in after["units"]])
+        self.assertIn("billing/purpose", [row["id"] for row in after["units"]])
+        cfg = specs.sdd_config(specs.load_config(self.root))
+        with specs_delivery.snapshot(self.root, cfg, None) as snap:
+            self.assertIn("$Format:%H$", (snap.tree / "docs/specs/auth/spec.md").read_text())
+
     def test_snapshot_refuses_a_symlink_member(self):
         os.symlink("spec.md", self.root / "docs/specs/auth/link.md")
         commit_all(self.root, "symlink")
