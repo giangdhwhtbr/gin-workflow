@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -479,6 +480,71 @@ class TestTeamDoctor(unittest.TestCase):
         self.assertFalse(detail["checks"]["spec_review"])
         self.assertFalse(detail["checks"]["host_cli"])
         self.assertIn("GitLab Free", detail["note"])
+
+    def beads_doctor(self, name: str, remote: str, *, version: str = "bd version 1.3.4 (x)", listed: bool = True) -> dict:
+        team = TEAM.format(host="github") + f"  beads_sync:\n    remote: {remote}\n"
+        root = make_team_repo(self.base / name, team=team, extra="artifacts:\n  spec_review: pr\n")
+        fake_cli(self.bin, "gh", [{"argv": ["auth", "status"], "stdout": "ok"}])
+        fake_cli(self.bin, "bd", [{"argv": ["--version"], "stdout": version},
+                                  {"argv": ["dolt", "remote", "list"], "stdout": f"origin {remote}\n" if listed else ""}])
+        return self.doctor(root)
+
+    def test_old_bd_fails_the_team_checks(self):
+        payload = self.beads_doctor("old", "file:///nonexistent-gin", version="bd version 1.3.3 (x)")
+        detail = payload["checks_details"]["team"]
+        self.assertFalse(detail["checks"]["bd_version"])
+        self.assertFalse(payload["checks"]["team"])
+        self.assertTrue([a for a in detail["actions"] if "1.3.3" in a and "1.3.4" in a], detail["actions"])
+
+    def test_https_remote_that_refuses_fails(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        remote = f"https://127.0.0.1:{port}/org/db"
+        detail = self.beads_doctor("refuse", remote)["checks_details"]["team"]
+        self.assertTrue(detail["checks"]["bd_version"])
+        self.assertFalse(detail["checks"]["beads_remote"])
+        self.assertTrue([a for a in detail["actions"] if remote in a and "does not answer" in a], detail["actions"])
+
+    def test_https_remote_that_answers_passes(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            remote = f"https://127.0.0.1:{sock.getsockname()[1]}/org/db"
+            detail = self.beads_doctor("answer", remote)["checks_details"]["team"]
+        self.assertTrue(detail["checks"]["beads_remote"], detail)
+
+    def test_unlisted_remote_keeps_the_add_action(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            remote = f"https://127.0.0.1:{sock.getsockname()[1]}/org/db"
+            detail = self.beads_doctor("unlisted", remote, listed=False)["checks_details"]["team"]
+        self.assertFalse(detail["checks"]["beads_remote"])
+        self.assertIn(f"run `bd dolt remote add origin {remote}` and `gin team sync`", detail["actions"])
+
+    def test_file_remote_path_must_exist(self):
+        present = self.base / "dolt-store"
+        present.mkdir()
+        self.assertTrue(self.beads_doctor("fpresent", present.as_uri())["checks_details"]["team"]["checks"]["beads_remote"])
+        missing = (self.base / "nope").as_uri()
+        detail = self.beads_doctor("fmissing", missing)["checks_details"]["team"]
+        self.assertFalse(detail["checks"]["beads_remote"])
+        self.assertTrue([a for a in detail["actions"] if missing in a and "does not answer" in a])
+
+    def test_other_scheme_is_noted_not_probed(self):
+        detail = self.beads_doctor("aws", "aws://bucket/db")["checks_details"]["team"]
+        self.assertTrue(detail["checks"]["beads_remote"])
+        self.assertIn("beads remote aws not probed", detail["note"])
+
+    def test_git_remote_probe_is_unchanged(self):
+        repo = self.base / "dolt.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(repo)], check=True)
+        ok = self.beads_doctor("gitok", "git+" + repo.as_uri())
+        self.assertTrue(ok["checks_details"]["team"]["checks"]["beads_remote"])
+        bad = self.beads_doctor("gitbad", "git+" + (self.base / "missing.git").as_uri())
+        self.assertFalse(bad["checks_details"]["team"]["checks"]["beads_remote"])
+        self.assertNotIn("not probed", bad["checks_details"]["team"].get("note", ""))
 
     def test_no_team_section_without_team_block(self):
         root = make_team_repo(self.base / "solo", team="")

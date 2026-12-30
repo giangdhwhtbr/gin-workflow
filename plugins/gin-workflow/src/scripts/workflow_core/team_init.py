@@ -5,11 +5,14 @@ from __future__ import annotations
 import fnmatch
 import json
 from pathlib import Path
+import socket
 import subprocess
 from typing import Any, Mapping
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from .atomic import atomic_write_many
-from .executables import tool
+from .executables import bd_version_problem, tool
 from .hosts import adapter
 from .specs import render, sdd_config, template_text
 from .team import HOST, POLICY_GATES, TeamConfig, TeamError, _has_policy, policy_entries, policy_for, policy_roles
@@ -315,6 +318,23 @@ def agent_gate_warnings(team: TeamConfig) -> list[str]:
     return warnings
 
 
+def remote_answers(remote: str, root: Path) -> bool | None:
+    """Whether a Dolt remote answers; None for a scheme that is not probed."""
+    if remote.startswith("git+"):
+        return _ok(["git", "ls-remote", "--heads", remote[4:]], root)
+    parsed = urlparse(remote)
+    if parsed.scheme in ("http", "https"):
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            socket.create_connection((parsed.hostname or "", port), timeout=5).close()
+        except (OSError, ValueError):
+            return False
+        return True
+    if parsed.scheme == "file":
+        return Path(url2pathname(parsed.path)).exists()
+    return None
+
+
 def doctor_report(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> dict[str, Any]:
     """`setup doctor` section for team mode: every check plus one fix per failing check."""
     from .team import current_member, needs_pr
@@ -333,14 +353,24 @@ def doctor_report(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> di
         checks["hook"] = hook_active(root)
     if needs_pr("requirement_confirmed", team):
         checks["spec_review"] = sdd_config(config)["spec_review"] == "pr"
+    bd_problem = None
+    if team.beads_remote or (config.get("providers") or {}).get("task_tracking") == "beads":
+        bd_problem = bd_version_problem(root)
+        checks["bd_version"] = bd_problem is None
+    remote_listed = True
+    notes_extra: list[str] = []
     if team.beads_remote:
         bd = tool("bd", root)
         listed = subprocess.run([bd, "dolt", "remote", "list"], cwd=root, text=True, capture_output=True,
                                 check=False) if bd else None
-        checks["beads_remote"] = bool(listed and team.beads_remote in listed.stdout)
-        if team.beads_remote.startswith("git+"):
-            checks["beads_remote"] = checks["beads_remote"] and _ok(
-                ["git", "ls-remote", "--heads", team.beads_remote[4:]], root)
+        remote_listed = bool(listed and team.beads_remote in listed.stdout)
+        checks["beads_remote"] = remote_listed
+        answers = remote_answers(team.beads_remote, root)
+        if answers is None:
+            scheme = urlparse(team.beads_remote).scheme
+            notes_extra.append(f"beads remote {scheme} not probed")
+        else:
+            checks["beads_remote"] = remote_listed and answers
     fixes = {
         "member": "add your git user.email to team.members, or fix `git config user.email`",
         "host_cli": (f"`{' '.join(sign_in)}` fails: run it to see why; when it is not logged in, run `{host.login_fix}`"
@@ -351,10 +381,14 @@ def doctor_report(root: Path, team: TeamConfig, config: Mapping[str, Any]) -> di
                        f"(gates without a policy: {', '.join(gate_policy_gap(team))})",
         "hook": "run `gin team init` then `gin team hooks`",
         "spec_review": "set artifacts.spec_review: pr (requirement_confirmed needs PR approval)",
-        "beads_remote": f"run `bd dolt remote add origin {team.beads_remote}` and `gin team sync`",
+        "bd_version": bd_problem or "",
+        "beads_remote": (f"run `bd dolt remote add origin {team.beads_remote}` and `gin team sync`"
+                         if not remote_listed else
+                         f"the Dolt remote {team.beads_remote} does not answer: check that the server runs and is "
+                         "reachable (VPN, firewall), then gin team sync"),
     }
     report: dict[str, Any] = {"checks": checks, "actions": [fixes[name] for name, ok in checks.items() if not ok] + agent_gate_warnings(team)}
-    notes = host.doctor_notes() + [text for ok, text in extra.values() if ok and text] + single_holder_notes(team)
+    notes = host.doctor_notes() + notes_extra + [text for ok, text in extra.values() if ok and text] + single_holder_notes(team)
     if notes:
         report["note"] = "; ".join(notes)
     return report
