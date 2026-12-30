@@ -16,7 +16,7 @@ This drafts the plans of several epics whose spec is confirmed, asks the open qu
 1. Without epic ids, run `gin batch prepare --stage plan --suggest --json`. Show each epic with its step. An epic at `plan_waiting` is shown with its open dependency and cannot be chosen. Ask which to run; the default answer is every epic that can be chosen.
 2. Run `gin batch prepare --stage plan <ids> --skills <the skills folder, the parent of this skill's folder> --json`. On exit 1 or 2, report the message and stop. Report each `skipped` and `failed` line.
 3. Draft.
-   - With `draft` entries and `in_session` null, tell the user that Claude Code asks to allow the workflow, then call the `Workflow` tool with the name `gin:batch-draft` and `args` set to the prepare JSON, unchanged. If the name is not found, copy `workflows/batch-draft.js` of the installed plugin as `skills/execute/workflow.md` does for `run-tracks.js`.
+   - With `draft` entries and `in_session` null, tell the user Claude Code asks to allow the workflow, then call the `Workflow` tool with the name `gin:batch-draft` and `args` set to the `args` of step 2, unchanged. If the name is not found, copy `workflows/batch-draft.js` of the installed plugin as `skills/execute/workflow.md` does for `run-tracks.js`.
    - With `in_session` set, follow `in-session.md` in the `batch-discuss` skill's folder.
    - Write the summary, unchanged, to `results_file`, then run `gin batch close --stage plan --results <results_file> --json`.
    - Without `draft` entries, run `gin batch close --stage plan --epics <pending ids> --json`.

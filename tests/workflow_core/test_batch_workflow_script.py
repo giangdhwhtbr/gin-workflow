@@ -18,7 +18,6 @@ from workflow_core import batch_schemas as bs  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "plugins/gin-workflow/src/workflows/batch-draft.js"
 META_PREFIX = "export const meta = "
-RULES = {"drafter": "DRAFTER RULES", "checker": "CHECKER RULES"}
 
 
 def source() -> str:
@@ -26,7 +25,7 @@ def source() -> str:
 
 
 def entry(epic, **changes):
-    value = {"epic": epic, "worktree": f"/w/{epic}", "branch": "feat/topic", "file": None,
+    value = {"epic": epic, "worktree": f"/w/{epic}", "input_file": f"/r/.agent-workflow/runtime/batch/{epic}.spec.json",
              "drafter": {"model": "sonnet", "effort": "medium"},
              "checker": {"model": "haiku", "effort": "low"}}
     value.update(changes)
@@ -52,9 +51,8 @@ def check(epic, **supported):
     return {"epic": epic, "verdicts": [{"id": qid, "supported": ok} for qid, ok in supported.items()]}
 
 
-def run(draft_entries, responses, *, pending=(), stage="spec", rules=RULES):
-    args = {"stage": stage, "draft": draft_entries, "pending": [{"epic": p} for p in pending], "rules": rules}
-    return run_raw(args, responses)
+def run(draft_entries, responses, *, pending=(), stage="spec"):
+    return run_raw({"stage": stage, "draft": draft_entries, "pending": list(pending)}, responses)
 
 
 def run_raw(args, responses):
@@ -109,10 +107,13 @@ class BehaviourTests(unittest.TestCase):
         self.assertEqual(("evidence", False), (item["questions"][0]["class"], item["questions"][0]["rejected"]))
         self.assertEqual("spec", out["result"]["stage"])
         drafter, checker = out["calls"]
-        self.assertTrue(drafter["prompt"].startswith("DRAFTER RULES\n\nInput:\n"))
-        self.assertEqual("/w/e-1", json.loads(drafter["prompt"].split("Input:\n", 1)[1])["worktree"])
+        self.assertEqual("Read the JSON file /r/.agent-workflow/runtime/batch/e-1.spec.json. Follow its "
+                         "`rules.drafter` with its `input` as the input.", drafter["prompt"])
         self.assertEqual(("sonnet", "medium"), (drafter["opts"]["model"], drafter["opts"]["effort"]))
-        self.assertTrue(checker["prompt"].startswith("CHECKER RULES"))
+        self.assertTrue(checker["prompt"].startswith("Read the JSON file /r/.agent-workflow/runtime/batch/e-1.spec.json"
+                                                     " and follow its `rules.checker`.\n\nInput:\n"))
+        self.assertEqual({"epic": "e-1", "worktree": "/w/e-1", "questions": [question()]},
+                         json.loads(checker["prompt"].split("Input:\n", 1)[1]))
         self.assertEqual("haiku", checker["opts"]["model"])
 
     def test_rejected_citation_moves_to_asked(self):
@@ -185,11 +186,14 @@ class BehaviourTests(unittest.TestCase):
         self.assertEqual("plan", out["result"]["stage"])
 
     def test_bad_input_throws(self):
-        for args in ({"stage": "spec", "draft": [], "pending": []},
-                     {"stage": "spec", "draft": {}, "pending": [], "rules": RULES},
-                     {"stage": "spec", "draft": [], "pending": [], "rules": {"drafter": "x"}}, None):
+        whole = {"stage": "spec", "draft": [{"epic": "e-1", "worktree": "/w/e-1"}], "pending": [{"epic": "e-2"}],
+                 "rules": {"drafter": "x", "checker": "y"}}  # the whole prepare JSON, not its args
+        for args in (whole, {"stage": "spec", "draft": {}, "pending": []},
+                     {"stage": "spec", "draft": [entry("e-1")], "pending": [{"epic": "e-2"}]},
+                     {"stage": "spec", "draft": [entry("e-1", input_file=None)], "pending": []},
+                     {"draft": [], "pending": []}, None):
             with self.subTest(args=args):
-                with self.assertRaisesRegex(AssertionError, "batch-draft needs the JSON of gin batch prepare"):
+                with self.assertRaisesRegex(AssertionError, "batch-draft needs the args of gin batch prepare"):
                     run_raw(args, {})
 
 
