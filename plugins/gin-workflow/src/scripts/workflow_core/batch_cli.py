@@ -622,7 +622,8 @@ def _refusal(ctx: _Context, stage: str, item: Mapping[str, Any]) -> str | None:
     if branch is None:
         return f"worktree .planning/worktrees/{epic} is missing"
     for sha in item["commits"]:
-        if not _ancestor(ctx.main, sha, branch):
+        # A drafter may report `<sha> <subject>`; the sha is the first token.
+        if not _ancestor(ctx.main, (sha.split() or [""])[0], branch):
             return f"commit {sha} is not on {branch}"
     check = "orchestrate --check" if stage == batch.PLAN else "spec lint"
     if not item["file"]:

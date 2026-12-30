@@ -268,6 +268,19 @@ class OnBeads(unittest.TestCase):
         self.assertEqual(out.strip(), f"{epic}: failed {cause}")
         self.assertNotIn(batch.DRAFTING, self.labels(epic))
 
+    def test_commit_reported_with_a_subject_is_accepted(self):
+        made = self.draft("Subject")
+        epic = made["epic"]
+        out = self.ok(entry(epic, made["file"], [f"{made['sha']} docs(spec): Subject ({epic})"],
+                            [question("q1", "Which?")]))
+        self.assertNotIn("failed", out)
+
+    def test_commit_without_a_sha_fails_the_epic(self):
+        made = self.draft("Nosha")
+        epic = made["epic"]
+        out = self.ok(entry(epic, made["file"], ["docs(spec): no sha here"], [question("q1", "Which?")]))
+        self.assertEqual(out.strip(), f"{epic}: failed commit docs(spec): no sha here is not on {made['branch']}")
+
     def test_lint_failure_fails_the_epic(self):
         made = self.draft("Broken", text=lambda epic: f"# Broken\n\nEpic: {epic}\n")
         epic = made["epic"]
