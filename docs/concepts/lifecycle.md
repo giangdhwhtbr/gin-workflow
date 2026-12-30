@@ -126,7 +126,7 @@ A run drafts each spec in a separate agent and sorts every open point into one o
 - Assumed: the agent decides it and writes the decision under the spec's assumptions.
 - Asked: the agent offers two or three options with its recommendation first, and you answer it.
 
-You get one question list for all epics. Answer with one reply, and any question you leave out takes its recommended option. The next run redrafts the epics whose answers or corrections are newer than the draft. Once no question is open, a review table shows each spec, its assumptions, and its citations. You approve all, approve all except some, or correct a spec.
+You get one question list for all epics. Answer with one reply, and any question you leave out takes its recommended option. The next run redrafts the epics whose corrections, or answers that are not the first option of their question, are newer than the draft. Once no question is open, a review table shows each spec, its assumptions, and its citations. You approve all, approve all except some, or correct a spec.
 
 The gate stays with you. `requirement_confirmed` is recorded for each approved epic, from that epic's worktree, with you as the actor. An agent never records it.
 

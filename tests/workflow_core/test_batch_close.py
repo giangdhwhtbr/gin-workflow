@@ -177,6 +177,17 @@ class OnBeads(unittest.TestCase):
             f"{epic}-4: Retry how?", "  1. alpha (recommended)"])
         self.assertNotIn(batch.DRAFTING, self.labels(epic))
 
+    def test_an_answered_question_is_not_posted_again(self):
+        made = self.draft("Reasked")
+        epic = made["epic"]
+        for text in ("[gin question] spec-1: Which store? | sqlite | files", "[gin answer] spec-1: files"):
+            self.comment(epic, text)
+        self.ok(entry(epic, made["file"], [made["sha"]], [
+            question("q1", "Which store?", options=("sqlite", "files")), question("q2", "Retry how?")]))
+        asked = [text for text in self.comments(epic) if text.startswith("[gin question]")]
+        self.assertEqual(asked, ["[gin question] spec-1: Which store? | sqlite | files",
+                                 "[gin question] spec-2: Retry how? | alpha | beta"])
+
     def test_tq_questions_get_no_comment(self):
         made = self.draft("Technical")
         epic = made["epic"]

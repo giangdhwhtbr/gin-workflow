@@ -609,7 +609,7 @@ The step of an epic is the first row that applies:
 |---|---|
 | `confirmed` | `requirement_confirmed` is recorded in the event log, under the epic id as workflow, or in the `gates` metadata of the epic |
 | `spec_questions` | a `[gin question] spec-<n>:` comment has no newer `[gin answer] spec-<n>:` comment |
-| `spec_redraft` | a `[gin answer] spec-<n>:` or `[gin correction] spec:` comment is newer than the draft time of the spec |
+| `spec_redraft` | a `[gin correction] spec:` comment, or a `[gin answer] spec-<n>:` comment that is not the first option of its question, is newer than the draft time of the spec |
 | `spec_review` | a spec names the epic |
 | `no_spec` | none of the above |
 
@@ -777,7 +777,7 @@ The step of an epic is the first row that applies:
 | `orchestrated` | `orchestration_ready` is recorded |
 | `orchestrate_pending` | `plan_approved` is recorded |
 | `plan_questions` | a `[gin question] plan-<n>:` comment has no answer, or an open technical question exists |
-| `plan_redraft` | a `[gin answer] plan-<n>:` or `[gin correction] plan:` comment is newer than the draft time of the plan |
+| `plan_redraft` | a `[gin correction] plan:` comment, or a `[gin answer] plan-<n>:` comment that is not the first option of its question, is newer than the draft time of the plan |
 | `plan_review` | a plan names the epic |
 | `plan_draft` | every dependency is closed |
 | `plan_waiting` | a dependency is not closed |
