@@ -515,6 +515,10 @@ def prepare(root: Path, stage: str, ids: Sequence[str], skills: Path | None) -> 
             raise BatchError(str(error), 2) from error
     reference = POINTS_GUIDE if stage == batch.SPEC else PLAN_SCHEMA
     guide = _skill_file(skills, reference) if skills is not None else None
+    try:
+        (ctx.main / RUNTIME).mkdir(parents=True, exist_ok=True)  # the skill writes results_file here
+    except OSError as error:
+        raise BatchError(f"cannot create {RUNTIME}: {error}", 2) from error
     result: dict[str, Any] = {
         "stage": stage, "results_file": f"{RUNTIME}/{stage}.results.json",
         "in_session": execute._in_session(ctx.main, ctx.harness, False), "rules": _rules(stage),

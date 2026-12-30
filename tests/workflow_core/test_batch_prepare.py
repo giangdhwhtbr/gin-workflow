@@ -515,6 +515,24 @@ class OnBeads(unittest.TestCase):
         self.assertEqual((code, err), (0, f"warning: {epic}: the spec of {blocker} changed after {epic} "
                                          "was confirmed\n"))
 
+    def test_creates_the_results_directory(self):
+        epic = self.epic("Results dir")
+        results = self.root / ".agent-workflow/runtime/batch"
+        self.assertFalse(results.exists())
+        self.prepare(epic)
+        self.assertTrue(results.is_dir())
+        self.prepare(epic)  # a second run keeps it
+
+    def test_results_directory_failure_is_reported(self):
+        epic = self.epic("Results dir blocked")
+        blocker = self.root / ".agent-workflow/runtime/batch"
+        blocker.parent.mkdir(parents=True, exist_ok=True)
+        blocker.write_text("not a directory", encoding="utf-8")
+        code, out, err = run(self.root, "--stage", "spec", epic, "--skills", str(SKILLS), "--json")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("cannot create", err)
+        self.assertNotIn(batch.DRAFTING, self.labels(epic))
+
     def test_missing_skills_dir_exits_2(self):
         epic = self.epic("No skills")
         empty = self.root.parent / "skills"
