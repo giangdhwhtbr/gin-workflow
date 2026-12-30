@@ -22,6 +22,14 @@ def view(epic_id: str = "e1", **over) -> EpicView:
 
 
 class ParseTests(unittest.TestCase):
+    def test_question_comment_round_trips_pipes_and_backslashes(self):
+        options = ["Accept with /gin:report-issue and gin issue search|check|create", "a\\b", "end\\"]
+        text = "Use a|b?" + batch.REJECTED
+        q = batch.parse_question(batch.question_comment("spec", 1, text, options))
+        self.assertEqual((q.text, q.options), (text, tuple(options)))
+        self.assertTrue(q.rejected)
+        self.assertEqual(batch.question_list([("e", q)]).count("search|check|create"), 1)
+
     def test_parse_question_reads_key_and_options(self):
         q = batch.parse_question("[gin question] spec-2: Which store? | sqlite | postgres | files")
         self.assertEqual((q.stage, q.n, q.key, q.text), ("spec", 2, "spec-2", "Which store?"))
