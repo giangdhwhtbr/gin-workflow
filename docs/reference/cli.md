@@ -863,7 +863,7 @@ Both commands exit 2 with `error: <cause>` for invalid input:
 ### Report
 
 `report` sums the `[gin batch]` measurement and review comments, per epic and stage, per stage, and in total.
-Without ids it reads every bead that has such a comment.
+Without ids it sums every epic, open or closed, with such a comment, and reads only the epics that have comments: `close` and the batch skills write these comments on epics only.
 Each sum holds `evidence`, `assumed`, `asked`, `citations_rejected`, `corrected`, `answers_changed`, and `runs`, the number of comments summed.
 The text output is one table; with `--json` it prints `epics`, `stages`, and `total`.
 It runs the same checks as `prepare` and exits 1 with `error: <id> is not a bead` for an unknown id.

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from team_fixtures import init_beads  # noqa: E402
 from test_batch_prepare import SKILLS, TQ_SECTION, commit_on, spec_text  # noqa: E402
 from test_orchestrate import ENV, TRACK_1, git, make_template, plan_text  # noqa: E402
-from workflow_core import batch, orchestrate  # noqa: E402
+from workflow_core import batch, batch_cli, orchestrate  # noqa: E402
 from workflow_core.cli import main as cli_main  # noqa: E402
 from workflow_core.events import WorkflowEvent, WorkflowEventStore  # noqa: E402
 
@@ -361,6 +361,24 @@ class OnBeads(unittest.TestCase):
         self.assertIn(first, out)
         self.assertIn("Total", out)
         self.assertEqual(run(self.root, "report", "t-nope")[0], 1)
+
+    def test_report_without_ids_reads_only_epics_with_comments(self):
+        measure = batch.measurement_comment("spec", {"evidence": 1, "assumed": 0, "asked": 0, "citations_rejected": 0})
+        measured, shipped, silent = self.epic("Measured"), self.epic("Shipped"), self.epic("Silent")
+        self.comment(measured, measure)
+        self.comment(shipped, measure)
+        self.tracker("close", shipped)
+        made = self.tracker("create", "Done task", "-t", "task", "-d", "Done.")
+        task = (made[0] if isinstance(made, list) else made)["id"]
+        self.comment(task, measure)
+        self.tracker("close", task)
+        with mock.patch.object(batch_cli, "_tracker", wraps=batch_cli._tracker) as spy:
+            code, out, err = run(self.root, "report", "--json")
+        self.assertEqual((code, err), (0, ""))
+        shown = {bead for call in spy.call_args_list if call.args[1][0] == "show"
+                 for bead in call.args[1][1:] if not bead.startswith("--")}
+        self.assertEqual(shown, {measured, shipped}, f"{silent} has no comment, {task} is no epic")
+        self.assertEqual(sorted(json.loads(out)["epics"]), sorted([measured, shipped]))
 
 
 if __name__ == "__main__":

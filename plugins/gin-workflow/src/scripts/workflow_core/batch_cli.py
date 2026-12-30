@@ -790,13 +790,16 @@ def abandon(root: Path, ids: Sequence[str]) -> list[str]:
 
 
 def batch_report(root: Path, ids: Sequence[str]) -> dict[str, Any]:
-    """`batch.report` of the given beads, or of every bead with a `[gin batch]` comment when none are given."""
+    """`batch.report` of the given beads, or of every epic, open or closed, with a `[gin batch]` comment when none are
+    given: `close` and the batch skills write these comments on epics only, so only the epics with comments (or a row
+    without `comment_count`) are read."""
     ctx = _context(root, batch.SPEC)
     ids = list(dict.fromkeys(ids))
     for bead in ids:
         if bead not in ctx.beads:
             raise BatchError(f"{bead} is not a bead")
-    records = _records(ctx.main, ids or list(ctx.beads))
+    records = _records(ctx.main, ids or [bead for bead, row in ctx.beads.items()
+                                         if row.get("issue_type") == "epic" and row.get("comment_count") != 0])
     return batch.report({bead: record.get("comments") or [] for bead, record in records.items()
                          if ids or any("[gin batch]" in str(item.get("text")) for item in record.get("comments") or [])})
 
