@@ -28,10 +28,10 @@
   header h1 { margin: 0; font-size: 1.4rem; }
   header p { margin: .25rem 0 0; color: var(--muted); max-width: 60rem; }
   .sticky { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line);
-            padding: .5rem 1rem; }
-  nav, #strip { display: flex; flex-wrap: wrap; gap: .25rem; }
+            padding: .5rem 1rem; max-height: 40vh; overflow-y: auto; }
+  nav, #strip { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: .25rem; }
   #strip { margin-top: .5rem; }
-  nav a, #strip a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .75rem;
+  nav a, #strip a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; padding: 0 .75rem;
                     border-radius: 999px; border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
   #strip a { font-size: .85rem; }
   #strip a.done { border-color: var(--ok); color: var(--ok); }
