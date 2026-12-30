@@ -363,13 +363,24 @@ def leak_text(unit: Unit, dcfg: Mapping[str, Any]) -> str:
     return body if unit.title in body else f"{unit.title}\n{body}"
 
 
+def item_entries(root: Path, cfg: Mapping[str, Any], kept: Iterable[Unit],
+                 dcfg: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """`(item id, shown text)` of each approved item whose source is unchanged: what a customer would read in it."""
+    from . import specs_delivery_items as store
+
+    by_id = {unit.id: unit for unit in kept}
+    return [(item.id, shown(text, dcfg)) for item in store.load_items(root, cfg)[0]
+            if store.state(item, by_id) == "approved" for text in store.texts(item)]
+
+
 def collect(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], ref: str | None) -> dict[str, Any]:
     dcfg = delivery_config(config)
     _compiled(dcfg, "strip")
     patterns = leak_patterns(root, dcfg)
     with snapshot(root, cfg, ref) as snap:
         kept, excluded = units(snap, cfg, dcfg)
-        found = leaks(((unit.id, leak_text(unit, dcfg)) for unit in kept), patterns)
+        entries = [(unit.id, leak_text(unit, dcfg)) for unit in kept] + item_entries(root, cfg, kept, dcfg)
+        found = leaks(entries, patterns)
     return {"ref": snap.commit,
             "units": [{"id": u.id, "kind": u.kind, "cap": u.cap, "status": u.status, "title": u.title,
                        "source_hash": u.source_hash} for u in kept],

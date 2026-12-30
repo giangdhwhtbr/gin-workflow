@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 import unittest
+from datetime import date
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -287,6 +288,266 @@ class CollectTests(unittest.TestCase):
         page = run_specs(self.root, "template", "delivery.html").stdout
         for needle in ('.l10n', 'data-lang', '.box', 'ol.legend', '.untranslated', '.proposed'):
             self.assertIn(needle, page)
+
+
+SIGN_IN = "auth/2026-05-11/sign-in-form"
+RESET = "auth/2026-05-11/reset-password"
+BOXES = [{"n": 1, "x": 10, "y": 20, "w": 30, "h": 8.5, "label": "Email field"},
+         {"n": 2, "x": 10, "y": 40, "w": 30, "h": 8, "label": "Sign in"}]
+
+
+class ItemTests(unittest.TestCase):
+    """The item store, `items` subcommands, and the review page (US-2)."""
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        self.root = make_delivery_repo(Path(self._directory.name)).resolve()
+        self.scratch = Path(self._directory.name)
+
+    def configure(self, delivery: str) -> None:
+        write(self.root, ".agent-workflow/config.yaml",
+              f"schema_version: '2.6'\nartifacts:\n  layout: sdd\n{delivery}")
+
+    def bilingual(self) -> None:
+        self.configure("delivery:\n  languages: [en, vi]\n")
+
+    def file(self, body, name: str = "body") -> str:
+        path = self.scratch / name
+        path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
+        return str(path)
+
+    def items(self, *args: str) -> "subprocess.CompletedProcess[str]":
+        return run_specs(self.root, "delivery", "items", *args)
+
+    def set(self, unit: str, kind: str, body, lang: str | None = None):
+        extra = ["--lang", lang] if lang else []
+        return self.items("set", unit, "--kind", kind, *extra, "--file", self.file(body))
+
+    def stored(self, relative: str) -> dict:
+        return json.loads((self.root / "docs/delivery/items" / relative).read_text(encoding="utf-8"))
+
+    def hash_of(self, unit_id: str) -> str:
+        config = specs.load_config(self.root)
+        return next(row["source_hash"] for row in specs_delivery.collect(
+            self.root, config, specs.sdd_config(config), None)["units"] if row["id"] == unit_id)
+
+    def edit_screen(self) -> None:
+        path = "docs/specs/auth/assets/2026-05-11/description.md"
+        write(self.root, path, (self.root / path).read_text(encoding="utf-8").replace(
+            "Purpose: sign a user in.", "Purpose: sign a staff member in."))
+        commit_all(self.root, "edit screen")
+
+    def test_set_writes_a_draft_with_the_current_hash(self):
+        # REQ US-2 AC1
+        done = self.set(SIGN_IN, "annotation", BOXES, "en")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual(f"{SIGN_IN}#annotation@en", done.stdout.strip())
+        self.assertEqual({
+            "id": f"{SIGN_IN}#annotation@en", "unit": SIGN_IN, "kind": "annotation", "lang": "en",
+            "source_hash": self.hash_of(SIGN_IN), "status": "draft", "body": BOXES, "approved_by": None,
+            "approved_at": None}, self.stored("auth/2026-05-11/sign-in-form/annotation.en.json"))
+        self.set("auth/purpose", "translation", "Mục đích.\n", "en")
+        self.assertEqual(2, self.set("auth/purpose", "translation", "x", "en").returncode)
+        self.bilingual()
+        self.assertEqual(0, self.set("auth/purpose", "translation", "Mục đích.\n", "vi").returncode)
+        self.assertEqual("Mục đích.\n", self.stored("auth/purpose/translation.vi.json")["body"])
+        self.assertEqual(0, self.set(SIGN_IN, "link", "  sign-in\n").returncode)
+        self.assertEqual({"lang": None, "body": "sign-in"},
+                         {key: self.stored("auth/2026-05-11/sign-in-form/link.json")[key] for key in ("lang", "body")})
+
+    def test_set_on_an_approved_item_makes_it_draft(self):
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        self.assertEqual(0, self.items("approve", f"{SIGN_IN}#annotation@en", "--by", "Ann").returncode)
+        self.assertEqual("approved", self.stored("auth/2026-05-11/sign-in-form/annotation.en.json")["status"])
+        self.set(SIGN_IN, "annotation", BOXES[:1], "en")
+        found = self.stored("auth/2026-05-11/sign-in-form/annotation.en.json")
+        self.assertEqual(("draft", None, None), (found["status"], found["approved_by"], found["approved_at"]))
+
+    def test_approve_sets_name_and_today(self):
+        # REQ US-2 AC2
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        done = self.items("approve", f"{SIGN_IN}#annotation@en", "--by", "Ann Lee")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual(f"{SIGN_IN}#annotation@en", done.stdout.strip())
+        found = self.stored("auth/2026-05-11/sign-in-form/annotation.en.json")
+        self.assertEqual(("approved", "Ann Lee", date.today().isoformat()),
+                         (found["status"], found["approved_by"], found["approved_at"]))
+
+    def test_changed_source_makes_the_item_stale_everywhere(self):
+        # REQ US-2 AC3
+        item = f"{SIGN_IN}#annotation@en"
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        self.set(RESET, "annotation", BOXES, "en")
+        self.items("approve", item, "--by", "Ann")
+        self.assertEqual(f"{item} approved\n{RESET}#annotation@en draft", self.items("list").stdout.strip())
+        self.edit_screen()
+        self.assertEqual(f"{item} stale\n{RESET}#annotation@en draft", self.items("list").stdout.strip())
+        self.assertEqual(f"{item} stale", self.items("list", "--status", "stale").stdout.strip())
+        refused = self.items("approve", item, "--by", "Bob")
+        self.assertEqual(1, refused.returncode)
+        self.assertEqual(f"stale: {item}", refused.stdout.strip())
+        self.assertEqual("Ann", self.stored("auth/2026-05-11/sign-in-form/annotation.en.json")["approved_by"])
+        checked = self.items("check")
+        self.assertEqual(1, checked.returncode)
+        self.assertEqual([f"stale: {item}", f"draft: {RESET}#annotation@en"], checked.stdout.splitlines())
+
+    def test_approve_refuses_all_when_one_is_refused(self):
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        self.set(RESET, "annotation", [{**BOXES[0], "x": 95}], "en")
+        done = self.items("approve", f"{SIGN_IN}#annotation@en", f"{RESET}#annotation@en", "--by", "Ann")
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(f"invalid: {RESET}#annotation@en: box 1: x + w is 125, over 100 percent", done.stdout.strip())
+        self.assertEqual("draft", self.stored("auth/2026-05-11/sign-in-form/annotation.en.json")["status"])
+
+    def test_matching_approved_item_needs_no_new_approval(self):
+        # REQ US-2 AC4 (store half)
+        item = f"{SIGN_IN}#annotation@en"
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        self.items("approve", item, "--by", "Ann")
+        write(self.root, "docs/specs/billing/spec.md",
+              (self.root / "docs/specs/billing/spec.md").read_text(encoding="utf-8") + "\nMore.\n")
+        commit_all(self.root, "unrelated edit")
+        self.assertEqual(f"{item} approved", self.items("list", "--lang", "en").stdout.strip())
+        self.assertEqual("", self.items("list", "--lang", "vi").stdout.strip())
+        self.assertEqual([f"missing: {RESET}#annotation@en"], self.items("check").stdout.splitlines())
+        rows = json.loads(self.items("list", "--format", "json").stdout)
+        self.assertEqual(["approved"], [row["state"] for row in rows])
+        self.assertEqual(self.hash_of(SIGN_IN), rows[0]["source_hash"])
+
+    def test_check_names_a_screen_without_an_annotation_per_language(self):
+        # REQ US-2 AC5 (annotation half)
+        self.bilingual()
+        expected = [f"missing: {unit}#annotation@{lang}" for unit in (SIGN_IN, RESET) for lang in ("en", "vi")]
+        done = self.items("check")
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(expected, done.stdout.splitlines())
+        self.set(SIGN_IN, "annotation", BOXES, "vi")
+        self.assertEqual([expected[0], f"draft: {SIGN_IN}#annotation@vi", *expected[2:]],
+                         self.items("check").stdout.splitlines())
+        self.configure("")
+        self.assertEqual([f"missing: {SIGN_IN}#annotation@en", f"invalid: {SIGN_IN}#annotation@vi: "
+                          "language 'vi' is not in delivery.languages", f"missing: {RESET}#annotation@en"],
+                         self.items("check").stdout.splitlines())
+
+    def test_annotation_box_outside_0_100_is_invalid(self):
+        # REQ US-2 AC6 (annotation part)
+        item = f"{SIGN_IN}#annotation@en"
+        bad = [{"n": 2, "x": -1, "y": 20, "w": 30, "h": 8, "label": "A"},
+               {"n": 2, "x": 10, "y": 20, "w": 101, "h": 8, "label": "B"},
+               {"n": 3, "x": 80, "y": 95, "w": 30, "h": 10, "label": "  "},
+               {"n": 4, "x": 1, "y": 1, "w": 0, "h": "x", "label": "D"}]
+        self.set(SIGN_IN, "annotation", bad, "en")
+        done = self.items("check")
+        self.assertEqual(1, done.returncode)
+        self.assertEqual([
+            f"invalid: {item}: box 1: n is 2, expected 1",
+            f"invalid: {item}: box 1: x -1 is outside 0 to 100 percent",
+            f"invalid: {item}: box 2: w 101 is outside 0 to 100 percent",
+            f"invalid: {item}: box 2: x + w is 111, over 100 percent",
+        ], done.stdout.splitlines()[:4])
+        text = done.stdout
+        for needle in ("box 3: x + w is 110, over 100 percent", "box 3: y + h is 105, over 100 percent",
+                       "box 3: label is empty", "box 4: w 0 is outside 0 to 100 percent",
+                       "box 4: h must be a number"):
+            self.assertIn(f"invalid: {item}: {needle}", text)
+        self.assertEqual(1, self.items("approve", item, "--by", "Ann").returncode)
+        for body, reason in (("nope", "body must be a non-empty list of boxes"),
+                             ([], "body must be a non-empty list of boxes"), (["x"], "box 1: not an object")):
+            self.set(SIGN_IN, "annotation", json.dumps(body), "en")
+            self.assertIn(f"invalid: {item}: {reason}", self.items("check").stdout)
+
+    def test_unreadable_item_file_is_invalid(self):
+        write(self.root, "docs/delivery/items/auth/purpose/translation.vi.json", "{not json")
+        write(self.root, "docs/delivery/items/auth/purpose/link.json", json.dumps({"id": "x"}))
+        done = self.items("check")
+        self.assertEqual(1, done.returncode)
+        lines = done.stdout.splitlines()
+        self.assertTrue(lines[0].startswith("invalid: docs/delivery/items/auth/purpose/link.json: missing key"), lines)
+        self.assertTrue(lines[1].startswith("invalid: docs/delivery/items/auth/purpose/translation.vi.json: "), lines)
+
+    def test_unknown_unit_or_wrong_lang_exits_2(self):
+        self.bilingual()
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        for args, needle in (
+                (("set", "auth/nothing", "--kind", "annotation", "--lang", "en"), "unknown unit: auth/nothing"),
+                (("set", SIGN_IN, "--kind", "annotation", "--lang", "fr"),
+                 "language 'fr' is not in delivery.languages"),
+                (("set", SIGN_IN, "--kind", "annotation"), "kind annotation needs a language"),
+                (("set", SIGN_IN, "--kind", "link", "--lang", "en"), "a link takes no language"),
+                (("set", "auth/purpose", "--kind", "translation", "--lang", "en"), "source language"),
+                (("set", "auth/purpose", "--kind", "annotation", "--lang", "en"),
+                 "does not apply to the purpose unit"),
+                (("set", "auth/diagrams/login-activity", "--kind", "translation", "--lang", "vi"),
+                 "does not apply to the diagram unit"),
+                (("approve", f"{SIGN_IN}#annotation@vi", "--by", "Ann"), f"unknown item: {SIGN_IN}#annotation@vi"),
+                (("approve", f"{SIGN_IN}#annotation@en", "--by", " "), "--by needs a name")):
+            with self.subTest(args=args):
+                done = self.items(*args, *([] if args[0] == "approve" else ["--file", self.file(BOXES)]))
+                self.assertEqual(2, done.returncode, done.stdout)
+                self.assertIn(needle, done.stderr)
+        done = self.items("set", SIGN_IN, "--kind", "annotation", "--lang", "en", "--file", self.file("not json"))
+        self.assertEqual(2, done.returncode)
+        self.assertIn("is not JSON", done.stderr)
+        self.assertEqual(2, self.items("list", "--status", "weird").returncode)
+
+    def test_approved_annotation_label_leak_is_a_collect_finding(self):
+        item = f"{SIGN_IN}#annotation@en"
+        self.set(SIGN_IN, "annotation", [{**BOXES[0], "label": "Ask a.b@example.com about TQ-9"}], "en")
+        self.assertEqual(0, run_specs(self.root, "delivery", "collect").returncode)
+        self.items("approve", item, "--by", "Ann")
+        done = run_specs(self.root, "delivery", "collect")
+        self.assertEqual(1, done.returncode, done.stderr)
+        findings = [line for line in done.stdout.splitlines() if line.startswith(f"{item}: ")]
+        self.assertEqual(2, len(findings), done.stdout)
+        self.assertTrue(any(": technical question: " in line and "TQ-9" in line for line in findings), findings)
+        self.assertTrue(any(": email: " in line for line in findings), findings)
+        self.edit_screen()
+        self.assertEqual(0, run_specs(self.root, "delivery", "collect").returncode)
+
+    def test_review_page_shows_state_preview_and_approve_command(self):
+        # REQ US-2 AC7
+        self.bilingual()
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        self.items("approve", f"{SIGN_IN}#annotation@en", "--by", "Ann Lee")
+        self.set(RESET, "annotation", BOXES, "en")
+        self.set("auth/purpose", "translation", "Mục đích <b>x</b>", "vi")
+        self.items("approve", "auth/purpose#translation@vi", "--by", "Ann")
+        spec = (self.root / "docs/specs/auth/spec.md").read_text(encoding="utf-8")
+        write(self.root, "docs/specs/auth/spec.md", spec.replace("## Purpose\n", "## Purpose\n\nChanged.\n", 1))
+        commit_all(self.root, "purpose changed")
+        done = run_specs(self.root, "delivery", "review")
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertEqual(".agent-workflow/runtime/delivery/review.html", done.stdout.strip())
+        page = (self.root / done.stdout.strip()).read_text(encoding="utf-8")
+        self.assertEqual(1, page.count("<html"))
+        for needle in (f"{SIGN_IN}#annotation@en", "approved", "Approved by Ann Lee on",
+                       '<img src="data:image/png;base64,',
+                       'class="box"', "Email field", "left:10%;top:20%;width:30%;height:8.5%",
+                       f"gin specs delivery items approve {RESET}#annotation@en --by NAME",
+                       "auth/purpose#translation@vi", "stale: the source changed", "Mục đích &lt;b&gt;x&lt;/b&gt;",
+                       f"missing: {RESET}#annotation@vi"):
+            self.assertIn(needle, page)
+        self.assertNotIn("approve auth/purpose#translation@vi --by", page)
+        for banned in ("<form", "<input", "<button", "fetch(", "<script"):
+            self.assertNotIn(banned, page)
+        pinned = run_specs(self.root, "delivery", "review", "--out", "out/review.html", "--ref", "HEAD~1",
+                           "--format", "json")
+        self.assertEqual(0, pinned.returncode, pinned.stderr)
+        self.assertEqual("out/review.html", json.loads(pinned.stdout)["path"])
+        self.assertIn(f"{RESET}#annotation@en --by NAME --ref HEAD~1",
+                      (self.root / "out/review.html").read_text(encoding="utf-8"))
+        outside = run_specs(self.root, "delivery", "review", "--out", "../review.html")
+        self.assertEqual(2, outside.returncode)
+        self.assertIn("--out must stay inside the repository", outside.stderr)
+
+    def test_review_lists_a_missing_screenshot(self):
+        self.set(SIGN_IN, "annotation", BOXES, "en")
+        (self.root / "docs/specs/auth/assets/2026-05-11/legacy/sign-in.png").unlink()
+        commit_all(self.root, "image gone")
+        done = run_specs(self.root, "delivery", "review")
+        self.assertEqual(1, done.returncode, done.stderr)
+        self.assertIn(f"missing image: {SIGN_IN}: docs/specs/auth/assets/2026-05-11/legacy/sign-in.png", done.stdout)
 
 
 if __name__ == "__main__":
