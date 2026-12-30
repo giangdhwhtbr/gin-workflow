@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from delivery_fixtures import (  # noqa: E402
     BILLING, DESCRIPTION, RESET_PNG, make_delivery_repo, run_specs, write_bytes)
 from specs_fixtures import ADDED_BLOCK, commit_all, git, write  # noqa: E402
-from workflow_core import specs, specs_delivery  # noqa: E402
+from workflow_core import specs, specs_delivery, specs_delivery_items, specs_delivery_render  # noqa: E402
 
 
 class CollectTests(unittest.TestCase):
@@ -419,12 +419,14 @@ class ItemTests(unittest.TestCase):
         # REQ US-2 AC5 (annotation half)
         self.bilingual()
         expected = [f"missing: {unit}#annotation@{lang}" for unit in (SIGN_IN, RESET) for lang in ("en", "vi")]
-        done = self.items("check")
-        self.assertEqual(1, done.returncode)
-        self.assertEqual(expected, done.stdout.splitlines())
+
+        def annotations() -> list[str]:
+            return [line for line in self.items("check").stdout.splitlines() if "#annotation" in line]
+
+        self.assertEqual(1, self.items("check").returncode)
+        self.assertEqual(expected, annotations())
         self.set(SIGN_IN, "annotation", BOXES, "vi")
-        self.assertEqual([expected[0], f"draft: {SIGN_IN}#annotation@vi", *expected[2:]],
-                         self.items("check").stdout.splitlines())
+        self.assertEqual([expected[0], f"draft: {SIGN_IN}#annotation@vi", *expected[2:]], annotations())
         self.configure("")
         self.assertEqual([f"missing: {SIGN_IN}#annotation@en", f"invalid: {SIGN_IN}#annotation@vi: "
                           "language 'vi' is not in delivery.languages", f"missing: {RESET}#annotation@en"],
@@ -529,6 +531,8 @@ class ItemTests(unittest.TestCase):
                        f"missing: {RESET}#annotation@vi"):
             self.assertIn(needle, page)
         self.assertNotIn("approve auth/purpose#translation@vi --by", page)
+        for needle in ('<div class="pair">', "<h4>Source</h4>", "<h4>Translation (vi)</h4>"):
+            self.assertIn(needle, page)
         for banned in ("<form", "<input", "<button", "fetch(", "<script"):
             self.assertNotIn(banned, page)
         pinned = run_specs(self.root, "delivery", "review", "--out", "out/review.html", "--ref", "HEAD~1",
@@ -541,6 +545,20 @@ class ItemTests(unittest.TestCase):
         self.assertEqual(2, outside.returncode)
         self.assertIn("--out must stay inside the repository", outside.stderr)
 
+    def test_translation_is_owed_per_target_language_and_needs_a_text_body(self):
+        self.bilingual()
+        lines = self.items("check").stdout.splitlines()
+        translations = [line for line in lines if "#translation" in line]
+        self.assertEqual(["missing: auth/purpose#translation@vi", "missing: auth/sign-in#translation@vi",
+                          f"missing: {SIGN_IN}#translation@vi", f"missing: {RESET}#translation@vi",
+                          "missing: REQ-AUTH-001#translation@vi"], translations[:5])
+        self.assertEqual(10, len(translations))
+        self.assertNotIn("missing: auth/diagrams/login-activity#translation@vi", lines)
+        self.set("auth/purpose", "translation", "  \n", "vi")
+        self.assertIn("invalid: auth/purpose#translation@vi: body must be a non-empty text",
+                      self.items("check").stdout.splitlines())
+        self.assertEqual(1, self.items("approve", "auth/purpose#translation@vi", "--by", "Ann").returncode)
+
     def test_review_lists_a_missing_screenshot(self):
         self.set(SIGN_IN, "annotation", BOXES, "en")
         (self.root / "docs/specs/auth/assets/2026-05-11/legacy/sign-in.png").unlink()
@@ -548,6 +566,259 @@ class ItemTests(unittest.TestCase):
         done = run_specs(self.root, "delivery", "review")
         self.assertEqual(1, done.returncode, done.stderr)
         self.assertIn(f"missing image: {SIGN_IN}: docs/specs/auth/assets/2026-05-11/legacy/sign-in.png", done.stdout)
+
+
+RENDER_DIR = ".agent-workflow/runtime/delivery"
+PAGE = f"{RENDER_DIR}/delivery.html"
+TEXT_KINDS = ("purpose", "requirement", "use-case", "screen")
+
+
+class RenderTests(unittest.TestCase):
+    """`gin specs delivery render`: the customer page, its languages, and its fallbacks (US-2 AC4, US-3)."""
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        self.root = make_delivery_repo(Path(self._directory.name)).resolve()
+
+    def configure(self, delivery: str) -> None:
+        write(self.root, ".agent-workflow/config.yaml",
+              f"schema_version: '2.6'\nartifacts:\n  layout: sdd\n{delivery}")
+
+    def bilingual(self) -> None:
+        self.configure("delivery:\n  languages: [en, vi]\n")
+
+    def context(self):
+        config = specs.load_config(self.root)
+        return config, specs.sdd_config(config)
+
+    def fill(self, skip=(), boxes=None, bodies=None) -> None:
+        """Approved items for every owed translation and annotation, but those in `skip`; `bodies` and `boxes`
+        (by language) replace the generated text."""
+        config, cfg = self.context()
+        dcfg = specs_delivery.delivery_config(config)
+        languages = list(dcfg["languages"])
+        with specs_delivery.snapshot(self.root, cfg, None) as snap:
+            kept, _ = specs_delivery.units(snap, cfg, dcfg)
+        by_id = {unit.id: unit for unit in kept}
+        ids = []
+        for unit in kept:
+            for kind, lang in specs_delivery_items.required(unit, languages):
+                item = specs_delivery_items.item_id(unit.id, kind, lang)
+                if item in skip:
+                    continue
+                if kind == "translation":
+                    body = (bodies or {}).get(unit.id, f"# VI heading {unit.id}\n\nVI body {unit.id}\n")
+                else:
+                    body = ((boxes or {}).get(lang) or BOXES)
+                specs_delivery_items.set_item(self.root, cfg, unit, kind, lang, body, languages)
+                ids.append(item)
+        approved, refused = specs_delivery_items.approve(self.root, cfg, ids, "Ann", by_id, languages)
+        self.assertEqual([], refused)
+
+    def render(self, *args: str) -> "subprocess.CompletedProcess[str]":
+        return run_specs(self.root, "delivery", "render", *args)
+
+    def page(self) -> str:
+        return (self.root / PAGE).read_text(encoding="utf-8")
+
+    def built(self) -> specs_delivery_render.Build:
+        config, cfg = self.context()
+        return specs_delivery_render.build(self.root, config, cfg, None)
+
+    def built_page(self) -> str:
+        return next(iter(self.built().files.values())).decode("utf-8")
+
+    def test_two_languages_all_approved_render_and_exit_0(self):
+        # REQ US-3 AC1
+        self.bilingual()
+        self.fill()
+        done = self.render()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertEqual(PAGE, done.stdout.strip())
+        page = self.page()
+        self.assertIn('<nav class="switch"', page)
+        self.assertIn('<button type="button" data-lang="vi">VI</button>', page)
+        # one block per language of each of the ten text units
+        self.assertEqual(10, page.count('<div class="l10n" lang="en">'))
+        self.assertEqual(10, page.count('<div class="l10n" lang="vi">'))
+        self.assertNotIn('class="untranslated"', page)
+        for needle in ("VI body auth/purpose", "VI body REQ-AUTH-002", "VI body billing/purpose",
+                       "The system SHALL reject a wrong password.", "Sign-in."):
+            self.assertIn(needle, page)
+        self.assertNotIn("login.py:42", page)
+        self.assertEqual([], re.findall(
+            r"\{\{(?:title|date|switch|toc|chapters|history|mermaid|cap|capability|purpose|screens|use_cases|diagrams"
+            r"|requirements)\}\}", page))
+        as_json = json.loads(self.render("--format", "json").stdout)
+        self.assertEqual({"path": PAGE, "untranslated": [], "missing": [], "leaks": []}, as_json)
+
+    def test_one_language_has_no_switch(self):
+        # REQ US-3 AC2
+        self.fill()
+        done = self.render()
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        page = self.page()
+        self.assertNotIn('<nav class="switch"', page)
+        self.assertNotIn("<button", page)
+        self.assertEqual(10, page.count('<div class="l10n" lang="en">'))
+        self.assertNotIn('lang="vi"', page)
+
+    def test_missing_translation_shows_source_marked_and_exits_1(self):
+        # REQ US-3 AC3
+        self.bilingual()
+        self.fill(skip=["REQ-AUTH-002#translation@vi"])
+        done = self.render()
+        self.assertEqual(1, done.returncode)
+        self.assertEqual("not translated: REQ-AUTH-002 (vi)", done.stdout.strip())
+        self.assertFalse((self.root / RENDER_DIR).exists())
+        self.assertEqual(["REQ-AUTH-002 (vi)"], self.built().untranslated)
+        page = self.built_page()
+        self.assertEqual(1, page.count('<div class="untranslated">'))
+        self.assertIsNotNone(re.search(
+            r'<div class="l10n" lang="vi"><div class="untranslated"><p class="untranslated-label">not translated</p>'
+            r'.*?reject a wrong password\.', page, re.DOTALL))
+        self.assertIn("missing: REQ-AUTH-002#translation@vi", run_specs(self.root, "delivery", "items",
+                                                                       "check").stdout.splitlines())
+
+    def test_screen_without_an_approved_annotation_shows_the_image_and_is_listed(self):
+        self.bilingual()
+        self.fill(skip=[f"{SIGN_IN}#annotation@vi"])
+        done = self.render()
+        self.assertEqual(1, done.returncode)
+        self.assertEqual(f"not translated: {SIGN_IN}#annotation (vi)", done.stdout.strip())
+        section = re.search(r'<section class="screen" id="auth-2026-05-11-sign-in-form">.*?</section>',
+                            self.built_page(), re.DOTALL).group(0)
+        vi = section.split('<div class="l10n" lang="vi">')[1]
+        self.assertIn('<img src="data:image/png;base64,', vi)
+        self.assertNotIn('class="box"', vi)
+        self.assertNotIn('class="legend"', vi)
+        self.assertIn("not translated", vi)
+
+    def test_draft_translation_is_never_shown(self):
+        # REQ US-3 AC4
+        self.bilingual()
+        self.fill()
+        config, cfg = self.context()
+        with specs_delivery.snapshot(self.root, cfg, None) as snap:
+            kept, _ = specs_delivery.units(snap, cfg, specs_delivery.delivery_config(config))
+        unit = next(unit for unit in kept if unit.id == "REQ-AUTH-001")
+        specs_delivery_items.set_item(self.root, cfg, unit, "translation", "vi", "DRAFT TEXT", ["en", "vi"])
+        done = self.render()
+        self.assertEqual(1, done.returncode)
+        self.assertEqual("not translated: REQ-AUTH-001 (vi)", done.stdout.strip())
+        page = self.built_page()
+        self.assertNotIn("DRAFT TEXT", page)
+        self.assertNotIn("VI body REQ-AUTH-001", page)
+        self.assertIn("VI body REQ-AUTH-002", page)
+
+    def test_screen_boxes_match_the_legend_numbers(self):
+        # REQ US-3 AC5
+        self.bilingual()
+        vi = [{"n": 1, "x": 5, "y": 6, "w": 7, "h": 8, "label": "Truong email"},
+              {"n": 2, "x": 5, "y": 50, "w": 20, "h": 10, "label": "Dang nhap"},
+              {"n": 3, "x": 50, "y": 50, "w": 20, "h": 10, "label": "Quen mat khau"}]
+        self.fill(boxes={"en": BOXES, "vi": vi})
+        self.assertEqual(0, self.render().returncode)
+        section = re.search(r'<section class="screen" id="auth-2026-05-11-sign-in-form">.*?</section>',
+                            self.page(), re.DOTALL).group(0)
+        blocks = {lang: body for lang, body in re.findall(
+            r'<div class="l10n" lang="(\w+)">(.*?)(?=<div class="l10n"|</section>)', section, re.DOTALL)}
+        self.assertEqual({"en", "vi"}, set(blocks))
+        for lang, boxes in (("en", BOXES), ("vi", vi)):
+            body = blocks[lang]
+            self.assertEqual([str(b["n"]) for b in boxes], re.findall(r'<span class="n">(\d+)</span>', body))
+            self.assertEqual([str(b["n"]) for b in boxes], re.findall(r'<li value="(\d+)">', body))
+            self.assertEqual([b["label"] for b in boxes], re.findall(r'<li value="\d+">(.*?)</li>', body))
+            self.assertIn('<ol class="legend">', body)
+            self.assertIn('<img src="data:image/png;base64,', body)
+        self.assertIn("left:10%;top:20%;width:30%;height:8.5%", blocks["en"])
+        self.assertIn("left:5%;top:6%;width:7%;height:8%", blocks["vi"])
+        self.assertLess(blocks["vi"].index('class="shot"'), blocks["vi"].index('class="legend"'))
+
+    def test_leak_in_an_approved_translation_writes_nothing(self):
+        # REQ US-3 AC6
+        self.bilingual()
+        self.fill(bodies={"REQ-AUTH-001": "# Dang nhap\n\nLien he a.b@example.com ve TQ-9\n"})
+        done = self.render()
+        self.assertEqual(1, done.returncode)
+        self.assertTrue(any(line.startswith("REQ-AUTH-001#translation@vi: email: ") for line in
+                            done.stdout.splitlines()), done.stdout)
+        self.assertFalse((self.root / RENDER_DIR).exists())
+        self.assertEqual({}, self.built().files)
+        as_json = json.loads(self.render("--format", "json").stdout)
+        self.assertIsNone(as_json["path"])
+        self.assertEqual(2, len(as_json["leaks"]))
+
+    def test_page_is_offline_and_embeds_mermaid(self):
+        # REQ US-3 AC7
+        self.bilingual()
+        self.fill()
+        self.assertEqual(0, self.render().returncode)
+        page = self.page()
+        self.assertIn('<pre class="mermaid">', page)
+        vendored = (specs.plugin_templates_dir() / "vendor" / "mermaid.min.js").read_text(encoding="utf-8")
+        self.assertIn("<script>" + vendored + "</script>", page)
+        markup = page.replace("<script>" + vendored + "</script>", "")
+        self.assertNotRegex(markup, r"<script[^>]*\ssrc=")
+        self.assertNotIn("<link", markup)
+        self.assertNotRegex(markup, r"""(?:src|href)=["']https?://""")
+        self.assertNotRegex(markup, r"""url\(\s*["']?https?://|@import""")
+
+    def test_render_reuses_an_approved_item_without_new_approval(self):
+        # REQ US-2 AC4 (render half)
+        self.bilingual()
+        self.fill()
+        self.assertEqual(0, self.render().returncode)
+        before = self.page()
+        stored = self.root / "docs/delivery/items/REQ-AUTH-001/translation.vi.json"
+        approval = stored.read_bytes()
+        write(self.root, "NOTES.md", "unrelated\n")
+        commit_all(self.root, "unrelated commit")
+        done = self.render()
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertEqual(before, self.page())
+        self.assertEqual(approval, stored.read_bytes())
+        self.assertEqual("approved", json.loads(approval)["status"])
+        spec = self.root / "docs/specs/auth/spec.md"
+        write(self.root, "docs/specs/auth/spec.md",
+              spec.read_text(encoding="utf-8").replace("valid password.", "valid passphrase."))
+        commit_all(self.root, "REQ-AUTH-001 changes")
+        done = self.render()
+        self.assertEqual(1, done.returncode)
+        self.assertEqual("not translated: REQ-AUTH-001 (vi)", done.stdout.strip())
+
+    def test_proposed_requirement_is_marked(self):
+        self.bilingual()
+        self.fill()
+        self.assertEqual(0, self.render().returncode)
+        page = self.page()
+        self.assertEqual(2, page.count('<span class="proposed">proposed</span>'))
+        section = re.search(r'<section class="requirement" id="REQ-AUTH-003">.*?</section>', page,
+                            re.DOTALL).group(0)
+        self.assertEqual(2, section.count('<span class="proposed">proposed</span>'))
+
+    def test_out_outside_the_repository_exits_2(self):
+        done = self.render("--out", "../elsewhere")
+        self.assertEqual(2, done.returncode)
+        self.assertIn("--out must stay inside the repository", done.stderr)
+        self.fill()
+        done = self.render("--out", "site/customer")
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertEqual("site/customer/delivery.html", done.stdout.strip())
+        self.assertTrue((self.root / "site/customer/delivery.html").is_file())
+
+    def test_export_output_is_unchanged(self):
+        before = run_specs(self.root, "export", "--all", "--out", "srs-before.html")
+        self.assertEqual(0, before.returncode, before.stderr)
+        self.bilingual()
+        self.fill()
+        self.assertEqual(0, self.render().returncode)
+        after = run_specs(self.root, "export", "--all", "--out", "srs-after.html")
+        self.assertEqual(0, after.returncode, after.stderr)
+        first = (self.root / "srs-before.html").read_bytes()
+        self.assertEqual(first, (self.root / "srs-after.html").read_bytes())
+        self.assertNotIn(b"l10n", first)
 
 
 if __name__ == "__main__":

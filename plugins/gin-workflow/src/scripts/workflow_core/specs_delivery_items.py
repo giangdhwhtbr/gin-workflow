@@ -196,9 +196,14 @@ def _annotation_problems(body: Any) -> list[str]:
     return problems
 
 
+def _translation_problems(body: Any) -> list[str]:
+    return [] if isinstance(body, str) and body.strip() else ["body must be a non-empty text"]
+
+
 # Body checks per kind; each returns reasons, none when the body is usable.
 _BODY: dict[str, Callable[[Item, Unit | None, Mapping[str, Unit]], list[str]]] = {
     "annotation": lambda item, unit, units: _annotation_problems(item.body),
+    "translation": lambda item, unit, units: _translation_problems(item.body),
 }
 
 
@@ -217,8 +222,14 @@ def invalid(item: Item, unit: Unit | None, units: Mapping[str, Unit], languages:
 
 
 def required(unit: Unit, languages: list[str]) -> list[tuple[str, str | None]]:
-    """The `(kind, lang)` items a unit is owed: an annotation per configured language of a screen."""
-    return [("annotation", lang) for lang in languages] if unit.kind == "screen" else []
+    """The `(kind, lang)` items a unit is owed: a translation per target language of a text unit, and an annotation
+    per configured language of a screen."""
+    owed: list[tuple[str, str | None]] = []
+    if unit.kind in APPLIES["translation"]:
+        owed += [("translation", lang) for lang in languages[1:]]
+    if unit.kind == "screen":
+        owed += [("annotation", lang) for lang in languages]
+    return owed
 
 
 def sort_key(units: Mapping[str, Unit], languages: list[str]) -> Callable[[str, str, str | None], tuple[int, int, int]]:

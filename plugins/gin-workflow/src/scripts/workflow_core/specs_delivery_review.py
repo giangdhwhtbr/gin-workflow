@@ -25,7 +25,8 @@ pre{padding:.5rem;white-space:pre-wrap;overflow-x:auto}.meta{color:#666}
 .shot{position:relative;display:inline-block;max-width:100%}.shot img{display:block;max-width:100%}
 .box{position:absolute;border:2px solid #e11d48;box-sizing:border-box}
 .box b{position:absolute;top:-1px;left:-1px;background:#e11d48;color:#fff;font-size:.75em;padding:0 .3em}
-.finding{color:#b42318}"""
+.finding{color:#b42318}.pair{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.pair h4{margin:0 0 .25rem}"""
 
 
 def _reason(item: Item, unit: Unit | None) -> str | None:
@@ -36,7 +37,7 @@ def _reason(item: Item, unit: Unit | None) -> str | None:
     return None
 
 
-def _preview(item: Item, unit: Unit | None, image: str | None) -> str:
+def _preview(item: Item, unit: Unit | None, image: str | None, dcfg: Mapping[str, Any]) -> str:
     if item.kind == "annotation":
         boxes = item.body
         picture = f'<img src="{escape(image)}" alt="">' if image else '<p class="meta">no screenshot to show</p>'
@@ -45,11 +46,14 @@ def _preview(item: Item, unit: Unit | None, image: str | None) -> str:
         legend = "".join(f'<li value="{b["n"]}">{escape(b["label"])}</li>' for b in boxes)
         return f'<div class="shot">{picture}{drawn}</div><ol class="legend">{legend}</ol>'
     body = item.body if isinstance(item.body, str) else json.dumps(item.body, ensure_ascii=False)
+    if item.kind == "translation" and unit is not None:
+        return (f'<div class="pair"><div><h4>Source</h4><pre>{escape(shown(unit.text, dcfg))}</pre></div>'
+                f'<div><h4>Translation ({escape(item.lang or "?")})</h4><pre>{escape(body)}</pre></div></div>')
     return f"<pre>{escape(body)}</pre>"
 
 
 def _item(item: Item, unit: Unit | None, units: Mapping[str, Unit], languages: list[str], embed: Embed,
-          tree: Path | None, ref: str | None) -> str:
+          tree: Path | None, ref: str | None, dcfg: Mapping[str, Any]) -> str:
     found = state(item, units)
     problems = invalid(item, unit, units, languages)
     tag = "invalid" if problems else found
@@ -62,7 +66,7 @@ def _item(item: Item, unit: Unit | None, units: Mapping[str, Unit], languages: l
         image = None
         if item.kind == "annotation" and unit is not None and unit.image is not None and tree is not None:
             image = embed.src(os.path.relpath(unit.image, tree), tree, unit.id)
-        parts.append(_preview(item, unit, image))
+        parts.append(_preview(item, unit, image, dcfg))
     if found == "approved":
         parts.append(f'<p class="meta">Approved by {escape(item.approved_by or "?")} on '
                      f'{escape(item.approved_at or "?")}.</p>')
@@ -100,12 +104,12 @@ def review(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: s
                 f'<section><h2>{escape(unit.id)} <span class="tag">{escape(unit.kind)}, {escape(unit.status)}'
                 f'</span></h2><details><summary>Source text, as a customer sees it</summary>'
                 f'<pre>{escape(shown(unit.text, dcfg))}</pre></details>'
-                + "".join(_item(item, unit, by_id, languages, embed, snap.tree, ref) for item in mine)
+                + "".join(_item(item, unit, by_id, languages, embed, snap.tree, ref, dcfg) for item in mine)
                 + "</section>")
         orphans = [item for item in stored if item.unit not in by_id]
         if orphans:
             sections.append("<section><h2>Items without a unit</h2>" + "".join(
-                _item(item, None, by_id, languages, embed, None, ref) for item in orphans) + "</section>")
+                _item(item, None, by_id, languages, embed, None, ref, dcfg) for item in orphans) + "</section>")
         commit = snap.commit
     lines = "".join(f'<li class="finding">{escape(line)}</li>' for line in findings)
     html = (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Delivery review</title>'
