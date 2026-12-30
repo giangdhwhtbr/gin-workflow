@@ -125,13 +125,15 @@ def _recorded_gates(snapshot: Snapshot, epic: str) -> tuple[bool, bool, bool]:
 
 
 def _is_container(snapshot: Snapshot, epic: str) -> bool:
-    """An epic that only groups beads: no roadmap, `kind:` or `workflow:` label, no recorded gate, no track child."""
+    """An epic that only groups beads: it has a child, no roadmap, `kind:` or `workflow:` label, no recorded gate, no
+    track child. An epic with no child groups nothing."""
     row = snapshot.beads.get(epic)
     if row is None or not _is_epic(row):
         return False
     labels = _labels(row)
     return "roadmap" not in labels and not any(label.startswith(("kind:", "workflow:")) for label in labels) \
-        and not any(_recorded_gates(snapshot, epic)) and epic not in snapshot.track_parents
+        and not any(_recorded_gates(snapshot, epic)) and epic not in snapshot.track_parents \
+        and any(other.get("parent") == epic for other in snapshot.beads.values())
 
 
 _GATE_STEPS = ("/gin:discuss {epic}", "/gin:plan", "/gin:orchestrate")

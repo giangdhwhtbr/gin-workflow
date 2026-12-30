@@ -122,6 +122,11 @@ class OnBeads(unittest.TestCase):
                             "--labels", ",".join(("kind:capability", *labels)))
         return (made[0] if isinstance(made, list) else made)["id"]
 
+    def bare_epic(self, title: str) -> str:
+        """An epic with no `kind:` label, as the real backlog has."""
+        made = self.tracker("create", title, "-t", "epic", "-d", "Do the thing.")
+        return (made[0] if isinstance(made, list) else made)["id"]
+
     def comment(self, bead: str, text: str) -> None:
         self.tracker("comments", "add", bead, text)
 
@@ -166,6 +171,10 @@ class OnBeads(unittest.TestCase):
         other = self.epic("Other", priority=0)
         self.comment(other, "[gin question] spec-1: Which store? | sqlite | files")
         container = self.tracker("create", "Group", "-t", "epic", "-d", "Groups beads.")
+        container_id = (container[0] if isinstance(container, list) else container)["id"]
+        grouped = self.bare_epic("Grouped")
+        self.tracker("update", grouped, "--parent", container_id)
+        childless = self.bare_epic("Childless")
         confirmed = self.epic("Confirmed")
         self.confirm(confirmed)
         closed = self.epic("Closed")
@@ -174,10 +183,10 @@ class OnBeads(unittest.TestCase):
         found = self.suggest()
         self.assertEqual([(item["epic"], item["group"], item["step"]) for item in found],
                          [(active, "active", "no_spec"), (first, "roadmap", "no_spec"),
-                          (later, "roadmap", "no_spec"), (other, "other", "spec_questions")])
+                          (later, "roadmap", "no_spec"), (other, "other", "spec_questions"),
+                          (grouped, "other", "no_spec"), (childless, "other", "no_spec")])
         self.assertEqual(found[0]["title"], "Active")
-        self.assertNotIn((container[0] if isinstance(container, list) else container)["id"],
-                         [item["epic"] for item in found])
+        self.assertNotIn(container_id, [item["epic"] for item in found])
         self.assertEqual(self.state(), before)
         self.assertFalse((self.root / ".planning/worktrees").exists())
         self.assertFalse((self.root / ".agent-workflow/runtime/batch.lock").exists())
