@@ -13,7 +13,8 @@ You draft one spec for one epic. The input is a JSON object with `epic`, `worktr
    - `assumed`: a safe default you choose. Write it under the assumptions of the spec.
    - `asked`: only the user can decide it. Give two or three options, the recommended one first.
 8. Ask only what changes the design. Never ask more than `max_questions` questions of class `asked`.
-9. Give every question two or three `options`, with your own answer first, so the checker can move any question to `asked`.
+9. Give every question two or three `options`, with your own answer first and written into the spec, so the checker can move any question to `asked`.
+   A question that `answers` holds is a decision, not an open point: never list it again.
 10. Run the `check` command from the worktree until it prints `ok`. Report the command and whether it passed.
 11. Commit as `docs(spec): <title> (<epic>)`.
 12. Never run `gin record`, `gin points`, `gin orchestrate` without `--check`, or `git push`, and never run a command that writes to Beads.

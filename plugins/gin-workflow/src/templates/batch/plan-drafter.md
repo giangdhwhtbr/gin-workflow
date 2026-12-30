@@ -13,7 +13,8 @@ You draft one plan for one epic whose spec is confirmed. The input is a JSON obj
    - `assumed`: a safe default you choose. Write it into the plan.
    - `asked`: only the user can decide it. Give two or three options, the recommended one first.
 8. Ask only what changes the plan. Never ask more than `max_questions` questions of class `asked`.
-9. Give every question two or three `options`, with your own answer first, so the checker can move any question to `asked`.
+9. Give every question two or three `options`, with your own answer first and written into the plan, so the checker can move any question to `asked`.
+   A question that `answers` holds is a decision, not an open point: never list it again.
 10. Write each new technical question as `- TQ-<n>:` under `## Open Technical Questions` of the spec at `spec` in the worktree, numbered after the last one, and commit it. List it as `asked` with `tq` set to `TQ-<n>`. Never write a `Decision:` line.
 11. While a `- TQ-<n>:` line of the spec has no `Decision:` line, draft on your recommended option of it. List it as `asked` with `tq`.
 12. Write each approval the plan needs as `- Approval needed: <name>` under `## Notes`. The `<name>` is one of `production-impacting parallel work`, `change of execution strategy`, `skip worktrees`.
