@@ -66,6 +66,14 @@ class PageTests(unittest.TestCase):
         self.assertIn(str(self.out), out)
         return self.out.read_text(encoding="utf-8")
 
+    def test_sticky_block_stays_within_the_viewport_and_chips_scroll_sideways(self):
+        html = self.render()
+        self.assertRegex(html, r"\.sticky \{[^}]*max-height: 40vh; overflow-y: auto")
+        self.assertRegex(html, r"nav, #strip \{[^}]*flex-wrap: nowrap; overflow-x: auto")
+        self.assertRegex(html, r"nav, #strip \{[^}]*padding: 5px")
+        self.assertRegex(html, r"nav a, #strip a \{[^}]*flex: none; white-space: nowrap")
+        self.assertRegex(html, r"nav a, #strip a \{[^}]*min-height: 44px")
+
     def test_every_question_with_its_options_and_the_recommendation_checked(self):
         html = self.render()
         for ident in ("gin-a-1", "gin-a-2", "gin-b-TQ3"):
