@@ -695,9 +695,9 @@ def _record(ctx: _Context, stage: str, item: Mapping[str, Any],
         return "too_large", None
     comments = tuple(record.get("comments") or ())
     number = batch.next_number(comments, stage)
-    answered = {item["question"] for item in batch.answers(comments, stage)}
+    answered = {answer["question"].removesuffix(batch.REJECTED).strip() for answer in batch.answers(comments, stage)}
     for entry in asked:
-        if entry["tq"] is not None or entry["text"] in answered:
+        if entry["tq"] is not None or entry["text"].strip() in answered:
             continue
         text = entry["text"] + (batch.REJECTED if entry["rejected"] else "")
         _tracker(ctx.main, ["comments", "add", epic, batch.question_comment(stage, number, text, entry["options"])])
