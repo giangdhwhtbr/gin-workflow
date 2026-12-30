@@ -38,6 +38,10 @@ def add_parser(sub: Any, common: argparse.ArgumentParser) -> None:
     item.add_argument("--out")
     item.add_argument("--ref")
     item.add_argument("--decks", action="store_true")
+    item = delivery.add_parser("release", parents=[common])
+    item.add_argument("--note")
+    item.add_argument("--out")
+    item.add_argument("--ref")
 
 
 def _emit(payload: Any, output_format: str, text: str) -> None:
@@ -128,6 +132,20 @@ def _render(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], args:
     return 1 if findings else 0
 
 
+def _release(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], args: argparse.Namespace) -> int:
+    from .specs_delivery_release import release
+
+    try:
+        result = release(root, config, cfg, args.out, args.note, args.ref)
+    except DependencyUnavailableError as error:
+        print(f"specs error: {error}", file=sys.stderr)
+        return 2
+    for line in result["left_out"]:
+        print(f"diagram left out of the deck: {line}", file=sys.stderr)
+    _emit(result, args.format, "\n".join(result["findings"] or result["outputs"]))
+    return 1 if result["findings"] else 0
+
+
 def run(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], args: argparse.Namespace) -> int:
     if args.delivery_command == "items":
         return _items(root, config, cfg, args)
@@ -135,4 +153,6 @@ def run(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], args: arg
         return _review(root, config, cfg, args)
     if args.delivery_command == "render":
         return _render(root, config, cfg, args)
+    if args.delivery_command == "release":
+        return _release(root, config, cfg, args)
     return _collect(root, config, cfg, args)

@@ -20,6 +20,7 @@ from .specs_delivery import (
     Unit, delivery_config, item_entries, leak_patterns, leak_text, leaks as find_leaks, shown, snapshot,
     units as collect_units)
 from .specs_delivery_items import Item, invalid, load_items, state
+from .specs_delivery_release import diff, manifests
 from .specs_export import (
     Embed, _title_of, _FIELD, _REQUIREMENT_FIELD, _header_fields, _template, _title, fill, markdown_html, mermaid_script)
 
@@ -217,6 +218,23 @@ def _usable(stored: list[Item], by_id: Mapping[str, Unit],
             if state(item, by_id) == "approved" and not invalid(item, by_id.get(item.unit), by_id, languages)}
 
 
+def _history(rows: list[Mapping[str, Any]]) -> str:
+    """The revision table of the page: each manifest, oldest first, with the unit ids added, changed, and removed
+    against the manifest before it. Empty without a revision."""
+    if not rows:
+        return ""
+    body = []
+    previous: Mapping[str, Any] | None = None
+    for row in rows:
+        changes = diff(previous, row["units"])
+        cells = "".join(f"<td>{escape(', '.join(changes[key]))}</td>" for key in ("added", "changed", "removed"))
+        body.append(f"<tr><td>{escape(str(row['revision']))}</td><td>{escape(str(row.get('date') or ''))}</td>"
+                    f"<td>{escape(str(row.get('note') or ''))}</td>{cells}</tr>")
+        previous = row
+    head = "".join(f"<th>{name}</th>" for name in ("Revision", "Date", "Note", "Added", "Changed", "Removed"))
+    return f'<table class="revisions"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>'
+
+
 def _unique(lines: list[str]) -> list[str]:
     return list(dict.fromkeys(lines))
 
@@ -224,7 +242,8 @@ def _unique(lines: list[str]) -> list[str]:
 def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: str | None, *, ref: str | None = None,
           decks: bool = False, pending: Mapping[str, Any] | None = None, today: date | None = None) -> Build:
     """The files `render` would write into `out` (default `DEFAULT_OUT`), with every finding. `pending` is the
-    revision a release is about to write, for the history of the page."""
+    revision a release is about to write (`revision`, `date`, `note`), shown last in the history of the page after the
+    existing manifests."""
     root = Path(root).resolve()
     folder = (root / (out or DEFAULT_OUT)).resolve()
     if not folder.is_relative_to(root):
@@ -237,11 +256,17 @@ def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: st
     languages = list(dcfg["languages"])
     patterns = leak_patterns(root, dcfg)
     stored, _ = load_items(root, cfg)
+    released = manifests(root, cfg)
     with snapshot(root, cfg, ref) as snap:
         kept, _ = collect_units(snap, cfg, dcfg)
         by_id = {unit.id: unit for unit in kept}
-        found = find_leaks([(unit.id, leak_text(unit, dcfg)) for unit in kept] + item_entries(root, cfg, kept, dcfg),
-                           patterns)
+        history = list(released)
+        if pending is not None:
+            history.append({**pending, "units": [{"id": unit.id, "status": unit.status,
+                                                  "source_hash": unit.source_hash} for unit in kept]})
+        notes = [(f"release {row['revision']} note", str(row["note"])) for row in history if row.get("note")]
+        found = find_leaks([(unit.id, leak_text(unit, dcfg)) for unit in kept] + item_entries(root, cfg, kept, dcfg)
+                           + notes, patterns)
         if found:
             return Build(leaks=found)
         embed = Embed(snap.tree)
@@ -286,7 +311,8 @@ def build(root: Path, config: Mapping[str, Any], cfg: Mapping[str, Any], out: st
                       for lang in languages)
     values = {"title": escape(root.name), "date": (today or date.today()).isoformat(),
               "switch": f'<nav class="switch" aria-label="Language">{buttons}</nav>' if len(languages) > 1 else "",
-              "toc": f'<ul>{"".join(toc)}</ul>', "chapters": "\n".join(chapters), "history": ""}
+              "toc": f'<ul>{"".join(toc)}</ul>', "chapters": "\n".join(chapters),
+              "history": _history(history)}
     values["mermaid"] = mermaid_script("".join(values.values()))
     return Build({folder / PAGE: fill(document, values).encode("utf-8"), **deck_files}, _unique(writer.untranslated),
                  _unique(embed.missing + page_embed.missing), [], left_out)

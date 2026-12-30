@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import struct
 import tempfile
 import unittest
 from datetime import date
+from unittest import mock
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from delivery_fixtures import (  # noqa: E402
     BILLING, DESCRIPTION, RESET_PNG, make_delivery_repo, run_specs, write_bytes)
 from specs_fixtures import ADDED_BLOCK, commit_all, git, write  # noqa: E402
-from workflow_core import specs, specs_delivery, specs_delivery_items, specs_delivery_render  # noqa: E402
+from workflow_core import (  # noqa: E402
+    specs, specs_cli, specs_delivery, specs_delivery_items, specs_delivery_release, specs_delivery_render)
+
+HAS_PPTX = importlib.util.find_spec("pptx") is not None
 
 
 class CollectTests(unittest.TestCase):
@@ -909,6 +918,241 @@ class LinkDiagramTests(unittest.TestCase):
         vi = self.section("diagram", "auth-diagrams-login-activity").split('<div class="l10n" lang="vi">')[1]
         self.assertIn('<p class="untranslated-label">not translated</p>', vi)
         self.assertIn("How a user signs in.", vi)
+
+
+def _png() -> bytes:
+    """A real 40 x 20 image, so python-pptx can place it on a slide."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    rows = b"".join(b"\x00" + b"\xff\xff\xff" * 40 for _ in range(20))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 40, 20, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+RELEASES = "docs/delivery/releases"
+REQ = "REQ-AUTH-001"
+
+
+class ReleaseTests(unittest.TestCase):
+    """`gin specs delivery release`: refusals that write nothing, the manifest, and the revision history (US-6)."""
+
+    configure, bilingual, context, fill = (
+        RenderTests.configure, RenderTests.bilingual, RenderTests.context, RenderTests.fill)
+
+    def setUp(self):
+        self._directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self._directory.cleanup)
+        self.scratch = Path(self._directory.name)
+        self.root = self.fresh("first")
+
+    def fresh(self, name: str) -> Path:
+        """A bilingual repository with every item approved, under its own folder."""
+        self.root = make_delivery_repo(self.scratch / name).resolve()
+        for image in ("sign-in", "reset"):
+            write_bytes(self.root, f"docs/specs/auth/assets/2026-05-11/legacy/{image}.png", _png())
+        commit_all(self.root, "images")
+        self.bilingual()
+        self.fill()
+        return self.root
+
+    def release(self, *args: str) -> "subprocess.CompletedProcess[str]":
+        return run_specs(self.root, "delivery", "release", *args)
+
+    def manifest(self, revision: str = "001") -> dict:
+        return json.loads((self.root / RELEASES / f"{revision}.json").read_text(encoding="utf-8"))
+
+    def edit_requirement(self) -> None:
+        spec = self.root / "docs/specs/auth/spec.md"
+        spec.write_text(spec.read_text(encoding="utf-8").replace("valid password.", "valid passphrase."),
+                        encoding="utf-8")
+        commit_all(self.root, "edit")
+
+    def row(self, revision: str) -> list[str]:
+        """The cells of one revision of the history of the page, as text."""
+        page = (self.root / PAGE).read_text(encoding="utf-8")
+        found = re.search(rf"<tr><td>{revision}</td>(.*?)</tr>", page, re.DOTALL)
+        self.assertIsNotNone(found, f"no revision {revision} in the history")
+        return [cell for cell in re.findall(r"<td>(.*?)</td>", f"<td>{revision}</td>" + found.group(1))]
+
+    def assertNothingWritten(self) -> None:
+        self.assertFalse((self.root / RELEASES).exists())
+        self.assertFalse((self.root / RENDER_DIR).exists())
+
+    @unittest.skipUnless(HAS_PPTX, "python-pptx is not installed")
+    def test_first_release_writes_001_with_commit_languages_units_items_and_hashes(self):
+        # REQ US-6 AC1
+        done = self.release("--note", "First delivery")
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        manifest = self.manifest()
+        self.assertEqual("001", manifest["revision"])
+        self.assertEqual(git(self.root, "rev-parse", "main").strip(), manifest["source_commit"])
+        self.assertEqual(["en", "vi"], manifest["languages"])
+        self.assertEqual("First delivery", manifest["note"])
+        self.assertEqual(date.today().isoformat(), manifest["date"])
+        config, cfg = self.context()
+        collected = specs_delivery.collect(self.root, config, cfg, None)
+        self.assertEqual([{"id": u["id"], "status": u["status"], "source_hash": u["source_hash"]}
+                          for u in collected["units"]], manifest["units"])
+        stored, _ = specs_delivery_items.load_items(self.root, cfg)
+        self.assertEqual({item.id for item in stored}, {row["id"] for row in manifest["items"]})
+        one = next(item for item in stored if item.id == f"{REQ}#translation@vi")
+        self.assertIn({"id": one.id, "source_hash": one.source_hash,
+                       "body_hash": hashlib.sha256(json.dumps(one.body, sort_keys=True, ensure_ascii=False,
+                                                              separators=(",", ":")).encode()).hexdigest()},
+                      manifest["items"])
+        self.assertEqual([f"{RENDER_DIR}/{name}" for name in ("delivery.html", "deck-en.pptx", "deck-vi.pptx")],
+                         [row["path"] for row in manifest["outputs"]])
+        self.assertEqual([*(row["path"] for row in manifest["outputs"]), f"{RELEASES}/001.json"],
+                         done.stdout.split())
+        added = self.row("001")[3].split(", ")
+        self.assertEqual([row["id"] for row in manifest["units"]], added)
+
+    @unittest.skipUnless(HAS_PPTX, "python-pptx is not installed")
+    def test_second_release_lists_the_changed_req_in_revision_002(self):
+        # REQ US-6 AC2
+        self.assertEqual(0, self.release().returncode)
+        self.edit_requirement()
+        self.fill()
+        done = self.release("--note", "Passphrase wording")
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertTrue((self.root / RELEASES / "002.json").is_file())
+        self.assertEqual("001", self.manifest("001")["revision"])
+        _, _, note, added, changed, removed = self.row("002")
+        self.assertEqual((REQ, "", "", "Passphrase wording"), (changed, added, removed, note))
+        self.assertEqual("", self.row("001")[2])
+        self.assertEqual("", self.row("001")[4])
+
+    def test_refuses_draft_stale_untranslated_or_leak_and_writes_no_manifest(self):
+        # REQ US-6 AC3
+        def draft():
+            self.assertEqual(0, run_specs(self.root, "delivery", "items", "set", REQ, "--kind", "translation",
+                                          "--lang", "vi", "--file", str(self.scratch / "body")).returncode)
+
+        def stale():
+            self.edit_requirement()
+
+        def leak():
+            write(self.root, "docs/specs/billing/spec.md", BILLING.replace(
+                "Invoices for each order.", "Invoices for each order, see TQ-4."))
+            commit_all(self.root, "leaky")
+
+        (self.scratch / "body").write_text("# Draft\n\nDraft body\n", encoding="utf-8")
+        causes = {"draft": (draft, f"draft: {REQ}#translation@vi"),
+                  "stale": (stale, f"stale: {REQ}#translation@vi"),
+                  "untranslated": (None, "missing: billing/purpose#translation@vi"),
+                  "leak": (leak, "technical question")}
+        for name, (change, expected) in causes.items():
+            with self.subTest(name):
+                self.fresh(f"case-{name}")
+                if name == "untranslated":
+                    (self.root / "docs/delivery/items/billing/purpose/translation.vi.json").unlink()
+                if change:
+                    change()
+                done = self.release()
+                self.assertEqual(1, done.returncode, done.stdout + done.stderr)
+                self.assertIn(expected, done.stdout)
+                self.assertNothingWritten()
+                as_json = json.loads(self.release("--format", "json").stdout)
+                self.assertIsNone(as_json["manifest"])
+                self.assertEqual([], as_json["outputs"])
+                self.assertIn(expected, "\n".join(as_json["findings"]))
+
+    @unittest.skipUnless(HAS_PPTX, "python-pptx is not installed")
+    def test_refuses_a_missing_image_and_a_leaking_note(self):
+        # REQ US-6 AC3
+        write(self.root, "docs/specs/auth/assets/2026-05-11/description.md",
+              DESCRIPTION.replace("legacy/sign-in.png", "legacy/nope.png"))
+        commit_all(self.root, "no image")
+        self.fill()
+        done = self.release()
+        self.assertEqual(1, done.returncode)
+        self.assertIn(f"missing image: {SIGN_IN}: docs/specs/auth/assets/2026-05-11/legacy/nope.png", done.stdout)
+        self.assertNothingWritten()
+        self.fresh("note")
+        done = self.release("--note", "see TQ-9")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("release 001 note: technical question", done.stdout)
+        self.assertNothingWritten()
+
+    def test_without_python_pptx_a_clean_release_exits_2_and_writes_nothing(self):
+        # REQ US-6 AC3 (Release 1 renders with --decks)
+        errors = io.StringIO()
+        with mock.patch.dict(sys.modules, {"pptx": None}), contextlib.redirect_stderr(errors), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = specs_cli.main(["delivery", "release", "--repository", str(self.root)])
+        self.assertEqual(2, code)
+        self.assertIn("Install it with: python3 -m pip install python-pptx", errors.getvalue())
+        self.assertNothingWritten()
+
+    @unittest.skipUnless(HAS_PPTX, "python-pptx is not installed")
+    def test_manifest_sha256_matches_each_output(self):
+        # REQ US-6 AC4
+        self.assertEqual(0, self.release().returncode)
+        outputs = self.manifest()["outputs"]
+        self.assertEqual(3, len(outputs))
+        for row in outputs:
+            self.assertEqual(hashlib.sha256((self.root / row["path"]).read_bytes()).hexdigest(), row["sha256"])
+
+    @unittest.skipUnless(HAS_PPTX, "python-pptx is not installed")
+    def test_release_commits_nothing(self):
+        # REQ US-6 AC5
+        commit_all(self.root, "items")
+        head = git(self.root, "rev-parse", "HEAD")
+        count = git(self.root, "rev-list", "--count", "--all")
+        self.assertEqual("", git(self.root, "status", "--porcelain", "--untracked-files=all"))
+        self.assertEqual(0, self.release().returncode)
+        self.assertEqual(head, git(self.root, "rev-parse", "HEAD"))
+        self.assertEqual(count, git(self.root, "rev-list", "--count", "--all"))
+        self.assertEqual("", git(self.root, "status", "--porcelain", "--untracked-files=no"))
+        untracked = git(self.root, "status", "--porcelain", "--untracked-files=all").splitlines()
+        self.assertIn(f"?? {RELEASES}/001.json", untracked)
+
+    def test_plain_render_lists_the_existing_manifests_only(self):
+        units = [{"id": "REQ-AUTH-001", "status": "living", "source_hash": "a"},
+                 {"id": "REQ-AUTH-002", "status": "living", "source_hash": "b"}]
+        write(self.root, f"{RELEASES}/001.json", json.dumps(
+            {"revision": "001", "date": "2026-01-02", "note": "Hello <b>", "units": units}))
+        write(self.root, f"{RELEASES}/002.json", json.dumps(
+            {"revision": "002", "date": "2026-02-03", "note": None,
+             "units": [{**units[0], "source_hash": "c"}, {"id": "REQ-NEW-001", "status": "living",
+                                                         "source_hash": "d"}]}))
+        done = run_specs(self.root, "delivery", "render")
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+        self.assertEqual(["001", "2026-01-02", "Hello &lt;b&gt;", "REQ-AUTH-001, REQ-AUTH-002", "", ""],
+                         self.row("001"))
+        self.assertEqual(["002", "2026-02-03", "", "REQ-NEW-001", "REQ-AUTH-001", "REQ-AUTH-002"], self.row("002"))
+        table = re.search(r'<table class="revisions">.*?</table>', (self.root / PAGE).read_text(encoding="utf-8"),
+                          re.DOTALL).group(0)
+        self.assertEqual(2, table.count("<tr><td>"))
+
+    def test_a_leak_in_a_manifest_note_stops_render(self):
+        write(self.root, f"{RELEASES}/001.json", json.dumps(
+            {"revision": "001", "date": "2026-01-02", "note": "fixes TQ-9", "units": []}))
+        done = run_specs(self.root, "delivery", "render")
+        self.assertEqual(1, done.returncode)
+        self.assertIn("release 001 note: technical question", done.stdout)
+        self.assertFalse((self.root / RENDER_DIR).exists())
+
+    def test_without_a_manifest_the_history_is_empty(self):
+        self.assertEqual(0, run_specs(self.root, "delivery", "render").returncode)
+        page = (self.root / PAGE).read_text(encoding="utf-8")
+        self.assertNotIn("<table class=\"revisions\">", page)
+        self.assertEqual([], specs_delivery_release.manifests(self.root, self.context()[1]))
+
+    def test_diff_added_changed_removed(self):
+        previous = {"units": [{"id": "a", "status": "living", "source_hash": "1"},
+                              {"id": "b", "status": "living", "source_hash": "2"},
+                              {"id": "c", "status": "living", "source_hash": "3"}]}
+        units = [{"id": "d", "status": "living", "source_hash": "4"},
+                 {"id": "b", "status": "living", "source_hash": "2"},
+                 {"id": "a", "status": "proposed", "source_hash": "9"}]
+        self.assertEqual({"added": ["d"], "changed": ["a"], "removed": ["c"]},
+                         specs_delivery_release.diff(previous, units))
+        self.assertEqual({"added": ["d", "b", "a"], "changed": [], "removed": []},
+                         specs_delivery_release.diff(None, units))
+
 
 if __name__ == "__main__":
     unittest.main()
