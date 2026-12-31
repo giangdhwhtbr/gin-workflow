@@ -1,4 +1,4 @@
-"""The WSL bootstrap script against stub tools on a PATH that holds only a temp folder."""
+"""gin-team.sh against stub tools on a PATH that holds only a temp folder."""
 
 import json
 import re
@@ -12,7 +12,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="WSL Ubuntu script")
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "scripts" / "bootstrap" / "gin-" "team.sh"  # split on purpose: the rename sweep flags the old skill name
+SCRIPT = ROOT / "scripts" / "bootstrap" / "gin-team.sh"
 # system utilities the script calls itself
 UTILITIES = ["bash", "awk", "sed", "grep", "sort", "head", "uname", "id", "mktemp", "rm", "mkdir", "cat"]
 # every stub records its call here, so a dry run can prove it installed nothing
