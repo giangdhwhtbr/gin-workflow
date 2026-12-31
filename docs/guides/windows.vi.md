@@ -78,12 +78,32 @@ Trình cài đặt thêm `%USERPROFILE%\.local\bin` vào `PATH` của người d
 
 Trình cài đặt cũng gỡ alias `gin` có sẵn của PowerShell (alias này chạy `Get-ComputerInfo`) để `gin` gọi tới launcher. Nó thêm một khối có đánh dấu vào `profile.ps1` trong `Documents\PowerShell` và `Documents\WindowsPowerShell`. `-NoModifyPath` cũng giữ nguyên các profile, còn `-Uninstall` gỡ khối đó. Khi profile không chạy, hãy gõ `gin.cmd` ([chi tiết](../reference/troubleshooting.md#gin-runs-get-computerinfo-in-powershell)).
 
+## Thành viên team { #team-members }
+
+Member của một repository team không cần các bước ở trên. Chạy script bootstrap phù hợp với nơi Claude Code chạy, rồi chạy `/gin:team-setup` trong Claude Code; [hướng dẫn team](team.md#join-it-member) liệt kê những gì script cài. `<tag>` là tag của bản release, ví dụ `v3.7.0`.
+
+- Claude Code trên Windows: `gin-team.ps1`, trong Windows PowerShell 5.1 hoặc PowerShell 7. Script cài các công cụ còn thiếu bằng `winget`.
+
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.ps1))) -Yes
+  ```
+
+  Thêm `-Repository <path>`, `-Host <github|gitlab|gitea|codecommit>` hoặc `-DryRun` khi cần.
+
+- Claude Code trong WSL Ubuntu 24.04 trở lên: `gin-team.sh`. Script cài các công cụ còn thiếu bằng `apt`.
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.sh | bash -s -- --yes
+  ```
+
+  Thêm `--repository <path>`, `--host <github|gitlab|gitea|codecommit>` hoặc `--dry-run` khi cần.
+
 ## Theo dõi task { #task-tracking }
 
 gin-workflow hỗ trợ hai backend theo dõi task:
 
 1. Markdown, là lựa chọn mặc định. Nó không cần công cụ nào thêm và lưu task và epic dưới dạng `.planning/tasks/*.md`. `/gin:setup` hỏi bạn dùng backend nào và đề xuất Markdown theo mặc định.
-2. Beads (`bd`). Cài các binary `bd` và `dolt` cho Windows và đặt chúng trên `PATH`.
+2. Beads (`bd`). Ngoài team, tự cài các binary `bd` và `dolt` cho Windows và đặt chúng trên `PATH`. Member của team chạy [script bootstrap](#team-members) thay cho việc đó.
 
 Skill `beads-migration` chuyển `.beads` sang `~/gin-beads/<name>` và liên kết ngược lại bằng một symlink, đó là cách repository gin-workflow giữ cơ sở dữ liệu của nó. Trên Windows, hãy dùng junction thay thế, `cmd /c mklink /J .beads %USERPROFILE%\gin-beads\<name>`, hoặc một bản sao thông thường của thư mục.
 

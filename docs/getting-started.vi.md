@@ -23,6 +23,7 @@ flowchart LR
    /plugin install gin-qa@gin-workflow-marketplace
    ```
    Dòng cuối là [add-on QA](guides/qa.md), tùy chọn. Với Codex, Antigravity, OpenCode hoặc Copilot, chạy `install.sh`; trên Windows PowerShell, xem [hướng dẫn Windows](guides/windows.md) để dùng `install.ps1`.
+   Member của một repository team chạy một script bootstrap thay cho các bước trên: `gin-team.ps1` trong PowerShell trên Windows, hoặc `gin-team.sh` trong WSL Ubuntu. Script cài Python, Git, `bd`, CLI của host, Claude Code và plugin. Xem [Tham gia (member)](guides/team.md#join-it-member), rồi chạy `/gin:team-setup`. Lead của team chạy `gin team init`, lệnh này cũng ghi `.claude/settings.json`.
 3. Tùy chọn: [Beads](https://github.com/gastownhall/beads) (`bd`) 1.3.4 trở lên để theo dõi task (`brew install beads` hoặc `npm install -g @beads/bd`, rồi `bd init` trong repository của bạn). Nếu không có, task là các file Markdown cục bộ.
 4. Tùy chọn: [các công cụ khuyến nghị](guides/recommended-tools.md) như CodeGraph, giúp agent tra cứu code nhanh hơn.
 

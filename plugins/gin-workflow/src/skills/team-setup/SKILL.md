@@ -23,8 +23,7 @@ Team mode is configured with its generated files, or this clone has joined it. R
 5. Tell the lead what to enable on the host: branch protection on the base branch requiring a PR with one approval, code-owner review where the host has it, and required status checks where the host runs CI; settings per host: [references/hosts.md](../team/references/hosts.md). The CI spec and CODEOWNERS step runs only when the repository variable `GIN_WORKFLOW_INSTALL` holds a command that installs gin-workflow; on GitLab also add the `include` for `.gitlab/ci/gin-workflow.yml` (see the CI section of docs/guides/team.md).
 
 ## Member: join
-1. `gin team whoami` must print your entry; otherwise fix `git config user.email` or ask the lead to add you.
-2. `gin team hooks` (installs the commit-msg hook without replacing Beads hooks).
-3. Log in to the host CLI with the command in [references/hosts.md](../team/references/hosts.md).
-4. With `beads_sync` and no `.beads/` yet: `bd init --remote <remote>`. With an existing `.beads/`, ask before replacing it.
-5. `gin setup doctor --format json`: every check in `checks_details.team` must be true; follow its `team:` actions otherwise.
+1. Run `gin team join`. It checks your entry in `team.members`, creates the shared Beads store when there is none, installs the commit-msg hook, checks the host CLI login, syncs Beads, and runs the team checks of the doctor.
+2. Relay each numbered step it prints to the person; never run a login for them.
+3. For a step about an existing `.beads/` whose `origin` points elsewhere, ask before running `bd dolt remote remove origin` or `bd dolt remote add origin <remote>`.
+4. Once the person has done their steps, run `gin team join` again, until it exits 0 and prints `joined: ...`.
