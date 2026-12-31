@@ -84,7 +84,7 @@ Code Mode read less from the cache but used more new input, and the request coun
 
 A repeat needs identical starting copies, a pinned model and effort, and request counts taken from the transcripts.
 
-1. Build one project state per stage and copy it for every run. Declare `routing.roles` in `.agent-workflow/config.yaml` before the plan stage, or `gin orchestrate --check` rejects the plan's provider role.
+1. Build one project state per stage and copy it for every run. Copy the directory instead of cloning it: git ignores `.agent-workflow/generated/`, so a fresh clone has no effective config and `gin stage` refuses it. Declare `routing.roles` in `.agent-workflow/config.yaml` before the plan stage, or `gin orchestrate --check` rejects the plan's provider role.
 2. Start each run with `claude --model claude-opus-5-6 --effort high` and `--permission-mode auto` or `plan`. Without the effort flag one early run came up at medium effort, and the early runs were discarded.
 3. Discuss: send `/gin:discuss Notes should support tags: tag a note when adding it, and filter the list by tag.` For plan mode, set `"plansDirectory": ".planning/specs"` in `.claude/settings.local.json`.
 4. Plan: send `/gin <id>` for the hand-over. For plan mode, set `"plansDirectory": ".planning/plans"` and `"showClearContextOnPlanAccept": true`, send `/gin:plan <id>`, and choose "Yes, clear context (7% used) and use auto mode"; the percentage varies.
