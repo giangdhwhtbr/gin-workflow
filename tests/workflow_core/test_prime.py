@@ -567,6 +567,14 @@ class BeadsLinesTests(PrimeCase):
                 mock.patch("workflow_core.team_pending.pending", return_value=[]):
             self.assertIn("Review cycles: t-1 1/2", self.cards())
 
+    def test_a_markdown_project_lists_the_ready_tracks_of_its_epic(self):
+        from workflow_core import task_markdown
+        epic = task_markdown.query(self.root, ["create", "--type", "epic", "E"])["id"]
+        track = task_markdown.query(self.root, ["create", "A", "--parent", epic])["id"]
+        self.add("orchestration.ready", "wf-1", {"epic": epic, "evidence": "plan.md"})
+        out = self.prime("--workflow-id", "wf-1")[1]
+        self.assertIn(f"Ready tracks:\n  - {track} A\n", out)
+
     def test_a_markdown_project_has_no_memories_section(self):
         out = self.prime("--workflow-id", "wf-1")[1]
         self.assertNotIn("Beads memories", out)
