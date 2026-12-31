@@ -16,7 +16,8 @@ The results show direction, not precise sizes.
 - The project was a 34-line Python notes command with the markdown task backend, the legacy layout, and a one-track plan.
 - An agent drove real interactive `claude` sessions through tmux and answered the dialogs. No person judged how the approvals feel to use.
 - Question dialogs always got the recommended first option. Plans in the discuss runs were accepted with "Yes, and use auto mode", so both sides ran in auto mode.
-- In plan mode, the auto mode classifier once refused a shell command in `pn-q1` and once in `pn1`, because a hook on this host had rewritten it. `pn-q1` then read the files one by one; `pn-q2` had no refusal and missed the bar too.
+- Each gin skill's `effort` frontmatter replaced the `--effort high` flag while it ran. Discuss, plan, and the cleared sessions ran at high, the first four requests of the hand-over and of execute at medium, and ship at low. Only the clear-context comparison therefore had unequal effort between its sides. The cleared session alone already used more new input tokens than the hand-over's whole main session.
+- The auto mode classifier gave no verdict on one shell command in `pn-q1`, in plan mode, because a hook on this host had rewritten it. It did the same once in `pn1`, in the cleared session, because another call in that response had changed. `pn-q1` then read the files one by one; `pn-q2` had no such refusal and missed the bar too.
 
 ## Discuss in plan mode
 
@@ -63,7 +64,7 @@ The option hands over reliably, but the hand-over subagent saves the main sessio
 
 ## Code Mode on execute and ship
 
-Code Mode read less from the cache but used more new input, and the request counts differed by two at most.
+Code Mode read less from the cache but used more new input on execute and about the same or slightly more on ship. The request counts differed by two at most.
 
 | Main session | Execute, baseline | Execute, Code Mode | Ship steps 1 and 2, baseline | Ship steps 1 and 2, Code Mode |
 |---|---|---|---|---|
@@ -85,7 +86,7 @@ Code Mode read less from the cache but used more new input, and the request coun
 A repeat needs identical starting copies, a pinned model and effort, and request counts taken from the transcripts.
 
 1. Build one project state per stage and copy it for every run. Copy the directory instead of cloning it: git ignores `.agent-workflow/generated/`, so a fresh clone has no effective config and `gin stage` refuses it. Declare `routing.roles` in `.agent-workflow/config.yaml` before the plan stage, or `gin orchestrate --check` rejects the plan's provider role.
-2. Start each run with `claude --model claude-opus-5-6 --effort high` and `--permission-mode auto` or `plan`. Without the effort flag one early run came up at medium effort, and the early runs were discarded.
+2. Start each run with `claude --model claude-opus-5-6 --effort high` and `--permission-mode auto` or `plan`. The flag sets the effort only outside gin's skills, whose frontmatter sets their own.
 3. Discuss: send `/gin:discuss Notes should support tags: tag a note when adding it, and filter the list by tag.` For plan mode, set `"plansDirectory": ".planning/specs"` in `.claude/settings.local.json`.
 4. Plan: send `/gin <id>` for the hand-over. For plan mode, set `"plansDirectory": ".planning/plans"` and `"showClearContextOnPlanAccept": true`, send `/gin:plan <id>`, and choose "Yes, clear context (7% used) and use auto mode"; the percentage varies.
 5. Execute and ship: send `/gin:execute`, then `/gin:ship <id> run steps 1 and 2 only, then stop`. For Code Mode, put `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` before `claude`.
