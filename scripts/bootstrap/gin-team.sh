@@ -79,16 +79,17 @@ if have python3; then
     die "python3 ${py:-unknown} is older than 3.11: use Ubuntu 24.04 or later in WSL"
   fi
 else
-  apt_pkgs+=(python3); installs+=("python3 (apt package)")
+  apt_pkgs+=(python3); installs+=("python3 (apt package python3)")
 fi
-if report git; then :; else apt_pkgs+=(git); installs+=("git (apt package)"); fi
-if report curl; then :; else apt_pkgs+=(curl ca-certificates); installs+=("curl (apt package)" "ca-certificates (apt package)"); fi
+if report git; then :; else apt_pkgs+=(git); installs+=("git (apt package git)"); fi
+if report curl; then :; else apt_pkgs+=(curl ca-certificates); installs+=("curl (apt package curl)" "ca-certificates (apt package ca-certificates)"); fi
 
 case "$host" in
-  github) if report gh; then :; else apt_pkgs+=(gh); installs+=("gh (apt package)"); fi ;;
-  gitlab) if report glab; then :; else apt_pkgs+=(glab); installs+=("glab (apt package)"); fi ;;
+  github) if report gh; then :; else apt_pkgs+=(gh); installs+=("gh (apt package gh)"); fi ;;
+  gitlab) if report glab; then :; else apt_pkgs+=(glab); installs+=("glab (apt package glab)"); fi ;;
+  gitea) report gt || true ;;
   codecommit)
-    if report unzip; then :; else apt_pkgs+=(unzip); installs+=("unzip (apt package)"); fi
+    if report unzip; then :; else apt_pkgs+=(unzip); installs+=("unzip (apt package unzip)"); fi
     if report aws; then :; else aws_needed=1; fi ;;
 esac
 
@@ -102,12 +103,12 @@ if report claude; then :; else claude_needed=1; fi
 
 if [ "$in_repo" = 1 ]; then
   if have claude && (cd "$repository" && claude plugin marketplace list 2>/dev/null </dev/null) | grep -q "$MARKETPLACE"; then
-    present+=("marketplace $MARKETPLACE")
+    present+=("plugin marketplace $MARKETPLACE")
   else
     plugin_market=1
   fi
   if have claude && (cd "$repository" && claude plugin list 2>/dev/null </dev/null) | grep -q "gin@$MARKETPLACE"; then
-    present+=("gin@$MARKETPLACE")
+    present+=("plugin gin@$MARKETPLACE")
   else
     plugin_install=1
   fi
@@ -129,9 +130,9 @@ aws_zip="awscli-exe-linux-${aws_arch}.zip"
 
 [ "$bd_needed" = 0 ] || installs+=("bd $MIN_BD ($bd_archive, checked against checksums.txt)")
 [ "$aws_needed" = 0 ] || installs+=("aws ($aws_zip)")
-[ "$claude_needed" = 0 ] || installs+=("claude (https://claude.ai/install.sh)")
-[ "$plugin_market" = 0 ] || installs+=("claude plugin marketplace add $MARKETPLACE_SOURCE")
-[ "$plugin_install" = 0 ] || installs+=("claude plugin install gin@$MARKETPLACE --scope project")
+[ "$claude_needed" = 0 ] || installs+=("claude (curl -fsSL https://claude.ai/install.sh | bash)")
+[ "$plugin_market" = 0 ] || installs+=("plugin marketplace $MARKETPLACE (claude plugin marketplace add $MARKETPLACE_SOURCE)")
+[ "$plugin_install" = 0 ] || installs+=("plugin gin@$MARKETPLACE (claude plugin install gin@$MARKETPLACE --scope project)")
 
 if [ "${#apt_pkgs[@]}" -gt 0 ] && ! have apt-get; then
   die "this script needs apt-get (WSL Ubuntu); install by hand: ${apt_pkgs[*]}"
@@ -142,9 +143,9 @@ for t in "${present[@]+"${present[@]}"}"; do echo "present: $t"; done
 for i in "${installs[@]+"${installs[@]}"}"; do echo "install: $i"; done
 if [ -z "$host" ]; then
   if [ "$in_repo" = 1 ]; then
-    echo "no host CLI: team.host is not set in $config"
+    echo "no host CLI: team.host is not set in $config and --host was not given"
   else
-    echo "no host CLI is installed: not in a team repository and no --host given"
+    echo "no host CLI: not in a team repository and --host was not given"
   fi
 fi
 
@@ -195,16 +196,20 @@ if [ "$dry" = 0 ] && [ "${#installs[@]}" -gt 0 ]; then
 fi
 
 # --- person steps --------------------------------------------------------
+echo ""
 echo "Steps left for you:"
 n=0
-step() { n=$((n + 1)); echo "$n. $*"; }
-[ "$path_changed" = 0 ] || step "open a new terminal"
+step() { n=$((n + 1)); echo "  $n. $*"; }
+[ "$path_changed" = 0 ] || step "open a new terminal, so the new PATH applies"
 case "$host" in
-  github) step "log in to the host: gh auth login" ;;
-  gitlab) step "log in to the host: glab auth login" ;;
-  gitea) step "install gt, Gitea's CLI (Gitea 28 or later)"; step "log in to the host: gt login add" ;;
-  codecommit) step "log in to the host: aws configure" ;;
+  github) step "log in to github: gh auth login" ;;
+  gitlab) step "log in to gitlab: glab auth login" ;;
+  gitea)
+    have gt || step "install gt, Gitea's CLI (Gitea 28 or later)"
+    step "log in to gitea: gt auth login --host <instance URL>" ;;
+  codecommit) step "log in to codecommit: aws configure" ;;
 esac
-[ "$in_repo" = 1 ] || step "clone your team repository and run this script again inside it"
-step "run /gin:team-setup in Claude Code"
+
+[ "$in_repo" = 1 ] || step "clone your team repository, then run this script again inside it"
+step "in Claude Code, run /gin:team-setup"
 exit 0

@@ -102,7 +102,7 @@ def test_codecommit_uses_the_aws_zip(tmp_path):
 def test_outside_a_repository_without_host(tmp_path):
     result, _ = run(tmp_path, BASE, "--dry-run", "--yes")
     assert "no host CLI" in result.stdout
-    assert "clone your team repository" in result.stdout
+    assert "clone your team repository, then run this script again inside it" in result.stdout
     assert "install: gh " not in result.stdout
 
 
@@ -110,6 +110,21 @@ def test_gitea_leaves_gt_to_the_person(tmp_path):
     repo = team_repo(tmp_path, "gitea")
     result, _ = run(tmp_path, BASE, "--dry-run", "--yes", cwd=repo)
     assert "install gt, Gitea's CLI (Gitea 28 or later)" in result.stdout
+    assert "log in to gitea: gt auth login --host <instance URL>" in result.stdout
+    present, _ = run(tmp_path, BASE + ["gt"], "--dry-run", "--yes", cwd=repo)
+    assert "present: gt" in present.stdout
+    assert "install gt," not in present.stdout
+
+
+def test_wording_matches_the_powershell_script(tmp_path):
+    repo = team_repo(tmp_path, "github")
+    result, _ = run(tmp_path, BASE, "--dry-run", "--yes", cwd=repo)
+    assert "install: git (apt package git)" in result.stdout
+    assert "open a new terminal, so the new PATH applies" in result.stdout
+    assert "log in to github: gh auth login" in result.stdout
+    assert "in Claude Code, run /gin:team-setup" in result.stdout
+    none, _ = run(tmp_path, BASE, "--dry-run", "--yes")
+    assert "no host CLI: not in a team repository and --host was not given" in none.stdout
 
 
 def test_old_python_stops(tmp_path):
@@ -177,3 +192,4 @@ def test_empty_team_host_says_so(tmp_path):
     repo = team_repo(tmp_path, "")
     result, _ = run(tmp_path, BASE, "--dry-run", "--yes", cwd=repo)
     assert "no host CLI: team.host is not set in" in result.stdout
+    assert "and --host was not given" in result.stdout
