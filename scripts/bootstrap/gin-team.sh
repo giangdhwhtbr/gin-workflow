@@ -34,13 +34,20 @@ done
 at_least() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
 
 # --- host and repository -------------------------------------------------
+explicit_repo=0
+[ -z "$repository" ] || explicit_repo=1
 [ -n "$repository" ] || repository="$PWD"
+[ -d "$repository" ] || die "repository $repository is not a folder"
+repository="$(cd "$repository" && pwd)"
 config="$repository/.agent-workflow/config.yaml"
 in_repo=0
+if [ "$explicit_repo" = 1 ] && [ ! -f "$config" ]; then
+  die "$repository has no $config; pass the path of a team repository"
+fi
 if [ -f "$config" ]; then
   in_repo=1
   # Read line by line with awk: Python may be missing before the install.
-  config_host="$(awk '/^team:/{t=1;next} /^[^ \t#]/{t=0} t && /^[ \t]+host:/{sub(/^[ \t]+host:[ \t]*/,""); gsub(/["\047 \t\r]/,""); print; exit}' "$config")"
+  config_host="$(awk '/^team:/{t=1;next} /^[^ \t#]/{t=0} t && /^[ \t]+host:/{sub(/^[ \t]+host:[ \t]*/,""); sub(/#.*/,""); gsub(/["\047 \t\r]/,""); print; exit}' "$config")"
   case "$config_host" in
     "") ;;
     github|gitlab|gitea|codecommit) host="$config_host" ;;
@@ -94,12 +101,12 @@ fi
 if report claude; then :; else claude_needed=1; fi
 
 if [ "$in_repo" = 1 ]; then
-  if have claude && claude plugin marketplace list 2>/dev/null | grep -q "$MARKETPLACE"; then
+  if have claude && (cd "$repository" && claude plugin marketplace list 2>/dev/null </dev/null) | grep -q "$MARKETPLACE"; then
     present+=("marketplace $MARKETPLACE")
   else
     plugin_market=1
   fi
-  if have claude && claude plugin list 2>/dev/null | grep -q "gin@$MARKETPLACE"; then
+  if have claude && (cd "$repository" && claude plugin list 2>/dev/null </dev/null) | grep -q "gin@$MARKETPLACE"; then
     present+=("gin@$MARKETPLACE")
   else
     plugin_install=1
@@ -133,8 +140,12 @@ fi
 # --- report --------------------------------------------------------------
 for t in "${present[@]+"${present[@]}"}"; do echo "present: $t"; done
 for i in "${installs[@]+"${installs[@]}"}"; do echo "install: $i"; done
-if [ "$in_repo" = 0 ] && [ -z "$host" ]; then
-  echo "no host CLI is installed: not in a team repository and no --host given"
+if [ -z "$host" ]; then
+  if [ "$in_repo" = 1 ]; then
+    echo "no host CLI: team.host is not set in $config"
+  else
+    echo "no host CLI is installed: not in a team repository and no --host given"
+  fi
 fi
 
 # the PATH rule: a new terminal only when ~/.local/bin was not on PATH and something goes into it
@@ -161,8 +172,8 @@ if [ "$dry" = 0 ] && [ "${#installs[@]}" -gt 0 ]; then
   if [ "${#apt_pkgs[@]}" -gt 0 ]; then
     manual="sudo apt-get install -y ${apt_pkgs[*]}"
     if [ "$(id -u)" = 0 ]; then sudo_cmd=(); elif have sudo; then sudo_cmd=(sudo); else die "sudo is missing; run: $manual"; fi
-    "${sudo_cmd[@]+"${sudo_cmd[@]}"}" apt-get update || die "apt-get update failed; run: $manual"
-    "${sudo_cmd[@]+"${sudo_cmd[@]}"}" apt-get install -y "${apt_pkgs[@]}" || die "apt-get install failed; run: $manual"
+    "${sudo_cmd[@]+"${sudo_cmd[@]}"}" apt-get update </dev/null || die "apt-get update failed; run: $manual"
+    "${sudo_cmd[@]+"${sudo_cmd[@]}"}" apt-get install -y "${apt_pkgs[@]}" </dev/null || die "apt-get install failed; run: $manual"
   fi
 
   work="$(mktemp -d)"
@@ -174,13 +185,13 @@ if [ "$dry" = 0 ] && [ "${#installs[@]}" -gt 0 ]; then
   fi
   if [ "$aws_needed" = 1 ]; then
     ( cd "$work" && curl -fsSL -o "$aws_zip" "https://awscli.amazonaws.com/$aws_zip" && unzip -q "$aws_zip" \
-        && ./aws/install -i "$HOME/.local/aws-cli" -b "$BIN" --update ) || die "aws install failed; see https://awscli.amazonaws.com/$aws_zip"
+        && ./aws/install -i "$HOME/.local/aws-cli" -b "$BIN" --update </dev/null ) || die "aws install failed; see https://awscli.amazonaws.com/$aws_zip"
   fi
   if [ "$claude_needed" = 1 ]; then
     curl -fsSL https://claude.ai/install.sh | bash || die "Claude Code install failed; run: curl -fsSL https://claude.ai/install.sh | bash"
   fi
-  if [ "$plugin_market" = 1 ]; then claude plugin marketplace add "$MARKETPLACE_SOURCE" || die "plugin step failed: claude plugin marketplace add $MARKETPLACE_SOURCE"; fi
-  if [ "$plugin_install" = 1 ]; then claude plugin install "gin@$MARKETPLACE" --scope project || die "plugin step failed: claude plugin install gin@$MARKETPLACE --scope project"; fi
+  if [ "$plugin_market" = 1 ]; then (cd "$repository" && claude plugin marketplace add "$MARKETPLACE_SOURCE" </dev/null) || die "plugin step failed: claude plugin marketplace add $MARKETPLACE_SOURCE"; fi
+  if [ "$plugin_install" = 1 ]; then (cd "$repository" && claude plugin install "gin@$MARKETPLACE" --scope project </dev/null) || die "plugin step failed: claude plugin install gin@$MARKETPLACE --scope project"; fi
 fi
 
 # --- person steps --------------------------------------------------------

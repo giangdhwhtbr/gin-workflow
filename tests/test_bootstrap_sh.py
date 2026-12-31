@@ -31,7 +31,7 @@ def make_bin(tmp_path, tools, python="3.12"):
     bodies = {
         "python3": f'echo {python}',
         "bd": 'echo "bd version 1.3.4"',
-        "claude": "echo gin-workflow-marketplace gin@gin-workflow-marketplace",
+        "claude": 'echo "cwd $PWD" >> "$STUB_LOG"; echo gin-workflow-marketplace gin@gin-workflow-marketplace',
     }
     for name in tools:
         stub = bin_dir / name
@@ -146,3 +146,34 @@ def test_min_bd_matches():
 def test_marketplace_matches():
     name = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())["name"]
     assert f'MARKETPLACE="{name}"' in SCRIPT.read_text()
+
+
+def test_plugin_checks_run_in_the_repository(tmp_path):
+    repo = team_repo(tmp_path, "github").resolve()
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    result, calls = run(tmp_path, BASE + ["claude"], "--dry-run", "--yes", "--repository", str(repo), cwd=other)
+    assert result.returncode == 0, result.stderr
+    assert f"cwd {repo}" in calls
+    assert f"cwd {other}" not in calls
+
+
+def test_repository_without_config_stops(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result, _ = run(tmp_path, BASE, "--dry-run", "--yes", "--repository", str(empty))
+    assert result.returncode == 1
+    assert "pass the path of a team repository" in result.stderr
+
+
+def test_host_comment_is_stripped(tmp_path):
+    repo = team_repo(tmp_path, "gitlab # our host")
+    result, _ = run(tmp_path, BASE, "--dry-run", "--yes", cwd=repo)
+    assert result.returncode == 0, result.stderr
+    assert "install: glab " in result.stdout
+
+
+def test_empty_team_host_says_so(tmp_path):
+    repo = team_repo(tmp_path, "")
+    result, _ = run(tmp_path, BASE, "--dry-run", "--yes", cwd=repo)
+    assert "no host CLI: team.host is not set in" in result.stdout
