@@ -7,7 +7,7 @@ Spike `gin-workflow-2ch9`, measured on 2026-12-31 with Claude Code 2.1.358. It a
 gin adopts none of the three now: two are dropped and Code Mode waits.
 - Discuss steps 1 to 4 in plan mode: drop. It used more tokens, wrote the design under a name discuss does not use, and in one of two runs still needed a second confirmation. The normal path wrote nothing before the design was confirmed in either run, so plan mode's write block added no protection here.
 - Clear context on plan accept: drop. It works, but the main sessions used about twice the new input tokens of the plan hand-over. The bar was fewer. Stopping before implementation also depends on a sentence the model writes into the plan, against a prompt that says "Implement the following plan:".
-- Code Mode on the execute loop and the ship check: wait. gin works in it unchanged, but no token count or request count came near the bar of half the baseline. Measure again when Code Mode leaves experimental status, or when a workflow with many tracks makes the main session's loop much longer.
+- Code Mode on the execute loop and the ship check: wait. gin works in it unchanged, but no token or request count reached the bar of half the baseline; the closest was ship's cache read, at about 65 percent. Measure again when Code Mode leaves experimental status, or when a workflow with many tracks makes the main session's loop much longer.
 
 ## Limits of the evidence
 
