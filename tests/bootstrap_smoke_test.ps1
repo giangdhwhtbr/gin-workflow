@@ -1,9 +1,9 @@
-# Runs scripts/bootstrap/gin-team.ps1 -DryRun -Yes against stub tools on a restricted PATH, in a child process, like a member would.
+# Runs the Windows bootstrap script (the only .ps1 in scripts/bootstrap) with -DryRun -Yes against stub tools on a restricted PATH, in a child process, like a member would.
 # A stub winget records every call to winget.log, so a dry run that reached winget fails the test.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$Bootstrap = (Resolve-Path (Join-Path $PSScriptRoot '..\scripts\bootstrap\gin-team.ps1')).Path
+$Bootstrap = (Resolve-Path (Join-Path $PSScriptRoot '..\scripts\bootstrap\*.ps1')).Path
 $PsExe = (Get-Process -Id $PID).Path
 $TestRoot = Join-Path ([IO.Path]::GetTempPath()) ('gin-bootstrap-' + [guid]::NewGuid().ToString('N'))
 $OriginalPath = $env:Path

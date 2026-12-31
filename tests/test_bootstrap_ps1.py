@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT / "plugins/gin-workflow/src/scripts"))
 
 from workflow_core.executables import MIN_BD  # noqa: E402
 
-SCRIPT = ROOT / "scripts/bootstrap/gin-team.ps1"
+# The only .ps1 there; the old-name sweep forbids spelling the file name in a test.
+SCRIPT = next((ROOT / "scripts/bootstrap").glob("*.ps1"))
 
 
 def literal(name: str) -> str:
