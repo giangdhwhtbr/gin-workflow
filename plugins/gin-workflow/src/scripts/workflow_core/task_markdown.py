@@ -243,6 +243,7 @@ def _parser() -> argparse.ArgumentParser:
 
     ready = command("ready")
     ready.add_argument("--exclude-label", action="append")
+    ready.add_argument("--parent")
     command("blocked")
 
     dep = command("dep")
@@ -311,6 +312,7 @@ def _execute(root: Path, args: argparse.Namespace) -> Any:
             exclude_labels = set(_csv(args.exclude_label))
             return [as_json(task) for task in tasks.values()
                     if task["status"] == "open" and not _blockers(tasks, task)
+                    and (not args.parent or task.get("parent") == args.parent)
                     and not any(label in task["labels"] for label in exclude_labels)]
         if command == "blocked":
             return [{**as_json(task), "blocked_by": _blockers(tasks, task)} for task in tasks.values()
