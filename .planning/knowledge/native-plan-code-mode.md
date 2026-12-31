@@ -12,7 +12,7 @@ gin adopts none of the three now: two are dropped and Code Mode waits.
 ## Limits of the evidence
 
 The results show direction, not precise sizes.
-- Each side of a comparison has two runs. One more clear-context run (`pn1`) started from a project without routing roles, so its tokens are left out.
+- Each side of a comparison has two runs. One more clear-context run (`pn1`) started from a project without routing roles, so its tokens are left out. Earlier trial runs of discuss and plan were discarded.
 - The project was a 34-line Python notes command with the markdown task backend, the legacy layout, and a one-track plan.
 - An agent drove real interactive `claude` sessions through tmux and answered the dialogs. No person judged how the approvals feel to use.
 - Question dialogs always got the recommended first option. Plans in the discuss runs were accepted with "Yes, and use auto mode", so both sides ran in auto mode.
