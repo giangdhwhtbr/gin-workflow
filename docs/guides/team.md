@@ -21,7 +21,7 @@ Run `/team-setup` and answer as the lead. It asks for:
 - approvals: which roles approve `requirement_confirmed`, `ship`, and the `/roadmap` pull request (`roadmap`), as `host` (the host enforces approvals, see [Approval policies](#approval-policies); `/team-setup` proposes it), a role list, or an [`{all, any}` policy](#approval-policies), and `area_lead` or roles for `plan_approved` (`[]` for none);
 - optionally shared Beads: a separate repository used as `team.beads_sync.remote`.
 
-It writes the `team:` block with `gin setup configure`, then runs `gin team init` to generate CODEOWNERS, the pull request template, the commit-msg hook, and with `--ci` a CI workflow that checks commit messages against the convention and, when the repository variable `GIN_WORKFLOW_INSTALL` holds an install command, runs `team codeowners --check` and (SDD layout) `specs lint`. Commit those on a branch. On the host, protect the base branch: require a pull request with an approval and code-owner review.
+It writes the `team:` block with `gin setup configure`, then runs `gin team init` to generate CODEOWNERS, the pull request template, the commit-msg hook, and with `--ci` a CI workflow that checks commit messages against the convention and, when the repository variable `GIN_WORKFLOW_INSTALL` holds an install command, runs `team codeowners --check` and (SDD layout) `specs lint`. `gin team init` also writes `.claude/settings.json` with `enabledPlugins` (`gin@gin-workflow-marketplace` set to `true`) and `extraKnownMarketplaces` (the `giangdhwhtbr/gin-workflow` GitHub source), merged into an existing file, so that Claude Code offers the plugin to every member of the repository. It skips a file that is not a JSON object, and a file where `gin@gin-workflow-marketplace` is `false` unless you pass `--force`; it writes nothing when `harness` in the configuration names a harness other than `claude`. Commit those on a branch. On the host, protect the base branch: require a pull request with an approval and code-owner review.
 
 ```yaml
 team:
@@ -77,9 +77,61 @@ When a holder is absent, the user decides for `requirement_confirmed` and `plan_
 
 ## Join it (member)
 
-Install the [prerequisites](../getting-started.md#prerequisites) first, and do not run `/gin:setup`: the lead has already configured the repository.
+Do not run `/gin:setup`: the lead has already configured the repository. Two steps take a member from a bare machine to a working checkout.
 
-Run `/team-setup` as a member: `gin team whoami` must find your `git config user.email`; `gin team hooks` installs the commit-msg hook; log in with `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, or `aws configure` or `aws sso login`, as your host needs; with shared Beads, `bd init --remote <remote>`. `gin setup doctor` reports anything still missing.
+1. Run the bootstrap script. It installs what is missing: Python, Git, `bd` 1.3.4 or later, the host CLI (`gh`, `glab`, or `aws`), Claude Code, and the `gin` plugin at project scope. It lists what it will install and asks first, leaves a tool that is already present alone, and ends with the steps only a person can do. `<tag>` is the release tag, for example `v3.7.0`.
+
+   - Windows, in PowerShell 5.1 or 7 (uses `winget`):
+
+     ```powershell
+     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.ps1))) -Yes
+     ```
+
+   - WSL Ubuntu 24.04 or later, for a member who works inside WSL (uses `apt`):
+
+     ```bash
+     curl -fsSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.sh | bash -s -- --yes
+     ```
+
+   Both scripts take the same options: `-Repository <path>` or `--repository <path>` (the team repository; the current folder by default), `-Host` or `--host` (`github`, `gitlab`, `gitea`, or `codecommit`; read from `team.host` when the repository has one), `-Yes` or `--yes` (skip the question), and `-DryRun` or `--dry-run` (install nothing, only list). A member who runs Claude Code on Windows uses `gin-team.ps1`; a member who works inside WSL uses `gin-team.sh`. See the [Windows guide](windows.md#team-members).
+
+2. In Claude Code, run `/gin:team-setup`. It runs `gin team join`, which does the member steps in one call:
+
+   - checks that `gin team whoami` finds your `git config user.email` in `team.members`;
+   - when the team shares Beads and `.beads` does not exist, runs `bd init --remote <remote> --non-interactive --skip-agents`; when `.beads` exists without an `origin` remote it adds the team remote, and when its `origin` points elsewhere it changes nothing and says how to switch;
+   - installs the commit-msg hook (`gin team hooks`), including in each cloned child of a workspace;
+   - checks that the host CLI is signed in;
+   - runs `gin team sync` when the team shares Beads;
+   - reports any other failing check of `gin setup doctor`.
+
+   `gin team join` writes no tracked file and never logs you in. It prints `joined: <email> (<roles>); nothing left to do` and exits 0, or numbers the steps left for you (for example `gh auth login`) and exits 1; run it again after each. `--format json` prints `status` (`ready` or `steps_left`), `member`, `done`, and `steps`. `gin setup doctor` reports the same checks, including `bd_version` (`bd` must be 1.3.4 or later) and a probe that the Dolt remote of the shared Beads database answers.
+
+## Install for an organization
+
+An administrator can make Claude Code offer the plugin to every member without a `claude plugin` command. Put `extraKnownMarketplaces` and `enabledPlugins` in `managed-settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "gin-workflow-marketplace": {
+      "source": {"source": "github", "repo": "giangdhwhtbr/gin-workflow"}
+    }
+  },
+  "enabledPlugins": {
+    "gin@gin-workflow-marketplace": true
+  }
+}
+```
+
+Claude Code reads the file from the system directory of each operating system:
+
+| Operating system | Path |
+|---|---|
+| Windows | `C:\Program Files\ClaudeCode\managed-settings.json` |
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.json` |
+| Linux and WSL | `/etc/claude-code/managed-settings.json` |
+
+A member then runs no `claude plugin` command: the marketplace and the plugin are in place when Claude Code starts. This guide does not cover how to deploy the file. For the details, see [Pre-install and require plugins](https://code.claude.com/docs/en/plugins/org#pre-install-and-require-plugins); to cover one repository instead of every machine, see [Require plugins per repository](https://code.claude.com/docs/en/plugins/org#require-plugins-per-repository), which is what the `.claude/settings.json` of `gin team init` does.
 
 ## Raise the version pin (lead)
 
