@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,8 +30,9 @@ RESETS = datetime.fromtimestamp(1798601400, timezone.utc)
 
 # The fake reads its steps from FAKE_CLAUDE_PLAN: the n-th call takes the n-th step, the last one repeats. A step
 # prints the fixture it names, writes one stderr line, may start a sleeping child and sleep, and exits with `exit`.
+# With `term_file` it survives SIGTERM and writes that file when one arrives.
 FAKE_CLAUDE = """#!{python}
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 plan = json.load(open(os.environ["FAKE_CLAUDE_PLAN"]))
 record = os.environ["FAKE_CLAUDE_RECORD"]
 calls = sum(1 for _ in open(record)) if os.path.exists(record) else 0
@@ -42,6 +44,8 @@ if step.get("fixture"):
     sys.stdout.write(open(os.path.join(os.environ["FAKE_CLAUDE_FIXTURES"], step["fixture"])).read())
     sys.stdout.flush()
 sys.stderr.write("fake stderr\\n")
+if step.get("term_file"):
+    signal.signal(signal.SIGTERM, lambda *_: open(step["term_file"], "w").write("term"))
 if step.get("sleep"):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     open(step["child_pid_file"], "w").write(str(child.pid))
@@ -451,6 +455,19 @@ class Tick(unittest.TestCase):
         self.assertFalse(alive(child))
         self.assertFalse(alive(call["pid"]))
 
+    def test_a_tick_restores_the_signal_handlers(self):
+        numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        before = [signal.getsignal(number) for number in numbers]
+        self.tick(Queue((["a"], []), ([], ["a"])))
+        self.assertEqual([signal.getsignal(number) for number in numbers], before)
+
+    def test_a_tick_runs_its_step_outside_the_main_thread(self):
+        results: list = []
+        thread = threading.Thread(target=lambda: results.append(self.tick(Queue((["a"], []), ([], ["a"])))[0]))
+        thread.start()
+        thread.join(20)
+        self.assertEqual((results, len(self.fake.calls())), ([0], 1))
+
     def test_log_holds_command_stream_and_stderr(self):
         self.tick(Queue((["a"], []), ([], ["a"])))
         (log,) = self.logs()
@@ -547,6 +564,131 @@ class Tick(unittest.TestCase):
                             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
         subprocess.run(["git", "-C", str(self.root), "worktree", "add", "-q", str(worktree)], check=True)
         self.assertEqual(schedule_runner.runtime_dir(worktree), self.root.resolve() / ".agent-workflow/runtime/schedule")
+
+
+# A tick of its own process over a queue that holds `a`, so that a test can signal it. Arguments: this folder, the
+# repository, KILL_GRACE_SECONDS, a signal to raise as soon as `claude` has started (or 0), and one to ignore (or 0).
+TICK_PROCESS = """
+import signal, subprocess, sys
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+import test_schedule_runner as t
+
+root, grace, at_start, ignored = sys.argv[2], float(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+if ignored:
+    signal.signal(ignored, signal.SIG_IGN)
+
+
+class SignalledAtStart(subprocess.Popen):
+    def __init__(self, command, *args, **options):
+        super().__init__(command, *args, **options)
+        if at_start and command[0].endswith("claude"):
+            print(self.pid, flush=True)
+            signal.raise_signal(at_start)
+
+
+with t.Queue((["a"], [])).patched(), mock.patch.object(t.tasks, "backend", lambda root: "beads"), \\
+        mock.patch.object(t.schedule_runner, "KILL_GRACE_SECONDS", grace), \\
+        mock.patch.object(subprocess, "Popen", SignalledAtStart):
+    sys.exit(t.schedule_cli.main(["tick", "--repository", root]))
+"""
+
+
+def wait_for(condition, what: str, seconds: float = 10) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {what}")
+        time.sleep(0.02)
+
+
+def written(path: Path) -> bool:
+    return path.exists() and path.stat().st_size > 0
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX signals and process groups")
+class Interrupt(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def start(self, *, grace: float = 2, at_start: int = 0, ignored: int = 0,
+              **step) -> tuple[subprocess.Popen, Path, FakeClaude]:
+        """A tick process on a fresh repository whose step sleeps; `step` adds to the fake's step."""
+        directory = Path(tempfile.mkdtemp(dir=self.directory))
+        root = init_repo(directory / "repo")
+        fake = FakeClaude(directory)
+        fake.script({"sleep": 30, "child_pid_file": str(directory / "child.pid"), **step})
+        tick = subprocess.Popen(
+            [sys.executable, "-c", TICK_PROCESS, str(Path(__file__).parent), str(root), str(grace), str(int(at_start)),
+             str(int(ignored))],
+            env={**os.environ, **fake.env()}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(self.kill, tick, fake)
+        return tick, root, fake
+
+    def kill(self, tick: subprocess.Popen, fake: FakeClaude) -> None:
+        tick.kill()
+        tick.communicate()
+        for call in fake.calls():
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(call["pgid"], signal.SIGKILL)
+
+    def step_pids(self, fake: FakeClaude) -> tuple[int, int]:
+        """The step and its child, once both run."""
+        child = fake.record.parent / "child.pid"
+        wait_for(lambda: written(child), "the step to start")
+        return fake.calls()[0]["pid"], int(child.read_text(encoding="utf-8"))
+
+    def assert_stopped(self, root: Path, *pids: int) -> None:
+        self.assertFalse(schedule_runner.is_running(root))
+        for pid in pids:
+            wait_for(lambda: not alive(pid), f"process {pid} to end", 2)
+        self.assertFalse((root / ".agent-workflow/runtime/schedule/state.json").exists())
+
+    def test_a_signal_stops_the_step_and_records_nothing(self):
+        for number, status in ((signal.SIGINT, -signal.SIGINT), (signal.SIGTERM, 128 + signal.SIGTERM),
+                               (signal.SIGHUP, 128 + signal.SIGHUP)):
+            with self.subTest(number.name):
+                tick, root, fake = self.start()
+                pids = self.step_pids(fake)
+                tick.send_signal(number)
+                self.assertEqual(tick.wait(10), status)
+                self.assert_stopped(root, *pids)
+
+    def test_a_signal_as_the_step_starts_stops_it(self):
+        for number, status in ((signal.SIGINT, -signal.SIGINT), (signal.SIGTERM, 128 + signal.SIGTERM)):
+            with self.subTest(number.name):
+                tick, root, _ = self.start(at_start=number)
+                out, _ = tick.communicate(timeout=10)
+                self.assertEqual(tick.returncode, status)
+                self.assert_stopped(root, int(out))
+
+    def test_the_lock_is_held_while_the_step_ends_and_a_second_signal_does_not_orphan_it(self):
+        for first, second, status in ((signal.SIGINT, signal.SIGINT, -signal.SIGINT),
+                                      (signal.SIGTERM, signal.SIGINT, 128 + signal.SIGTERM),
+                                      (signal.SIGHUP, signal.SIGTERM, 128 + signal.SIGHUP)):
+            with self.subTest(f"{first.name} {second.name}"):
+                term = Path(tempfile.mkdtemp(dir=self.directory)) / "term"
+                tick, root, fake = self.start(grace=1, term_file=str(term))
+                pids = self.step_pids(fake)
+                tick.send_signal(first)
+                wait_for(lambda: written(term), "the step to get SIGTERM")
+                self.assertTrue(alive(pids[0]))
+                self.assertTrue(schedule_runner.is_running(root))
+                tick.send_signal(second)
+                self.assertEqual(tick.wait(10), status)
+                self.assert_stopped(root, *pids)
+
+    def test_an_ignored_signal_stays_ignored(self):
+        tick, root, fake = self.start(ignored=signal.SIGHUP, sleep=1)
+        self.step_pids(fake)
+        tick.send_signal(signal.SIGHUP)
+        self.assertEqual(tick.wait(10), 0)
+        self.assertTrue((root / ".agent-workflow/runtime/schedule/state.json").exists())
 
 
 def alive(pid: int) -> bool:

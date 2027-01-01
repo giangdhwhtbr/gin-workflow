@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 from typing import Any, Iterable, Mapping
 
@@ -283,8 +284,53 @@ def _step_env() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name not in _DROPPED_ENV}
 
 
+class _Interrupts:
+    """SIGINT, SIGTERM, and SIGHUP while a step runs. One that arrives is held until `allow`, and from then on is raised
+    at once: KeyboardInterrupt for SIGINT, else SystemExit(128 + number). The first raise, and `hold`, hold every later
+    one, so that the step can be stopped without a break. One still held at the end is raised there. Nothing is
+    installed outside the main thread or over an ignored signal."""
+
+    def __init__(self) -> None:
+        self.number: int | None = None
+        self.allowed = False
+        self.previous: dict[int, Any] = {}
+
+    def __enter__(self) -> _Interrupts:
+        if threading.current_thread() is threading.main_thread():
+            for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # Windows has no SIGHUP
+                number = getattr(signal, name, None)
+                if number is not None and signal.getsignal(number) not in (signal.SIG_IGN, None):
+                    self.previous[number] = signal.signal(number, self._receive)
+        return self
+
+    def __exit__(self, kind, error, trace) -> None:
+        self.hold()
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+        if kind is None and self.number is not None:
+            self._raise()
+
+    def allow(self) -> None:
+        self.allowed = True
+        if self.number is not None:
+            self._raise()
+
+    def hold(self) -> None:
+        self.allowed = False
+
+    def _receive(self, number: int, frame: Any) -> None:
+        if self.number is None:
+            self.number = number
+        if self.allowed:
+            self._raise()
+
+    def _raise(self) -> None:
+        self.hold()
+        raise KeyboardInterrupt if self.number == signal.SIGINT else SystemExit(128 + self.number)
+
+
 def _stop(process: subprocess.Popen) -> None:
-    """End a step past its timeout: its whole process group on POSIX, SIGTERM and then SIGKILL."""
+    """End a step that may not go on: its whole process group on POSIX, SIGTERM and then SIGKILL."""
     if os.name == "nt":
         process.kill()
         process.wait()
@@ -314,19 +360,28 @@ def _run_step(main: Path, claude: str, permissions: str, item: str, prompt: str,
         out.flush()
         header = out.tell()
         exit_code: int | None = None
-        try:
-            process = subprocess.Popen(command, cwd=main, stdin=subprocess.DEVNULL, stdout=out,
-                                       stderr=err, env=_step_env(), start_new_session=os.name != "nt")
-        except (OSError, subprocess.SubprocessError, ValueError) as error:
-            detail = f"crash: {type(error).__name__}"
-        else:
+        # a signal during Popen is held: raised there, it would leave a started step that nothing can stop
+        with _Interrupts() as interrupts:
             try:
-                exit_code = process.wait(timeout=STEP_TIMEOUT_SECONDS)
-                detail = f"exit {exit_code}"
-            except subprocess.TimeoutExpired:
-                _stop(process)
-                exit_code = process.returncode
-                detail = "timeout"
+                process = subprocess.Popen(command, cwd=main, stdin=subprocess.DEVNULL, stdout=out,
+                                           stderr=err, env=_step_env(), start_new_session=os.name != "nt")
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                detail = f"crash: {type(error).__name__}"
+            else:
+                try:
+                    try:
+                        interrupts.allow()
+                        exit_code = process.wait(timeout=STEP_TIMEOUT_SECONDS)
+                        detail = f"exit {exit_code}"
+                    except subprocess.TimeoutExpired:
+                        interrupts.hold()
+                        _stop(process)
+                        exit_code = process.returncode
+                        detail = "timeout"
+                except BaseException:
+                    interrupts.hold()
+                    _stop(process)
+                    raise
         ended = _now()
         out.seek(header)
         stream = out.read()
