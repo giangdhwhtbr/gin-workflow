@@ -228,10 +228,20 @@ execution_strategy:
 - **Merge strategy**: sequential
 
 ## Validation
-- [ ] `python3 -m pytest -n auto` passes.
-- [ ] `gin docs check` passes.
-- [ ] Track 1: the spike record answers questions 1 to 4 with the Claude Code version.
-- [ ] Track 4: each manual check has its result and output in `.planning/knowledge/schedule-runner.md`.
+- [ ] `python3 -m pytest -n auto` passes. Not run on the merged branch; 180 tests of the schedule, locking, docs, token budget, and sweep files passed at `80ba3c04`.
+- [x] `gin docs check` passes. `gin docs check docs/reference/cli.md` printed `ok` at `80ba3c04`.
+- [x] Track 1: the spike record answers questions 1 to 4 with the Claude Code version.
+- [x] Track 4: each manual check has its result and output in `.planning/knowledge/schedule-runner.md`.
+  - US-1, each item ends finished or blocked as it really ended: failed (`gin-workflow-schedule-runner.5`).
+  - US-1, a tick removes a finished item: failed (`gin-workflow-schedule-runner.5`).
+  - US-1, the main checkout stays on `master`: passed.
+  - A timer tick with an empty queue starts no step: passed.
+  - US-3, the timer is listed and `--remove` leaves no unit: passed.
+  - US-4, one log per step: passed.
+  - US-4, a tick during a step prints `skipped`: passed with a test process holding the lock; not seen during a real step.
+  - US-5, `gin schedule status` and no step waiting on a prompt: passed.
+  - US-2: not run, because no usage limit was reached.
+  - Outside the checks: an interrupted tick leaves its step running (`gin-workflow-schedule-runner.6`).
 
 ## Notes
 - The user may override `Model:` and `Effort:` before plan approval.

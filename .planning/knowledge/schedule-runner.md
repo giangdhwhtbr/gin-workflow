@@ -84,3 +84,47 @@ Needed with `--permissions allowlist` (`--permission-mode dontAsk`); not needed 
 The session sets `CLAUDECODE` and these `CLAUDE_CODE_*` variables: `CLAUDE_CODE_PERSONS_COREDUMP_FILTER`, `ENTRYPOINT`, `MESSAGING_SOCKET`, `MESSAGING_TOKEN`, `BRIDGE_SESSION_ID`, `EXECPATH`, `SESSION_ID`, `CHILD_SESSION`, `SESSION_ATTENDED`, `STARTER_READS_FOLDER_SETTINGS`, `CHILD_NOTES_DIR`.
 
 All children ran with only `CLAUDECODE` removed and every other variable inherited, and all behaved as a fresh headless session: the child's own `CLAUDE_CODE_SESSION_ID` differed from the parent's (`b9d8fa83-...` against `d0858c31-...`), and the child set `CLAUDE_CODE_CHILD_SESSION=1` and `CLAUDE_CODE_SESSION_ATTENDED=0` itself. No other variable was seen to change the child, so Track 2 removes `CLAUDECODE` only. `CLAUDE_CODE_MESSAGING_SOCKET`, `MESSAGING_TOKEN`, and `BRIDGE_SESSION_ID` belong to the parent's session; a timer-started tick does not have them anyway, so removing them as well is harmless and keeps a tick started from a session equal to one started by the timer.
+
+## Manual run
+
+The timer ran one epic with no prompt and left the main checkout on `master`, but the tick recorded that finished epic as `blocked` (`gin-workflow-schedule-runner.5`). The standalone bead was run by a `gin schedule tick` typed by hand, not by the timer. No usage limit was reached, so US-2 was not run.
+
+The run took place on 2027-01-01, and all times below are UTC. `gin` was built from `feat/scheduled-runs-without-an-open` at `80ba3c04`, with `master` merged in, and `claude` was 2.1.358. `gin schedule install` wrote the timer files at 10:17. The queue held two throwaway items, neither to be merged:
+- `gin-workflow-bamk`: an epic with two serial tracks, on `feat/schedule-runner-smoke`.
+- `gin-workflow-h00s`: a standalone bead, on `feat/gin-workflow-h00s`.
+
+The run does not show that every session on the machine was closed. systemd started the first tick at 10:19:15. The maintainer's session in this repository had no transcript entry between its close and 10:24:57, and its new process started at 10:24:42. One other `claude` process in tmux, started on 2026-12-03, existed throughout. Transcripts of two other projects were written at 10:20:26 and 10:21:13.
+
+| Check | Result | Output it rests on |
+|---|---|---|
+| US-1: each item ends finished or blocked, as it really ended | failed: `gin-workflow-schedule-runner.5` | The journal of the 10:19:15 tick reads `step gin-workflow-bamk: blocked (log .../20270101T101918Z-gin-workflow-bamk.log)`. `gin-workflow-bamk.1` (`20343286`) and `gin-workflow-bamk.2` (`4f9f0392`) are closed, and the step's final text says `implementation_complete`. `gin-workflow-h00s` closed at 10:22:42 with `c962e1c8`. |
+| US-1: a tick removes a finished item and prints `removed <id>` | failed: `gin-workflow-schedule-runner.5` | Each step removed its own item with `gin schedule remove <id>`. No tick printed `removed`. |
+| US-1: the main checkout stays on `master` | passed | `git branch --show-current` printed `master` after the run. The main checkout's `HEAD` reflog has no entry after 06:49:11. |
+| A timer tick with an empty queue starts no step | passed | The 10:36:15 tick printed `idle: nothing to run`, and `logs/` gained no file. |
+| US-3: `systemctl --user list-timers` lists the timer | passed | It listed `gin-schedule-gin-workflow-a75b4f32.timer` with `NEXT` 10:36:03 and `LAST` 10:19:15. The second timer tick started at 10:36:15. |
+| US-3: `--remove` leaves no unit | passed | `gin schedule install --remove` printed `removed gin-schedule-gin-workflow-a75b4f32.timer` and exited 0. Afterwards `~/.config/systemd/user`, `list-timers`, and `list-unit-files` held no `gin-schedule*` entry, and `gin schedule status` said `timer: none`. |
+| US-4: one log per step | passed | Two steps left two logs, `20270101T101918Z-gin-workflow-bamk.log` and `20270101T102144Z-gin-workflow-h00s.log`. The second log has no `# stderr` line. |
+| US-4: a tick during a step prints `skipped` | passed with a test process holding the lock; not seen during a real step | After the run, a separate process held `run.lock`. `gin schedule status` said `running: yes`. `gin schedule tick` printed `skipped: a run is in progress`, exited 0 in 0.25 s, and wrote no log. |
+| US-5: `gin schedule status` shows the timer, the lock, and the last step with its log | passed | See the JSON below, taken at 10:25:16. Its `outcome` is the wrong value of `gin-workflow-schedule-runner.5`. |
+| US-5: no step waited on a prompt | passed | Both step commands hold `--permission-mode auto --permission-prompts none`. Every `result` line has `permission_denials` `[]`. The `bamk` step took 104 s, and the `result` line of `h00s` has `duration_ms` 62222. |
+| US-2: the run continues after a usage-limit reset | not run | No usage limit was reached, and every `rate_limit_event` has `status` `allowed`. Whether the process exits at a limit (Question 2) is still open. |
+
+Output of `gin schedule status --format json`, with the log directory shortened to `...`:
+
+```json
+{"timer": {"unit": "gin-schedule-gin-workflow-a75b4f32.timer", "every_minutes": 15}, "running": false, "resets_at": null, "resets_source": null, "last_step": {"item": "gin-workflow-bamk", "started": "2027-01-01T10:19:18Z", "ended": "2027-01-01T10:21:02Z", "exit_code": 0, "outcome": "blocked", "detail": "exit 0", "log": ".../20270101T101918Z-gin-workflow-bamk.log"}}
+```
+
+### Cause of the wrong outcome
+
+The step removes its finished item before the tick reads the queue again. Step 8 of `skills/execute/scheduled.md` tells the step to run `gin schedule remove <id>`. The tick then finds the item in neither `order` nor `finished`, and records `blocked`. The same removal is why no tick printed `removed <id>`.
+
+### The hand-typed ticks
+
+Two ticks ran one step each, one started by the timer and one typed by hand. The timer tick ended at 10:21:03. The output file of the hand-typed command was created at 10:21:43, and the `h00s` log is `20270101T102144Z-gin-workflow-h00s.log`. A second hand-typed tick at 10:23:01 printed `idle: nothing to run`. Neither met a held lock.
+
+### Findings outside the checks
+
+The tick that ran `gin-workflow-h00s` did not complete (`gin-workflow-schedule-runner.6`). Its log has no `# stderr` line, and `last_step` in `state.json` still names `gin-workflow-bamk`. An interrupt with Ctrl-C would explain this; that is an inference, which the maintainer has not confirmed.
+
+A separate reproduction with a fake `claude` shows the effect of an interrupt. `SIGINT` made the tick exit with `KeyboardInterrupt`. The step stayed alive while `is_running` was `False`, and then finished on its own.
