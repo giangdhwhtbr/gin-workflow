@@ -191,10 +191,20 @@ def tick(root: Path, permissions: str = "auto") -> int:
 
 
 def _show(root: Path, stepped: str | None = None) -> tuple[schedule.Snapshot, schedule.Show]:
-    # the reads of `gin schedule show`: detail only for the queued epics, and for the item a step just ran
-    shot = schedule_cli.snapshot(root, lambda row: row["id"] == stepped
+    # the reads of `gin schedule show`: detail only for the queued epics, and for the epic a step just ran
+    shot = schedule_cli.snapshot(root, lambda row: (row["id"] == stepped and schedule._is_epic(row))
                                  or schedule_cli._needs_detail(SimpleNamespace(command="show"), row))
     return shot, schedule.show(shot)
+
+
+def _is_finished(shot: schedule.Snapshot, bead: str) -> bool:
+    """`schedule.is_finished`, except that after a failed track read an open child means unfinished."""
+    selection = shot.selections.get(bead)
+    if selection and selection.lane_problem and any(
+            row.get("parent") == bead and row.get("status") != "closed" and "prep" not in schedule._labels(row)
+            for row in shot.beads.values()):
+        return False
+    return schedule.is_finished(shot, bead)
 
 
 def _locked_tick(root: Path, permissions: str) -> int:
@@ -234,7 +244,7 @@ def _locked_tick(root: Path, permissions: str) -> int:
     if item.id not in {entry.id for entry in shown.order}:
         # the step removes a finished item from the queue itself, so `shown.finished` no longer has it
         blocked = schedule.BLOCKED in schedule._labels(shot.beads.get(item.id, {}))
-        outcome = "finished" if not blocked and schedule.is_finished(shot, item.id) else "blocked"
+        outcome = "finished" if not blocked and _is_finished(shot, item.id) else "blocked"
     else:
         outcome = "usage_limit" if step.stream.usage_limit else "failed"
     if step.stream.usage_limit:

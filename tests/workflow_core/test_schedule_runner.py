@@ -82,6 +82,7 @@ class Shot(NamedTuple):
     order: list
     finished: list
     beads: dict = {}
+    selections: dict = {}
 
 
 class Queue:
@@ -231,9 +232,11 @@ class Tick(unittest.TestCase):
         self.assertEqual(self.tick(queue)[:2], (0, "removed a\nremoved b\nidle: nothing to run\n"))
         self.assertEqual((queue.removed, self.fake.calls()), (["a", "b"], []))
 
-    def outcome_after_step(self, kind: str, *, status="open", labels=(), open_tracks=()) -> tuple[str, str, list]:
+    def outcome_after_step(self, kind: str, *, status="open", labels=(), open_tracks=(), lane_problem=None,
+                           children=()) -> tuple[str, str, list]:
         """One tick over real snapshots: `x` is queued before the step, and has `status` and `labels` after it. As in
-        `schedule_cli.snapshot`, an epic has gates and a selection only when it is open and `detailed` accepts it."""
+        `schedule_cli.snapshot`, an epic has gates and a selection only when it is open and `detailed` accepts it.
+        After the step the selection may carry `lane_problem`, and `x` has one child per status in `children`."""
         detail: list[bool] = []
 
         def snapshot(root, detailed):
@@ -244,9 +247,13 @@ class Tick(unittest.TestCase):
             gates, selections = {}, {}
             if kind == "epic" and row["status"] != "closed" and detail[-1]:
                 tracks = tuple(open_tracks) if after else ("t",)
+                problem = lane_problem if after else None
                 gates["x"] = schedule.Gates("wf-x", True, True, True)
-                selections["x"] = execute.Selection("wf-x", "x", tracks, tracks, (), None, None, None)
-            return schedule.Snapshot({"x": row}, gates, selections, {}, frozenset() if kind == "epic" else
+                selections["x"] = execute.Selection("wf-x", "x", tracks, tracks, (), None, None, problem)
+            beads = {"x": row}
+            for number, child in enumerate(children if after else ()):
+                beads[f"x.{number}"] = {"id": f"x.{number}", "parent": "x", "status": child, "labels": ["track:a"]}
+            return schedule.Snapshot(beads, gates, selections, {}, frozenset() if kind == "epic" else
                                      frozenset({"x"}), None)
 
         out = io.StringIO()
@@ -276,6 +283,19 @@ class Tick(unittest.TestCase):
         for kind, open_tracks in (("epic", ("t",)), ("task", ())):
             with self.subTest(kind):
                 self.assertEqual(self.outcome_after_step(kind, open_tracks=open_tracks)[0], "blocked")
+
+    def test_an_epic_whose_track_read_failed_with_an_open_track_is_blocked(self):
+        for child in ("open", "in_progress"):
+            with self.subTest(child):
+                outcome = self.outcome_after_step("epic", lane_problem="unreadable", children=("closed", child))[0]
+                self.assertEqual(outcome, "blocked")
+
+    def test_an_epic_with_a_selection_error_and_every_child_closed_is_finished(self):
+        outcome = self.outcome_after_step("epic", lane_problem="no lane left", children=("closed", "closed"))[0]
+        self.assertEqual(outcome, "finished")
+
+    def test_a_standalone_bead_that_left_the_queue_is_not_read_in_detail(self):
+        self.assertEqual(self.outcome_after_step("task")[2], [False, False])
 
     def test_one_step_per_tick_for_the_first_item(self):
         queue = Queue(([item("a", "wf-a"), "b"], []), (["b"], ["a"]), (["b"], ["a"]), ([], ["a", "b"]))
