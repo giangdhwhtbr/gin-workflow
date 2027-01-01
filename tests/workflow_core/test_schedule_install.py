@@ -7,7 +7,7 @@ import contextlib
 import getpass
 import io
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -78,13 +78,14 @@ class Names(unittest.TestCase):
         self.assertRegex(one, r"^gin-schedule-my-repo-[0-9a-f]{8}$")
 
     def test_percent_and_spaces_are_escaped(self):
-        text = schedule_install.service_text("/opt/my gin/gin", Path("/work/100%/my repo"), "auto", "/a%b:/c")
+        text = schedule_install.service_text("/opt/my gin/gin", PurePosixPath("/work/100%/my repo"), "auto", "/a%b:/c")
         self.assertIn('ExecStart="/opt/my gin/gin" schedule tick --repository "/work/100%%/my repo" '
                       "--permissions auto\n", text)
         self.assertIn('Environment="PATH=/a%%b:/c"\n', text)
         self.assertIn("WorkingDirectory=/work/100%%/my repo\n", text)
 
 
+@unittest.skipIf(sys.platform == "win32", "the fake systemctl and loginctl are POSIX scripts")
 class Install(Fixture):
     def test_install_writes_service_and_timer(self):
         code, out = self.install()
@@ -158,7 +159,7 @@ class Install(Fixture):
             self.install()
 
 
-class Manual(Fixture):
+class Manual(Fixture):  # also on Windows: no case needs a fake script to start
     def assert_nothing_written(self):
         self.assertEqual(list(self.home.rglob("*")), [])
 
