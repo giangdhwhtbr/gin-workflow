@@ -185,7 +185,7 @@ class OnBeads(unittest.TestCase):
         self.assertEqual([(item["epic"], item["group"], item["step"]) for item in found],
                          [(active, "active", "no_spec"), (first, "roadmap", "no_spec"),
                           (later, "roadmap", "no_spec"), (other, "other", "spec_questions"),
-                          (grouped, "other", "no_spec"), (childless, "other", "no_spec")])
+                          *((epic, "other", "no_spec") for epic in sorted((grouped, childless)))])
         self.assertEqual(found[0]["title"], "Active")
         self.assertNotIn(container_id, [item["epic"] for item in found])
         self.assertEqual(self.state(), before)

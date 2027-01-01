@@ -191,7 +191,7 @@ class TestBatch(ShipMergeCase):
 
     def test_evidence_is_covered_by_the_trial(self):
         count = self.tmp / "count.txt"
-        self.configure(f"verify:\n  run_at: push\n  checks:\n    test: 'echo run >> {count}'\n")
+        self.configure(f"verify:\n  run_at: push\n  checks:\n    test: 'echo run>> {count}'\n")
         code, payload = self.batch_json("merge", "wf", "wf2")
         self.assertEqual(0, code, payload)
         self.assertEqual("run\n", count.read_text())

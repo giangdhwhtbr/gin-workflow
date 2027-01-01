@@ -104,7 +104,7 @@ class _Writer:
     def screen(self, unit: Unit) -> str:
         src = None
         if unit.image is not None:
-            src = self.embed.src(os.path.relpath(unit.image, self.tree), self.tree, unit.id)
+            src = self.embed.src(Path(os.path.relpath(unit.image, self.tree)).as_posix(), self.tree, unit.id)
 
         def figure(lang: str) -> str:
             item = self.approved.get((unit.id, "annotation", lang))

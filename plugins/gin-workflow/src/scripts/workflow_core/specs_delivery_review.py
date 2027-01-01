@@ -72,7 +72,7 @@ def _item(item: Item, unit: Unit | None, units: Mapping[str, Unit], languages: l
     if not problems:
         image = None
         if item.kind == "annotation" and unit is not None and unit.image is not None and tree is not None:
-            image = embed.src(os.path.relpath(unit.image, tree), tree, unit.id)
+            image = embed.src(Path(os.path.relpath(unit.image, tree)).as_posix(), tree, unit.id)
         parts.append(_preview(item, unit, image, dcfg, units))
     if found == "approved":
         parts.append(f'<p class="meta">Approved by {escape(item.approved_by or "?")} on '
