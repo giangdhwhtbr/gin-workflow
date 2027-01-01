@@ -236,6 +236,34 @@ class Tick(unittest.TestCase):
         self.assertEqual(self.tick(queue)[:2], (0, "removed a\nremoved b\nidle: nothing to run\n"))
         self.assertEqual((queue.removed, self.fake.calls()), (["a", "b"], []))
 
+    def tick_over_a_failed_read(self, *children: str) -> tuple[str, str, list]:
+        """One tick over a real snapshot: the track read of the queued epic `x` failed, and it has one child per
+        status in `children`."""
+        beads = {"x": {"id": "x", "title": "X", "issue_type": "epic", "status": "open", "labels": [schedule.QUEUED]}}
+        for number, child in enumerate(children):
+            beads[f"x.{number}"] = {"id": f"x.{number}", "parent": "x", "status": child, "labels": ["track:a"]}
+        selection = execute.Selection("wf-x", "x", (), (), (), None, None, "unreadable")
+        shot = schedule.Snapshot(beads, {"x": schedule.Gates("wf-x", True, True, True)}, {"x": selection}, {},
+                                 frozenset(), None)
+        updated: list[str] = []
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(schedule_cli, "snapshot", lambda *args: shot), \
+                mock.patch.object(schedule_cli, "_update", lambda root, bead, *flags: updated.append(bead)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(schedule_runner.tick(self.root), 0)
+        self.assertEqual(self.fake.calls(), [])
+        return out.getvalue(), err.getvalue(), updated
+
+    def test_a_queued_epic_whose_track_read_failed_with_an_open_track_stays_queued(self):
+        for child in ("open", "in_progress"):
+            with self.subTest(child):
+                self.assertEqual(self.tick_over_a_failed_read("closed", child),
+                                 ("idle: nothing to run\n", "warning: x stays queued: unreadable\n", []))
+
+    def test_a_queued_epic_with_a_selection_error_and_every_child_closed_is_removed(self):
+        self.assertEqual(self.tick_over_a_failed_read("closed", "closed"),
+                         ("removed x\nidle: nothing to run\n", "", ["x"]))
+
     def outcome_after_step(self, kind: str, *, status="open", labels=(), open_tracks=(), lane_problem=None,
                            children=()) -> tuple[str, str, list]:
         """One tick over real snapshots: `x` is queued before the step, and has `status` and `labels` after it. As in

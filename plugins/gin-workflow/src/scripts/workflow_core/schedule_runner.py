@@ -217,8 +217,14 @@ def _locked_tick(root: Path, permissions: str) -> int:
             return 0
         state.update(resets_at=None, resets_source=None)
     shot, shown = _show(root)
-    if shown.finished:
-        schedule_cli._remove(root, shot, [item.id for item in shown.finished])
+    finished: list[str] = []
+    for item in shown.finished:
+        if _is_finished(shot, item.id):
+            finished.append(item.id)
+        else:
+            print(f"warning: {item.id} stays queued: {shot.selections[item.id].lane_problem}", file=sys.stderr)
+    if finished:
+        schedule_cli._remove(root, shot, finished)
     if not shown.order:
         if reset_passed:
             save_state(root, state)
