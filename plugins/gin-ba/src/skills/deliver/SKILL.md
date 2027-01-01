@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Build the customer delivery of a capability from the living specs: draft translations, screenshot annotations, links, and diagrams, let the BA approve them, then render the page and decks.
+description: 'Build the customer delivery of a capability from the living specs: draft translations, screenshot annotations, links, and diagrams, let the BA approve them, then render the page and decks.'
 ---
 
 # Deliver
