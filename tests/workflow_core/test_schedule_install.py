@@ -111,11 +111,6 @@ class Install(Fixture):
         self.assertIn("OnUnitInactiveSec=30min\n", timer)
         self.assertEqual(schedule_install.installed_timer(self.checkout)["every_minutes"], 30)
 
-    def test_every_below_5_is_a_usage_error(self):
-        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
-            schedule_cli.main(["install", "--every", "4", "--repository", str(self.checkout)])
-        self.assertEqual(raised.exception.code, 2)
-
     def test_second_install_replaces_the_units(self):
         self.install(every=15)
         self.install(every=45, permissions="allowlist")
@@ -151,6 +146,13 @@ class Install(Fixture):
         self.linger.write_text("yes\n")
         _, out = self.install()
         self.assertNotIn("note:", out)
+
+
+class Errors(Fixture):  # also on Windows: no case needs a fake script to start
+    def test_every_below_5_is_a_usage_error(self):
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+            schedule_cli.main(["install", "--every", "4", "--repository", str(self.checkout)])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_gin_missing_is_an_error(self):
         (self.bin / "gin").unlink()
