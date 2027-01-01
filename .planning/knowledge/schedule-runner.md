@@ -128,3 +128,11 @@ Two ticks ran one step each, one started by the timer and one typed by hand. The
 The tick that ran `gin-workflow-h00s` did not complete (`gin-workflow-schedule-runner.6`). Its log has no `# stderr` line, and `last_step` in `state.json` still names `gin-workflow-bamk`. An interrupt with Ctrl-C would explain this; that is an inference, which the maintainer has not confirmed.
 
 A separate reproduction with a fake `claude` shows the effect of an interrupt. `SIGINT` made the tick exit with `KeyboardInterrupt`. The step stayed alive while `is_running` was `False`, and then finished on its own.
+
+### Fixes before ship
+
+Both bugs were fixed on `feat/scheduled-runs-without-an-open` after the manual run, and the timer run was not repeated.
+- `gin-workflow-schedule-runner.5` (`3febab9b`, `b952130b`): an item that its own step removed from the queue is recorded as `finished`. A tick still prints no `removed <id>` for it.
+- `gin-workflow-schedule-runner.6` (`8c63495b`): SIGINT, SIGTERM, or SIGHUP to the tick stops the step's process group before the lock is freed.
+
+`gin-workflow-sf5s` is open: `gin schedule show` lists an unfinished epic as `finished` when its track read fails, and a tick then removes it.
