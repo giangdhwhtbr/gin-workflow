@@ -78,12 +78,32 @@ The installer adds `%USERPROFILE%\.local\bin` to your user `PATH` once. Open a n
 
 The installer also removes PowerShell's built-in `gin` alias, which runs `Get-ComputerInfo`, so that `gin` reaches the launcher. It appends a marked block to `profile.ps1` in `Documents\PowerShell` and `Documents\WindowsPowerShell`. `-NoModifyPath` leaves the profiles unchanged too, and `-Uninstall` removes the block. Where the profile does not run, type `gin.cmd` instead ([details](../reference/troubleshooting.md#gin-runs-get-computerinfo-in-powershell)).
 
+## Team members
+
+A member of a team repository does not need the steps above. Run the bootstrap script for where Claude Code runs, then `/gin:team-setup` in Claude Code; the [team guide](team.md#join-it-member) lists what it installs. `<tag>` is the release tag, for example `v3.7.0`.
+
+- Claude Code on Windows: `gin-team.ps1`, in Windows PowerShell 5.1 or PowerShell 7. It installs missing tools with `winget`.
+
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.ps1))) -Yes
+  ```
+
+  Add `-Repository <path>`, `-Host <github|gitlab|gitea|codecommit>`, or `-DryRun` as needed.
+
+- Claude Code inside WSL Ubuntu 24.04 or later: `gin-team.sh`. It installs missing tools with `apt`.
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.sh | bash -s -- --yes
+  ```
+
+  Add `--repository <path>`, `--host <github|gitlab|gitea|codecommit>`, or `--dry-run` as needed.
+
 ## Task tracking
 
 gin-workflow supports two task tracking backends:
 
 1. Markdown, the default. It needs no extra tools and stores tasks and epics as `.planning/tasks/*.md`. `/gin:setup` asks which backend to use and proposes Markdown by default.
-2. Beads (`bd`). Install the `bd` and `dolt` binaries for Windows and put them on `PATH`.
+2. Beads (`bd`). Outside a team, install the `bd` and `dolt` binaries for Windows and put them on `PATH` by hand. A team member runs the [bootstrap script](#team-members) instead.
 
 The `beads-migration` skill moves `.beads` to `~/gin-beads/<name>` and links it back with a symlink, which is how the gin-workflow repository keeps its database. On Windows, use a junction instead, `cmd /c mklink /J .beads %USERPROFILE%\gin-beads\<name>`, or a plain copy of the directory.
 

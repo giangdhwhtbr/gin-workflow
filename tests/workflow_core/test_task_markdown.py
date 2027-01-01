@@ -109,6 +109,17 @@ class TaskMarkdownTests(unittest.TestCase):
         self.assertEqual("open", self.q("show", a)[0]["status"])
         self.assertEqual({a, b}, {r["id"] for r in self.q("list", "--status", "open,in_progress", "--parent", epic)})
 
+    def test_ready_parent_keeps_only_that_parents_children(self):
+        epic = self.q("create", "--type", "epic", "E")["id"]
+        track = self.q("create", "A", "--parent", epic)["id"]
+        blocked = self.q("create", "B", "--parent", epic)["id"]
+        self.q("dep", "add", blocked, track)
+        other = self.q("create", "--type", "epic", "Other")["id"]
+        self.q("create", "C", "--parent", other)
+        code, out, err = self.run_task("ready", "--parent", epic, "--json")
+        self.assertEqual((0, ""), (code, err))
+        self.assertEqual([track], [r["id"] for r in json.loads(out)])
+
     def test_update_fields_and_notes(self):
         task = self.q("create", "T", "--notes", "first")["id"]
         self.q("update", task, "--status", "in_progress", "--title", "T2", "--append-notes", "second")

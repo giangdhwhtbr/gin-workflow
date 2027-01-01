@@ -131,6 +131,7 @@ Paths whose changes need no local test run: repository-relative files or directo
 | `layout` | `legacy` | `sdd` turns on living specs |
 | `specs`, `changes`, `adr`, `codebase` | `docs/specs`, `docs/changes`, `docs/adr`, `docs/codebase` | SDD folders |
 | `explain` | `.agent-workflow/runtime/explain` | folder for `specs explain` pages: `<explain>/<name>/<name>.html`, and `<explain>/legacy/<app>/<cap>/<cap>.html` with `--legacy` |
+| `delivery` | `docs/delivery` | folder of the reviewed items and release manifests of `specs delivery` |
 | `spec_review` | `chat` | SDD spec review: `chat` or `pr` |
 | `test_globs` | `**/test_*.py`, `**/*_test.py`, `**/*.test.*`, `**/*.spec.*`, `tests/**`, `__tests__/**` | globs that identify test files for `specs trace` |
 
@@ -194,6 +195,22 @@ Present when the repository is the parent of several repositories ([guide](../gu
 ### `qa`
 
 Used by the `gin-qa` add-on: `dir` (default `qa`, a path inside the repository), `cases` (default `qa/cases`), `guidelines` (default `qa/guidelines.md`), `e2e` (default `qa/e2e`). `dir` is the QA home of a single repository and is ignored when the workspace has a `shape: qa` child, which is the QA home instead; it needs gin-workflow 3.1 or later. The defaults of the other keys are under the QA home, and an explicit value is relative to the repository that holds it. Without a `shape: qa` child, an `e2e` inside a workspace child follows the worktree of that child you run from. See [the QA home](../guides/qa.md#the-qa-home).
+
+### `delivery`
+
+Used by [`gin specs delivery`](cli.md#gin-specs), the customer build of the living specs. Every key is optional; a project without the section builds in English with the defaults below. Older versions of gin-workflow reject the section and `artifacts.delivery`, so update gin-workflow for every member before adding them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `languages` | `[en]` | language codes such as `vi` or `pt-BR`, unique, at least one; the first is the source language |
+| `exclude` | `[]` | unit id globs left out, such as `billing/*` or `auth/2026-05-11/*` |
+| `open_changes` | `true` | list a requirement an open change adds, as `proposed` |
+| `requirement_types` | `[functional, non-functional, business-rule]` | the requirement types kept |
+| `drop_sections` | `[Open questions]` | `##` and `###` headings whose sections are removed from the unit text, up to the next heading of the same or a higher level |
+| `strip` | ``[`[^`\s]+:\d+`]`` | regular expressions removed from the text a customer sees; the default removes a backticked code citation `path:line` |
+| `leak_patterns` | `[]` | regular expressions a leak check reports, besides the built-in ones |
+
+`strip` and `leak_patterns` replace their defaults: to strip HTML comments as well as code citations, list both expressions. The source hash of a unit is taken after `drop_sections` and before `strip`.
 
 ### `attachments`
 

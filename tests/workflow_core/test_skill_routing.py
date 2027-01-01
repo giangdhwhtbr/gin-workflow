@@ -452,7 +452,7 @@ class SkillRoutingTests(unittest.TestCase):
         allowed = next(l for l in lines if "may touch only" in l)
         self.assertIn(".planning/knowledge/", allowed)
         reconcile = next(i for i, l in enumerate(lines) if "reconcile knowledge per `learn`" in l)
-        present = next(i for i, l in enumerate(lines) if l.startswith("4. Present"))
+        present = next(i for i, l in enumerate(lines) if l.startswith("4. "))
         self.assertLess(reconcile, present)
 
     def test_workspace_skills_use_child_aware_commands(self):
@@ -507,6 +507,68 @@ def line_with(text: str, *needles: str) -> str:
     return next((line for line in text.splitlines() if all(n in line for n in needles)), "")
 
 
+class BatchDiscussTests(unittest.TestCase):
+    def test_batch_discuss_calls_prepare_workflow_and_close_in_order(self):
+        text = read("skills/batch-discuss/SKILL.md")
+        names = ("gin batch prepare --stage spec --suggest", "gin batch prepare --stage spec <ids>", "gin:batch-draft",
+                 "gin batch close --stage spec --results")
+        at = [text.index(n) for n in names]
+        self.assertEqual(at, sorted(at))
+        self.assertIn("gin batch close --stage spec --epics", text)
+        self.assertIn("`in-session.md`", text)
+        self.assertNotIn("](in-session.md)", text)
+
+    def test_batch_discuss_records_from_the_worktree(self):
+        line = line_with(read("skills/batch-discuss/SKILL.md"), "gin record requirement-confirmed")
+        self.assertIn("--repository <worktree>", line)
+        self.assertIn("--workflow-id <epic>", line)
+
+    def test_batch_discuss_next_lines(self):
+        text = read("skills/batch-discuss/SKILL.md")
+        self.assertIn("Next: /clear, then /gin:batch-discuss", text)
+        self.assertIn("else `Next: /clear, then /gin:batch-plan`", text)
+
+    def test_discuss_and_plan_leave_out_batch_tags(self):
+        for rel in ("skills/discuss/SKILL.md", "skills/plan/SKILL.md"):
+            text = read(rel)
+            for needle in ("[gin batch]", "[gin correction]", "spec-*"):
+                with self.subTest(file=rel, needle=needle):
+                    self.assertIn(needle, text)
+
+    def test_discuss_resumes_from_a_draft(self):
+        line = line_with(read("skills/discuss/SKILL.md"), ".planning/worktrees/<id>")
+        self.assertIn("[gin answer] spec-*", line)
+        self.assertIn("plan", line_with(read("skills/plan/SKILL.md"), ".planning/worktrees/<id>"))
+
+
+class BatchPlanTests(unittest.TestCase):
+    def test_batch_plan_records_then_orchestrates_from_the_worktree(self):
+        text = read("skills/batch-plan/SKILL.md")
+        names = ("gin batch prepare --stage plan --suggest", "gin batch prepare --stage plan <ids>", "gin:batch-draft",
+                 "gin batch close --stage plan --results", "gin task update", "gin record plan-approved",
+                 "gin orchestrate --plan")
+        at = [text.index(n) for n in names]
+        self.assertEqual(at, sorted(at))
+        for needle in ("gin record plan-approved", "gin orchestrate --plan"):
+            with self.subTest(needle=needle):
+                line = line_with(text, needle)
+                self.assertIn("--repository <worktree>", line)
+                self.assertIn("--workflow-id <epic>", line)
+        self.assertIn("--no-worktrees", text)
+
+    def test_batch_plan_next_lines(self):
+        text = read("skills/batch-plan/SKILL.md")
+        self.assertIn("Next: /clear, then /gin:batch-plan", text)
+        self.assertIn("else `Next: /clear, then /gin:schedule`", text)
+
+    def test_batch_plan_names_the_shared_fallback(self):
+        text = read("skills/batch-plan/SKILL.md")
+        self.assertIn("`in-session.md`", text)
+        self.assertIn("batch-discuss", line_with(text, "`in-session.md`"))
+        self.assertNotIn("](in-session.md)", text)
+        self.assertNotRegex(text, r"\]\([^)]*\.md\)")
+
+
 class ScheduledRunTests(unittest.TestCase):
     def test_scheduled_flag_routes_to_the_scheduled_page(self):
         self.assertIn("--scheduled", line_with(read("templates/stage/execute.native.md"), "scheduled.md"))
@@ -517,6 +579,10 @@ class ScheduledRunTests(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
         self.assertNotIn("ask the user", text.lower())
+
+    def test_scheduled_run_reuses_the_epic_worktree(self):
+        line = line_with(read("skills/execute/scheduled.md"), "gin worktree checkout")
+        self.assertIn(".planning/worktrees/<epic>", line)
 
     def test_schedule_skill_prints_the_goal_verbatim(self):
         text = read("skills/schedule/SKILL.md")
@@ -830,6 +896,10 @@ class LeanLifecycleSkillTests(unittest.TestCase):
         self.assertIn("--set verify.run_at=host", read("skills/setup/SKILL.md"))
         self.assertTrue(line_with(read("skills/setup/SKILL.md"), "**Host CI**", "CI on pull requests"))
         team_setup = read("skills/team-setup/SKILL.md")
+        member = team_setup.split("## Member: join", 1)[1]
+        self.assertIn("`gin team join`", member)
+        self.assertNotIn("gin team whoami", member)
+        self.assertNotIn("bd init", member)
         self.assertTrue(line_with(team_setup, "`host`", "`requirement_confirmed`", "`plan_approved`", "`ship`",
                                   "`roadmap`"))
         self.assertTrue(line_with(team_setup, "branch protection", "required status checks"))

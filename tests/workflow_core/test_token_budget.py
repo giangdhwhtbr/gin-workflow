@@ -186,6 +186,12 @@ class TestBudgetLimits(unittest.TestCase):
         self.assertNotIn(path, stage_chain(SRC, "execute"))
         self.assertLessEqual(len(path.read_text(encoding="utf-8")), 3_000)
 
+    def test_batch_in_session_loads_on_demand(self):
+        path = (SRC / "skills/batch-discuss/in-session.md").resolve()
+        for stage in ("batch-discuss", "batch-plan"):
+            self.assertNotIn(path, stage_chain(SRC, stage))
+        self.assertLessEqual(len(path.read_text(encoding="utf-8")), 3_000)
+
     def test_execute_names_qa_track_on_demand(self):
         qa_skill = (SRC / "skills/qa-track/SKILL.md").resolve()
         text = (SRC / "skills/execute/SKILL.md").read_text(encoding="utf-8")

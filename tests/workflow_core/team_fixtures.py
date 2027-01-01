@@ -89,6 +89,55 @@ sys.stderr.write(best.get("stderr", ""))
 sys.exit(best.get("exit", 0))
 """
 
+BD_FAKE = """#!{python}
+import json, subprocess, sys
+from pathlib import Path
+here = Path(sys.argv[0]).resolve().parent
+argv = sys.argv[1:]
+with open(here / "calls.log", "a", encoding="utf-8") as log:
+    log.write(json.dumps(["bd", *argv]) + "\\n")
+cfg = json.loads((here / "bd.json").read_text(encoding="utf-8"))
+store = Path.cwd() / ".beads"
+remotes_file = store / "remotes.json"
+
+
+def fail(message, code=1):
+    sys.stderr.write(message + "\\n")
+    sys.exit(code)
+
+
+def remotes():
+    return json.loads(remotes_file.read_text(encoding="utf-8")) if remotes_file.is_file() else []
+
+
+if argv == ["--version"]:
+    print("bd version " + cfg["version"] + " (fake)")
+elif argv[:1] == ["init"]:
+    if cfg.get("init_exit"):
+        fail(cfg.get("init_stderr", "init failed"), cfg["init_exit"])
+    (store / "hooks").mkdir(parents=True)
+    given = argv[argv.index("--remote") + 1] if "--remote" in argv else None
+    remotes_file.write_text(json.dumps([{{"name": "origin", "url": given}}] if given else []), encoding="utf-8")
+    subprocess.run(["git", "config", "core.hooksPath", ".beads/hooks"], check=True)
+elif argv[:3] == ["dolt", "remote", "list"]:
+    if not store.is_dir():
+        fail("no beads store")
+    found = remotes()
+    if "--json" in argv:
+        print(json.dumps([{{**item, "status": "ok"}} for item in found]))
+    else:
+        print("".join(item["name"] + " " + item["url"] + "\\n" for item in found) or "No remotes configured.")
+elif argv[:3] == ["dolt", "remote", "add"]:
+    remotes_file.write_text(json.dumps([*remotes(), {{"name": argv[3], "url": argv[4]}}]), encoding="utf-8")
+elif argv[:3] == ["dolt", "remote", "remove"]:
+    remotes_file.write_text(json.dumps([r for r in remotes() if r["name"] != argv[3]]), encoding="utf-8")
+elif argv[:2] in (["dolt", "pull"], ["dolt", "push"]):
+    if cfg.get("sync_exit"):
+        fail(cfg.get("sync_stderr", "sync failed"), cfg["sync_exit"])
+else:
+    fail("fake: no rule for " + " ".join(argv))
+"""
+
 
 @functools.lru_cache(maxsize=None)
 def beads_seed(prefix: str = "t") -> Path:
@@ -133,7 +182,7 @@ def write(root: Path, relative: str, text: str) -> Path:
     return path
 
 
-def fake_cli(bin_dir: Path, name: str, rules: list[dict]) -> Path:
+def fake_cli(bin_dir: Path, name: str, rules: list | dict, script: str = FAKE) -> Path:
     """An executable `name` on `bin_dir` answering by longest argv prefix; every call is logged to calls.log."""
     bin_dir = Path(bin_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -145,15 +194,22 @@ def fake_cli(bin_dir: Path, name: str, rules: list[dict]) -> Path:
         if not path.is_file():  # the same bytes for every name; the rules are in the .json
             archive = io.BytesIO()
             with zipfile.ZipFile(archive, "w") as bundle:
-                bundle.writestr("__main__.py", FAKE.format(python=sys.executable))
+                bundle.writestr("__main__.py", script.format(python=sys.executable))
             python = f'"{sys.executable}"' if " " in sys.executable else sys.executable
             launcher = Path(importlib.util.find_spec("pip").origin).parent / "_vendor/distlib/t64.exe"
             path.write_bytes(launcher.read_bytes() + f"#!{python}\n".encode() + archive.getvalue())
         return path
     path = bin_dir / name
-    path.write_text(FAKE.format(python=sys.executable), encoding="utf-8")
+    path.write_text(script.format(python=sys.executable), encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+def fake_bd(bin_dir: Path, *, version: str = "1.3.4", **settings: object) -> Path:
+    """A stateful `bd`: `init --remote` makes `.beads/` in its working directory and points git hooks at
+    `.beads/hooks`, `dolt remote list|add|remove` act on `.beads/remotes.json`, `dolt pull|push` succeed. Settings:
+    init_exit/init_stderr, sync_exit/sync_stderr. Every call is logged to calls.log (see `calls`)."""
+    return fake_cli(bin_dir, "bd", {"version": version, **settings}, script=BD_FAKE)
 
 
 def calls(bin_dir: Path) -> list[list[str]]:

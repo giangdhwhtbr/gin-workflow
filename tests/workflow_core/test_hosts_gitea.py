@@ -424,7 +424,7 @@ class TestTeamInit(GiteaCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual([f"wrote {item}" for item in (
             ".gitea/CODEOWNERS", ".gitea/PULL_REQUEST_TEMPLATE.md", ".githooks/commit-msg",
-            ".gitea/workflows/gin-workflow.yml")], result.stdout.splitlines())
+            ".gitea/workflows/gin-workflow.yml", ".claude/settings.json")], result.stdout.splitlines())
         ci = (self.root / ".gitea/workflows/gin-workflow.yml").read_text()
         self.assertIn("'conventional' != 'none'", ci)
         self.assertNotIn("hashFiles", ci)

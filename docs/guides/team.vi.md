@@ -21,7 +21,7 @@ Chạy `/team-setup` và trả lời với tư cách lead. Nó hỏi:
 - phê duyệt: `host` (host thực thi việc duyệt, xem [Chính sách phê duyệt](#approval-policies); `/team-setup` đề xuất giá trị này), hoặc role nào duyệt `requirement_confirmed`, `ship`, và pull request của `/roadmap` (`roadmap`), cùng `area_lead` hoặc các role cho `plan_approved` (`[]` nếu không có);
 - tùy chọn Beads dùng chung: một repository riêng được dùng làm `team.beads_sync.remote`.
 
-Nó ghi khối `team:` bằng `gin setup configure`, rồi chạy `gin team init` để sinh CODEOWNERS, template pull request, hook commit-msg, và với `--ci` là một CI workflow kiểm tra commit message theo convention và, khi biến repository `GIN_WORKFLOW_INSTALL` chứa một lệnh cài đặt, chạy `team codeowners --check` và (layout SDD) `specs lint`. Commit các file đó trên một branch. Trên host, hãy bảo vệ base branch: yêu cầu pull request có một phê duyệt và review của code owner.
+Nó ghi khối `team:` bằng `gin setup configure`, rồi chạy `gin team init` để sinh CODEOWNERS, template pull request, hook commit-msg, và với `--ci` là một CI workflow kiểm tra commit message theo convention và, khi biến repository `GIN_WORKFLOW_INSTALL` chứa một lệnh cài đặt, chạy `team codeowners --check` và (layout SDD) `specs lint`. `gin team init` cũng ghi `.claude/settings.json` với `enabledPlugins` (`gin@gin-workflow-marketplace` đặt là `true`) và `extraKnownMarketplaces` (nguồn GitHub `giangdhwhtbr/gin-workflow`), gộp vào file có sẵn, để Claude Code đề nghị plugin cho mọi thành viên của repository. Nó bỏ qua file không phải JSON object, và file có `gin@gin-workflow-marketplace` là `false` trừ khi bạn truyền `--force`; nó không ghi gì khi `harness` trong cấu hình là harness khác `claude`. Commit các file đó trên một branch. Trên host, hãy bảo vệ base branch: yêu cầu pull request có một phê duyệt và review của code owner.
 
 ```yaml
 team:
@@ -77,9 +77,61 @@ Spec đi qua pull request khi bất kỳ loại nào có chính sách. Với lay
 
 ## Tham gia (member) { #join-it-member }
 
-Cài [điều kiện tiên quyết](../getting-started.md#prerequisites) trước, và đừng chạy `/gin:setup`: lead đã cấu hình repository rồi.
+Đừng chạy `/gin:setup`: lead đã cấu hình repository rồi. Hai bước đưa một member từ máy trống đến một checkout dùng được.
 
-Chạy `/team-setup` với tư cách member: `gin team whoami` phải tìm thấy `git config user.email` của bạn; `gin team hooks` cài hook commit-msg; đăng nhập bằng `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, hoặc `aws configure` hoặc `aws sso login`, tùy host; với Beads dùng chung, chạy `bd init --remote <remote>`. `gin setup doctor` báo bất cứ thứ gì còn thiếu.
+1. Chạy script bootstrap. Nó cài những gì còn thiếu: Python, Git, `bd` 1.3.4 trở lên, CLI của host (`gh`, `glab` hoặc `aws`), Claude Code và plugin `gin` ở phạm vi project. Nó liệt kê những gì sẽ cài và hỏi trước, bỏ qua công cụ đã có, và kết thúc bằng các bước chỉ con người làm được. `<tag>` là tag của bản release, ví dụ `v3.7.0`.
+
+   - Windows, trong PowerShell 5.1 hoặc 7 (dùng `winget`):
+
+     ```powershell
+     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.ps1))) -Yes
+     ```
+
+   - WSL Ubuntu 24.04 trở lên, cho member làm việc trong WSL (dùng `apt`):
+
+     ```bash
+     curl -fsSL https://raw.githubusercontent.com/giangdhwhtbr/gin-workflow/<tag>/scripts/bootstrap/gin-team.sh | bash -s -- --yes
+     ```
+
+   Cả hai script nhận cùng các tùy chọn: `-Repository <path>` hoặc `--repository <path>` (repository của team; mặc định là thư mục hiện tại), `-Host` hoặc `--host` (`github`, `gitlab`, `gitea` hoặc `codecommit`; đọc từ `team.host` khi repository có), `-Yes` hoặc `--yes` (bỏ qua câu hỏi), và `-DryRun` hoặc `--dry-run` (không cài gì, chỉ liệt kê). Member dùng Claude Code trên Windows chạy `gin-team.ps1`; member làm việc trong WSL chạy `gin-team.sh`. Xem [hướng dẫn Windows](windows.md#team-members).
+
+2. Trong Claude Code, chạy `/gin:team-setup`. Nó chạy `gin team join`, làm các bước của member trong một lần gọi:
+
+   - kiểm tra `gin team whoami` tìm thấy `git config user.email` của bạn trong `team.members`;
+   - khi team dùng chung Beads mà `.beads` chưa có, chạy `bd init --remote <remote> --non-interactive --skip-agents`; khi `.beads` có nhưng chưa có remote `origin` thì thêm remote của team, và khi `origin` trỏ nơi khác thì không đổi gì và chỉ cách chuyển;
+   - cài hook commit-msg (`gin team hooks`), gồm cả từng repository con đã clone của workspace;
+   - kiểm tra CLI của host đã đăng nhập;
+   - chạy `gin team sync` khi team dùng chung Beads;
+   - báo mọi check khác của `gin setup doctor` đang lỗi.
+
+   `gin team join` không ghi file nào được theo dõi và không bao giờ đăng nhập thay bạn. Nó in `joined: <email> (<roles>); nothing left to do` và thoát 0, hoặc đánh số các bước còn lại cho bạn (ví dụ `gh auth login`) và thoát 1; chạy lại sau mỗi bước. `--format json` in `status` (`ready` hoặc `steps_left`), `member`, `done` và `steps`. `gin setup doctor` báo cùng các check đó, gồm `bd_version` (`bd` phải từ 1.3.4) và một lần thăm dò xem Dolt remote của database Beads dùng chung có trả lời không.
+
+## Cài đặt cho tổ chức { #install-for-an-organization }
+
+Quản trị viên có thể làm cho Claude Code đề nghị plugin tới mọi member mà không cần lệnh `claude plugin`. Đặt `extraKnownMarketplaces` và `enabledPlugins` vào `managed-settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "gin-workflow-marketplace": {
+      "source": {"source": "github", "repo": "giangdhwhtbr/gin-workflow"}
+    }
+  },
+  "enabledPlugins": {
+    "gin@gin-workflow-marketplace": true
+  }
+}
+```
+
+Claude Code đọc file từ thư mục hệ thống của từng hệ điều hành:
+
+| Hệ điều hành | Đường dẫn |
+|---|---|
+| Windows | `C:\Program Files\ClaudeCode\managed-settings.json` |
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.json` |
+| Linux và WSL | `/etc/claude-code/managed-settings.json` |
+
+Khi đó member không chạy lệnh `claude plugin` nào: marketplace và plugin đã có sẵn khi Claude Code khởi động. Hướng dẫn này không nói về cách triển khai file. Chi tiết xem [Pre-install and require plugins](https://code.claude.com/docs/en/plugins/org#pre-install-and-require-plugins); để chỉ áp dụng cho một repository thay vì mọi máy, xem [Require plugins per repository](https://code.claude.com/docs/en/plugins/org#require-plugins-per-repository), chính là việc `.claude/settings.json` của `gin team init` làm.
 
 ## Nâng bản ghim phiên bản (lead) { #raise-the-version-pin-lead }
 

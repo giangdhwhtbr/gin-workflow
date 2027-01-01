@@ -27,7 +27,8 @@ ALLOWED = {
 }
 COMMAND = re.compile(r"(?<![\w./-])gin-workflow (?:%s)\b|(?<![\w.-])gin-workflow:(?!start|end)"
                      % "|".join(map(re.escape, TOP_COMMANDS)))
-OLD_SKILL = re.compile(r"(?<![\w.#@-])gin-(?:knowledge|sdd|team|worktrees|debugging|review-response|parallel-agents)(?![\w-])")
+# scripts/bootstrap/gin-team.sh and gin-team.ps1 are the bootstrap scripts, not the retired skill: only those two names pass.
+OLD_SKILL = re.compile(r"(?<![\w.#@-])gin-(?:knowledge|sdd|team(?!\.(?:sh|ps1)\b)|worktrees|debugging|review-response|parallel-agents)(?![\w-])")
 BARE_PROGRAM = re.compile(r"`gin-workflow`")
 SUFFIXES = {".md", ".py", ".json", ".yaml", ".yml", ".toml", ".sh", ".ps1", ".txt", ".html", ""}
 

@@ -5,7 +5,7 @@ Epic `gin-workflow-execute-workflow` (2026-11-30, plan `.planning/plans/2026-11-
 
 **Decision/Solution**
 - `workflow_core/execute.py`: `gin execute prepare` selects and claims the ready tracks that need no person and prints the run input; `gin execute close` closes approved tracks with their evidence, posts questions, and in team mode pushes the lane branch.
-- The plugin workflow `run-tracks` only coordinates agents (developer, review, bounded fix loop per track); it has no filesystem, shell, or `isolation`, and a gate, question, cycle cap, or failure ends one track, never the run.
+- The plugin workflow `run-tracks` only coordinates agents (developer, review, bounded fix loop per track); it has no filesystem, shell, or `isolation`, and a gate, question, cycle cap, or failure ends one track, never the run. Since `gin-workflow-dnvj` (2026-12-30) `gin execute prepare` writes each track's text to `.agent-workflow/runtime/execute/<track-id>.md` with the run file and prints a short `args` (tracks with `text_file` instead of `text`, `null` unless `ready`); the skill passes it unchanged and the prompts point the agents at the absolute path, so the model never copies the track text.
 - The in-session loop stays for `/gin:execute <id>`, other harnesses, workflows disabled, and `project.review_ledger: true`. The workflow path lives in `skills/execute/workflow.md`, named in backticks so the stage budget does not count it.
 
 **Consequences**

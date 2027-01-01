@@ -186,6 +186,18 @@ Khi xuất một capability, chỉ giữ các revision chạm tới nó, các ac
 
 File có sơ đồ nhúng thư viện Mermaid 11.4.1 đóng gói sẵn trong plugin, nên vẽ và in sơ đồ được khi không có mạng; file không có sơ đồ không nhúng gì và không phình ra. Thiếu file thư viện đóng gói sẵn thì lệnh xuất dừng với lỗi nêu đường dẫn của nó. Lệnh xuất không lint, nên hãy chạy `specs lint` trước. Một ảnh local không tìm thấy, nằm ngoài repository, hoặc không phải ảnh hiển thị bằng alt text, và lệnh thoát với mã 1 kèm tên ảnh đó. Trang bìa, logo, khách hàng, và thứ tự các phần lấy từ template `srs.html` và `srs-capability.html`; xem [Template xuất SRS](customizing-templates.md#srs-export-templates).
 
+## Giao cho khách hàng { #delivering-to-a-customer }
+
+`gin specs delivery` dựng một tài liệu cho khách hàng từ living spec, bỏ chi tiết nội bộ và có mọi văn bản bằng các ngôn ngữ của khách. Section config [`delivery`](../reference/config.md#delivery) đặt các ngôn ngữ (ngôn ngữ đầu là ngôn ngữ nguồn), phần loại trừ, và phần cần strip. Các lệnh đọc tip đã commit của `main` (hoặc `master`), hay `--ref`, không bao giờ đọc working tree, và chạy theo thứ tự này:
+
+1. `collect` liệt kê các unit khách được thấy: mỗi purpose, requirement, use case, sơ đồ, và màn hình. Nó thoát với mã 1 khi có leak (bead id, `TQ-<n>`, dòng `Epic:`, trích dẫn code, email, hoặc khớp `leak_patterns`); hãy sửa spec, không sửa bản giao.
+2. `items set`, `items check`, và `items list` quản lý các item lưu dưới `artifacts.delivery` (mặc định `docs/delivery`): bản dịch của mỗi văn bản, annotation của mỗi màn hình (các ô đánh số trên ảnh `Screenshot:`), link từ màn hình tới use case của nó, và sơ đồ cho mỗi ngôn ngữ. Một item là `draft`, `approved`, hoặc `stale` khi unit của nó đổi.
+3. `review` ghi một trang chỉ đọc của các item để người đọc.
+4. `items approve <id>... --by <name>` duyệt item. Chỉ item đã duyệt và nguồn không đổi mới được hiển thị; văn bản không có item nào hiển thị văn bản nguồn kèm nhãn `not translated`.
+5. `render` ghi `delivery.html` với mọi ngôn ngữ và một công tắc chuyển, còn `--decks` thêm một `deck-<lang>.pptx` cho mỗi ngôn ngữ (cần `python3 -m pip install python-pptx`). `release` chạy mọi kiểm tra và ghi `releases/<NNN>.json`, mà lịch sử revision của trang liệt kê.
+
+Skill `/gin-ba:deliver` chạy chuỗi này cùng BA; nó chỉ duyệt khi BA nói rõ. Xem [hướng dẫn BA](ba.md#build-a-delivery) và [`gin specs`](../reference/cli.md#gin-specs).
+
 ## Giải thích một capability { #explaining-a-capability }
 
 `/gin:explain <capability>` viết một trang tương tác về một capability. Agent đọc spec, sơ đồ, và các thư mục theo ngày của nó, viết một đoạn tóm tắt ngắn có trích REQ-ID, rồi chạy `gin specs explain <capability> --narrative <file>`. Trang là `<explain>/<capability>/<capability>.html`, với `<explain>` là `artifacts.explain` (mặc định `.agent-workflow/runtime/explain`); `gin setup` bỏ qua thư mục mặc định đó, nên trang không bao giờ được commit, và mỗi lần chạy sẽ ghi đè nó. `/gin:explain <capability> --legacy` thay vào đó ghi một trang cho mỗi ứng dụng frozen của workspace, từ mã của ứng dụng đó. Chạy riêng lệnh để có trang mà không có đoạn tóm tắt.

@@ -707,6 +707,13 @@ class TestPassingRunRecords(unittest.TestCase):
         self.assertEqual("run\n", (root / "ran.txt").read_text())
         self.assertIn("earlier runs not readable", err.getvalue())
 
+    def test_pre_push_with_record_false_records_nothing(self):
+        root = self.other("b", test="echo run>> ran.txt")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(0, hooks.verify(root, "pre-push", record=False))
+        self.assertEqual("run\n", (root / "ran.txt").read_text())
+        self.assertEqual([], self.records(root))
+
     def test_us4_failing_run_records_nothing(self):
         root = self.other("b", test="false")
         self.assertNotEqual(0, hooks.run(root, "pre-push", [push_ref(root)]))

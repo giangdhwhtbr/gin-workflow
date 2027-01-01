@@ -25,6 +25,8 @@ Names that stay on purpose: the repository, `plugins/gin-workflow/`, `GIN_WORKFL
 - Beads `gin-workflow-rename-gin` (.1 to .4), `gin-console-e1z`
 - Upgrade steps: `docs/reference/troubleshooting.md#upgrading-from-gin-workflow-2x`
 
+- 2026-12-31 (`gin-workflow-team-onboarding`): `test_rename_sweep.py` `OLD_SKILL` exempts the bootstrap script names `gin-team.sh` and `gin-team.ps1` only ([team-onboarding](team-onboarding.md)).
+
 ## Scope
 
 The whole repository and every installed harness.

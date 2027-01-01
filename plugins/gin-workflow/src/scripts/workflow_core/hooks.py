@@ -272,8 +272,8 @@ def run(root: Path, hook: str, refs: Sequence[str] = ()) -> int:
     return verify(root, hook, changed)
 
 
-def verify(root: Path, hook: str, changed: Collection[str] | None = None) -> int:
-    """Run the hook's verify commands; a passing pre-push on a clean tree is recorded.
+def verify(root: Path, hook: str, changed: Collection[str] | None = None, *, record: bool = True) -> int:
+    """Run the hook's verify commands; a passing pre-push on a clean tree is recorded, unless `record` is False.
 
     Package checks run only for packages that `changed` touches; None (unknown changes) runs them all."""
     root = Path(root)
@@ -305,7 +305,7 @@ def verify(root: Path, hook: str, changed: Collection[str] | None = None) -> int
         code = _run_commands(hook, commands, cwd, env)
         if code:
             return code
-    if tree:
+    if tree and record:
         try:
             verification.record(root, hook, tree, [name for _, commands in scoped for name, _ in commands],
                                 events_root=events_root)

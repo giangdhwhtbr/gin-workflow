@@ -1,15 +1,17 @@
 export const meta = {"name": "run-tracks", "description": "Run each ready gin track: developer, review, and a bounded fix loop", "phases": [{"title": "Develop"}, {"title": "Review"}, {"title": "Fix"}]}
 
-// Input: the JSON of `gin execute prepare --workflow-id <id> --json`. Output: the summary that
+// Input: the `args` of `gin execute prepare --workflow-id <id> --json`. Output: the summary that
 // `gin execute close` reads (SUMMARY in workflow_core/execute_schemas.py). The script only coordinates
-// agents: every agent works in the worktree path of its track, and no free text of an agent enters the
-// summary. The two schemas below equal DEVELOPER_RESULT and REVIEWER_RESULT of execute_schemas.py.
+// agents: every agent works in the worktree path of its track and reads the track text from its `text_file`,
+// and no free text of an agent enters the summary. The two schemas below equal DEVELOPER_RESULT and
+// REVIEWER_RESULT of execute_schemas.py.
 const DEVELOPER_SCHEMA = {"type": "object", "additionalProperties": false, "required": ["status", "task_id", "summary", "base", "changed_files", "commits", "tests", "evidence", "question", "blockers", "self_check"], "properties": {"status": {"enum": ["done", "needs_clarification", "failed", "blocked"]}, "task_id": {"type": "string"}, "summary": {"type": "string", "maxLength": 600}, "base": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}, "changed_files": {"type": "array", "items": {"type": "string"}}, "commits": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}}, "tests": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["command", "status"], "properties": {"command": {"type": "string"}, "status": {"enum": ["passed", "failed", "not_run"]}}}}, "evidence": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["command", "output"], "properties": {"command": {"type": "string"}, "output": {"type": "string", "maxLength": 400}}}}, "question": {"type": ["string", "null"]}, "blockers": {"type": "array", "items": {"type": "string"}}, "self_check": {"enum": ["recorded", "skipped"]}, "knowledge_candidates": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["fact", "evidence"], "properties": {"fact": {"type": "string"}, "evidence": {"type": "string"}}}}}}
 const REVIEWER_SCHEMA = {"type": "object", "additionalProperties": false, "required": ["task_id", "spec", "code", "findings", "notes", "recorded", "head"], "properties": {"task_id": {"type": "string"}, "spec": {"enum": ["approved", "changes_requested"]}, "code": {"enum": ["approved", "changes_requested"]}, "findings": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["id", "severity", "summary", "location", "fix"], "properties": {"id": {"type": "string"}, "severity": {"enum": ["CRITICAL", "IMPORTANT"]}, "summary": {"type": "string"}, "location": {"type": "string"}, "fix": {"type": "string"}}}}, "notes": {"type": "array", "items": {"type": "string"}}, "recorded": {"type": "boolean"}, "head": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"}}}
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
-if (!input || typeof input !== 'object' || !Array.isArray(input.tracks)) {
-  throw new Error('run-tracks needs the JSON of gin execute prepare: {workflow_id, epic, parallel, tracks}')
+if (!input || typeof input !== 'object' || !Array.isArray(input.tracks)
+    || !input.tracks.every(track => track && typeof track.id === 'string' && typeof track.text_file === 'string')) {
+  throw new Error('run-tracks needs the args of gin execute prepare: {workflow_id, epic, parallel, tracks}')
 }
 
 function blankEntry(id) {
@@ -46,10 +48,7 @@ function developerPrompt(track, extra) {
   const lines = [
     `Task: gin track ${track.id} of workflow ${input.workflow_id}.`,
     `Worktree: ${track.worktree}, branch ${track.branch}. Run every command and make every edit there, never in another checkout.`,
-    '',
-    'Track text:',
-    track.text,
-    '',
+    `Track text: read the file ${track.text_file}.`,
     `Write boundary, the only files you may change: ${track.files.join(', ') || 'none named'}.`,
   ]
   if (track.reads.length) lines.push(`Read-only, never edit, commit, switch branch, or pull there: ${track.reads.join(', ')}.`)
@@ -79,10 +78,7 @@ function reviewerPrompt(track, base, tests) {
   return [
     `Review gin track ${track.id} in the worktree ${track.worktree}; run every command there.`,
     `The change: git diff ${base}..HEAD`,
-    '',
-    'Requirement, the track text:',
-    track.text,
-    '',
+    `Requirement: the track text in ${track.text_file}.`,
     `Tests the developer ran: ${tests.map(t => `${t.command} (${t.status})`).join('; ') || 'none'}.`,
     `Run \`gin rules --files $(git diff --name-only ${base}..HEAD)\` and follow its output.`,
     'Put only blocking findings (CRITICAL or IMPORTANT) in `findings` and the rest in `notes`. Set `head` to the commit you reviewed.',

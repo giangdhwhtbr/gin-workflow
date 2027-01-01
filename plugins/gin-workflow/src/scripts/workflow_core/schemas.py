@@ -109,6 +109,9 @@ _WORKSPACE = {
 }
 
 
+_STRINGS: dict[str, Any] = {"type": "array", "items": {"type": "string", "minLength": 1}}
+
+
 CONFIG_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -127,7 +130,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
             },
             "propertyNames": {
                 "enum": ["plans", "beads", "worktrees", "knowledge", "evidence", "runtime",
-                         "layout", "specs", "changes", "adr", "codebase", "explain", "spec_review", "test_globs"]
+                         "layout", "specs", "changes", "adr", "codebase", "explain", "delivery", "spec_review",
+                         "test_globs"]
             },
             "additionalProperties": {"type": "string", "minLength": 1},
         },
@@ -311,6 +315,21 @@ CONFIG_SCHEMA: dict[str, Any] = {
                            "cases": {"type": "string", "minLength": 1},
                            "guidelines": {"type": "string", "minLength": 1},
                            "e2e": {"type": "string", "minLength": 1}},
+            "additionalProperties": False,
+        },
+        "delivery": {
+            "type": "object",
+            "properties": {
+                "languages": {"type": "array", "minItems": 1, "uniqueItems": True,
+                              "items": {"type": "string", "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$"}},
+                "exclude": _STRINGS,
+                "drop_sections": _STRINGS,
+                "strip": _STRINGS,
+                "leak_patterns": _STRINGS,
+                "open_changes": {"type": "boolean"},
+                "requirement_types": {"type": "array", "uniqueItems": True,
+                                      "items": {"enum": ["functional", "non-functional", "business-rule"]}},
+            },
             "additionalProperties": False,
         },
         "rules": {

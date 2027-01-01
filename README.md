@@ -86,7 +86,7 @@ gin-workflow works alone. Two add-ons install from the same clone:
 /gin <what you want>        the request goes through the stages and stops where you decide
 ```
 
-On Claude Code, `/gin` is the one command you need. The stage commands (`/gin:discuss`, `/gin:plan`, `/gin:execute`, `/gin:ship`, `/gin:quick`, `/gin:progress`) still exist; see [getting started](docs/getting-started.md). Other harnesses have no `/gin` and use the stage commands; Codex writes them as `$gin:<skill>`.
+On Claude Code, `/gin` is the one command you need. The stage commands (`/gin:discuss`, `/gin:plan`, `/gin:execute`, `/gin:ship`, `/gin:quick`, `/gin:progress`) still exist; see [getting started](docs/getting-started.md). To discuss several epics at once, `/gin:batch-discuss` drafts their specs together and asks one question list. Other harnesses have no `/gin` and use the stage commands; Codex writes them as `$gin:<skill>`.
 
 ## Skills
 

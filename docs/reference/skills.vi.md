@@ -24,6 +24,8 @@ Chạy chúng theo thứ tự cho một tính năng. `workflow` chọn stage k�
 | `quick` | Thay đổi nhỏ, rủi ro thấp không cần plan hay bead: xác nhận, triển khai, kiểm chứng theo rigor, báo cáo. Trong team mode, khi bắt đầu từ nhánh base, skill push `quick/<slug>`, mở pull request kèm các case bao phủ và dòng nhắc ship approval, rồi ghi comment `[gin quick]` lên một epic hoặc milestone đang active |
 | `progress` | Báo cáo trạng thái task, blocker, waiver đang mở và công việc sẵn sàng kế tiếp mà không thay đổi gì; với milestone, nó liệt kê các epic bằng `task list --parent <milestone-id>` |
 | `schedule` | Xếp hàng công việc đang mở mà agent tự hoàn thành được và chạy chúng không cần người ngay trong session trên Claude Code, kèm một `/goal` in ra để tiếp tục ([lệnh](cli.md#gin-schedule)) |
+| `batch-discuss` | Soạn spec cho nhiều epic trong một lần chạy, hỏi các câu còn mở trong một danh sách, và ghi `requirement_confirmed` cho các epic bạn duyệt; cần Beads, layout legacy và không dùng team mode ([lệnh](cli.md#gin-batch)) |
+| `batch-plan` | Soạn plan cho nhiều epic đã có spec được xác nhận trong một lần chạy, hỏi các câu còn mở trong một danh sách, ghi `plan_approved` cho các plan bạn duyệt và orchestrate từng plan; cùng điều kiện như `batch-discuss` ([lệnh](cli.md#gin-batch)) |
 | `setup` | Cấu hình repository lần đầu và bảo trì setup khi được yêu cầu |
 
 ## gin: các skill hỗ trợ { #gin-supporting-skills }
@@ -80,14 +82,15 @@ Xem [QA](../guides/qa.md).
 
 ## gin-ba (add-on tùy chọn) { #gin-ba-optional-add-on }
 
-Các skill cho đầu vào của BA cho một capability, ghi vào các thư mục asset có tên ngày của nó với layout SDD. Cả hai đều không có CLI. Xem [BA](../guides/ba.md).
+Các skill cho đầu vào của BA cho một capability, ghi vào các thư mục asset có tên ngày của nó với layout SDD, và `deliver` cho bản giao khách hàng. Không skill nào có CLI riêng. Xem [BA](../guides/ba.md).
 
 | Skill | Mục đích |
 |---|---|
 | `capture` | Mô tả một feature hiện có từ screenshot trong `assets/<date>/legacy/`: các field, rule và câu hỏi mở theo từng màn hình trong `description.md` |
 | `mockup` | Dựng một mockup HTML tương tác tự chứa tại `assets/<date>/mockup/index.html`, mỗi màn hình một section, sửa tới khi BA xác nhận |
+| `deliver` | Dựng bản giao cho khách hàng từ living spec bằng `gin specs delivery`: soạn bản dịch, annotation trên screenshot, link và sơ đồ, để BA duyệt, rồi render trang và deck |
 
-Mỗi skill chỉ đặt `Confirmed: <date>` trong `description.md` sau khi BA xác nhận; discuss của SDD chỉ trích dẫn thư mục đã xác nhận.
+`capture` và `mockup` chỉ đặt `Confirmed: <date>` trong `description.md` sau khi BA xác nhận; discuss của SDD chỉ trích dẫn thư mục đã xác nhận. `deliver` không ghi thư mục asset: nó chỉ duyệt một item khi BA nói rõ, và không bao giờ sửa spec hay commit.
 
 ## Prompt templates { #prompt-templates }
 
@@ -261,4 +264,8 @@ Base URL: <url>. Accounts come from environment variables <names>. Flows: browse
 ```text
 /gin:ship
 Epic: <epic-id>. Open a pull request; do not merge yet.
+```
+
+```text
+/gin:ship <id-1> <id-2>
 ```

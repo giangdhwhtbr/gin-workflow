@@ -81,3 +81,10 @@ jobs:
           TMP: ${{ runner.temp }}
       - if: ${{ !cancelled() }}
         run: pwsh -NoProfile -File tests/install_smoke_test.ps1
+      - if: ${{ !cancelled() }}
+        name: Bootstrap smoke test, PowerShell 7
+        run: pwsh -NoProfile -File tests/bootstrap_smoke_test.ps1
+      - if: ${{ !cancelled() }}
+        name: Bootstrap smoke test, Windows PowerShell 5.1
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/bootstrap_smoke_test.ps1

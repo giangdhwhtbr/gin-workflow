@@ -26,6 +26,7 @@ gin specs template <template-name>
 Available templates:
 - Specs, stories, and roadmap: `spec.md`, `spec-delta.md`, `proposal.md`, `design.md`, `design-spec.md`, `user-story.md`, `epic.md`, `task.md`, `roadmap.md`, `tests.md`, `adr.md`, `specs-README.md`, `iteration.md`, `activity.md`, `state.md`, `use-case.md`
 - SRS export (`specs export`): `srs.html`, `srs-capability.html`
+- Customer delivery (`specs delivery render`): `delivery.html`, `delivery-capability.html`
 - Explain page (`specs explain`): `explain.html`
 - Codebase documentation (`/gin:tech-doc`): `codebase/<FILE>.md`, for example `codebase/05-API.md`
 - Team conventions: `team/pull_request_template.md`, `team/commit-msg`, `team/github-ci.yml`, `team/gitlab-ci.yml`
@@ -44,6 +45,7 @@ Available templates:
 | Activity and state diagrams (SDD layout) | `/gin:discuss` | `.agent-workflow/templates/activity.md`, `state.md` |
 | Use cases (SDD layout) | `/gin:discuss` | `.agent-workflow/templates/use-case.md` |
 | SRS document and chapter (SDD layout) | `specs export` | `.agent-workflow/templates/srs.html`, `srs-capability.html` |
+| Customer delivery and chapter (SDD layout) | `specs delivery render` | `.agent-workflow/templates/delivery.html`, `delivery-capability.html` |
 | Explain page (SDD layout) | `specs explain` | `.agent-workflow/templates/explain.html` |
 | `codebase/*` | `/gin:tech-doc` | `.agent-workflow/templates/codebase/<FILE>.md` |
 | `team/*` | `gin team init` | `.agent-workflow/templates/team/<file>` |
@@ -121,6 +123,10 @@ Put the logo, the customer, and the product brief on the cover of `srs.html`:
 ```
 
 A relative `src` in either template is read from the repository root and embedded in the exported file; when the file is missing, outside the repository, or not an image, `specs export` exits 1 and names it.
+
+### Delivery templates
+
+`gin specs delivery render` fills `delivery.html` once and `delivery-capability.html` once per capability. `delivery.html` takes `{{title}}`, `{{date}}`, `{{switch}}` (the language switch, empty with one language), `{{history}}` (the revision history table), `{{toc}}`, `{{chapters}}`, and `{{mermaid}}`. `delivery-capability.html` takes `{{cap}}` (the chapter's anchor), `{{capability}}`, `{{purpose}}`, `{{screens}}`, `{{use_cases}}`, `{{diagrams}}`, and `{{requirements}}`: reorder them to reorder a chapter, or delete one and its heading to drop that section. As in the SRS templates, each placeholder is filled once, comments are removed, and a relative `src` is read from the repository root and embedded. [Delivering to a customer](sdd.md#delivering-to-a-customer) says what each section holds.
 
 ### Explain page template
 

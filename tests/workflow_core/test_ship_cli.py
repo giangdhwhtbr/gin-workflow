@@ -2176,20 +2176,22 @@ class TestClose(ShipCloseCase):
         self.assertIn("next: pass --actor <id>", err)
 
     def test_merge_rerun_names_close_when_the_feature_branch_is_gone(self):
-        """A standalone bead worked on `fix/typo`: a run that stopped after `cleanup` deleted the branch."""
+        """A standalone bead worked on `feat/solo`: a run that stopped after `cleanup` deleted the branch."""
         self.task("create", "--id", "solo", "--title", "Fix the typo")
         self.task("close", "solo", "--reason", "done")
         self.event("orchestration.ready", {"epic": "solo", "evidence": "solo"}, "solo")
-        git(self.root, "checkout", "-q", "-b", "fix/typo", "main")
+        git(self.root, "checkout", "-q", "-b", "feat/solo", "main")
         self.write("src/typo.py", "# fixed\n")
         self.commit("fix: the typo")
+        git(self.root, "config", "core.logAllRefUpdates", "false")  # no reflog of main proves the merge
+        shutil.rmtree(self.root / ".git/logs")
         steps = ship.MERGE_STEPS[:-1]  # everything but the close-out
         with mock.patch.dict(ship.SUBCOMMANDS, {"merge": steps}), \
                 mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
             code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(0, code, out)
         merged = git(self.root, "rev-parse", "main")
-        self.assertEqual("", git(self.root, "branch", "--list", "fix/typo"))
+        self.assertEqual("", git(self.root, "branch", "--list", "feat/solo"))
         with mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
             code, out, _ = self.merge("--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(1, code, out)
@@ -2523,9 +2525,96 @@ class TestClose(ShipCloseCase):
         code, out, _ = self.close("--evidence", merged, "--actor", "lead@corp.com", workflow="solo")
         self.assertEqual(1, code, out)
         self.assertIn("failed branch: HEAD is on fix/typo", out)
-        self.assertIn("cause: the feature branch is unknown", out)
+        self.assertIn("cause: close runs on feat/solo or on main", out)
         self.assertEqual(before, self.snapshot())
         self.assertNotEqual("", git(self.root, "branch", "--list", "fix/typo"))
+
+
+class TestStandaloneElsewhere(ShipMergeCase):
+    """A standalone bead that recorded no branch ships `feat/<bead>`, never the branch the checkout happens to be on."""
+
+    def setUp(self):
+        super().setUp()
+        self.task("create", "--id", "solo", "--title", "Fix the typo")
+        self.task("close", "solo", "--reason", "done")
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo"}, "solo")
+        self.solo = self.tmp / "solo-tree"
+        git(self.root, "worktree", "add", "-q", "-b", "feat/solo", str(self.solo), "main")
+        self.write("src/typo.py", "# fixed\n", self.solo)
+        self.commit("fix: the typo", self.solo)
+
+    def snapshot(self) -> dict:
+        events = self.root / ".agent-workflow/runtime/events.jsonl"
+        return {"refs": git(self.root, "for-each-ref"), "status": git(self.root, "status", "--porcelain"),
+                "events": events.read_text(encoding="utf-8"),
+                "tracker": {str(p): p.read_text(encoding="utf-8")
+                            for p in sorted((self.root / ".planning/tasks").rglob("*.md"))}}
+
+    def ship_solo(self, subcommand: str, *args: str, cwd: Path | None = None) -> tuple[int, str, str]:
+        with mock.patch("workflow_core.team_host.pr_for_branch", return_value=None):
+            return self.ship(subcommand, *args, workflow="solo", cwd=cwd)
+
+    def free_solo(self) -> None:
+        git(self.root, "worktree", "remove", "--force", str(self.solo))
+
+    def test_check_refuses_another_feat_checkout(self):
+        code, out, _ = self.ship_solo("check")
+        self.assertEqual(1, code, out)
+        self.assertEqual("failed branch: HEAD is on feat/login", out.splitlines()[0])
+        self.assertIn("cause: check runs on feat/solo", out)
+        self.assertIn(f"next: run gin ship check from {self.solo}", out)
+
+    def test_merge_refuses_another_feat_checkout_and_writes_nothing(self):
+        before = self.snapshot()
+        code, out, _ = self.ship_solo("merge", "--actor", "lead@corp.com")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on feat/login", out)
+        self.assertIn("cause: merge runs on feat/solo", out)
+        self.assertEqual(before, self.snapshot())
+        self.assertNotIn("feat/solo", git(self.root, "branch", "--merged", "main"))
+        events = (self.root / ".agent-workflow/runtime/events.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn("delivery.shipped", events)
+
+    def test_pr_and_discard_refuse_another_feat_checkout(self):
+        for subcommand in ("pr", "discard"):
+            with self.subTest(subcommand):
+                code, out, _ = self.ship_solo(subcommand)
+                self.assertEqual(1, code, out)
+                self.assertIn("failed branch: HEAD is on feat/login", out)
+                self.assertIn(f"cause: {subcommand} runs on feat/solo", out)
+        self.assertEqual([], [call for call in calls(self.bin) if call[0] == "gh"])
+
+    def test_next_names_git_checkout_without_a_worktree(self):
+        self.free_solo()
+        code, out, _ = self.ship_solo("check")
+        self.assertEqual(1, code, out)
+        self.assertIn("next: git checkout feat/solo, then run gin ship check again", out)
+
+    def test_refuses_a_non_feat_branch(self):
+        git(self.root, "checkout", "-q", "-b", "fix/typo", "main")
+        code, out, _ = self.ship_solo("check")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on fix/typo", out)
+        self.assertIn("cause: check runs on feat/solo", out)
+
+    def test_own_checkout_is_unchanged(self):
+        code, out, _ = self.ship_solo("check", "--format", "json", cwd=self.solo)
+        names = [step["name"] for step in json.loads(out)["steps"]]
+        self.assertEqual([step.__name__.replace("_", " ") for step in ship.CHECK_STEPS], names)
+        code, out, _ = self.ship_solo("merge", "--actor", "lead@corp.com", cwd=self.solo)
+        self.assertEqual(0, code, out)
+
+    def test_orchestrated_epic_check_is_unchanged(self):
+        code, payload = self.check_json()
+        names = [step["name"] for step in payload["steps"]]
+        self.assertEqual([step.__name__.replace("_", " ") for step in ship.CHECK_STEPS], names)
+
+    def test_recorded_branch_still_wins(self):
+        self.event("orchestration.ready", {"epic": "solo", "evidence": "solo; none; feat/solo"}, "solo")
+        code, out, _ = self.ship_solo("merge", "--actor", "lead@corp.com")
+        self.assertEqual(1, code, out)
+        self.assertIn("failed branch: HEAD is on feat/login", out)
+        self.assertIn("cause: merge runs on feat/solo", out)
 
 
 if __name__ == "__main__":

@@ -279,8 +279,16 @@ Living specs for `artifacts.layout: sdd`. Every command except `template`, `migr
 | `export (CAP \| --all) [--out FILE]` | Write the living specs of one capability, or of every capability, into one printable SRS HTML file with each chapter's purpose, use cases (opening with a generated use case diagram), diagrams, requirements, and assets, framed by Revision history, Sign-off, Glossary, Actors (a context diagram, then a table with an `Is a` column), Non-functional requirements, and Business rules before them and a Traceability matrix (with a Type column) after them, requirements grouped under type headings when a capability has a non-functional one or a business rule, and a use case ID `<CAP>/<slug>` under each use case heading, followed by its `Actor`, `Secondary actors`, `Trigger`, `Requirements`, `Includes`, `Extends`, and `Specializes` lines as a two-column table (default `srs-CAP.html` or `srs.html` at the repository root, overwritten), from the templates `srs.html` and `srs-capability.html`; images are embedded, and a page that holds a diagram embeds the vendored Mermaid 11.4.1 library, so diagrams draw offline; a local image not found, outside the repository, or not an image is listed and exits 1 |
 | `explain NAME [--narrative FILE] [--out FILE] [--legacy APP]` | Write one interactive HTML page for a capability, or for an active change found as `--change` finds it (default `<artifacts.explain>/NAME/NAME.html`, overwritten; `artifacts.explain` defaults to `.agent-workflow/runtime/explain`), from the template `explain.html`: tabs for the overview (the `--narrative` Markdown file first), the requirements with a search box, the stories, the diagrams, and the dated asset folders with an image viewer and each `mockup/index.html` in a sandboxed frame; a requirement's `Source:` path under `assets/<date>/` opens that file on the page; `--legacy APP` names a frozen workspace entry by its last path component, takes a capability only, writes `<artifacts.explain>/legacy/APP/NAME/NAME.html`, and sets the kind line to `legacy capability (APP)`; with `--legacy`, NAME is a change only when it is the whole name of a change folder, and any other name is a capability; a capability that has no living spec yet is accepted when `--narrative` is given, and the page then holds the narrative and any diagrams and dated asset folders; a narrative, `--out`, or `artifacts.explain` outside the repository, `--legacy` with a change folder name, without a workspace, or with an app that is not frozen exits 2; the page embeds the vendored Mermaid library when it holds a diagram, and a missing vendored file exits 2 naming its path; an image or a mockup not embedded is listed and exits 1 |
 | `migrate [--dry-run] [--force]` | Move `legacy` layout artifacts into the SDD layout |
+| `delivery collect [--ref REF]` | List the units a customer may see, read from the tip of `main` (else `master`), or from `--ref`, and never from the working tree: `<cap>/purpose` (the `## Purpose` body), each living requirement by its REQ-ID (retired ones left out), each use case `<cap>/<slug>`, each diagram `<cap>/diagrams/<stem>`, and each screen `<cap>/<date>/<slug>` (a `### ` heading under `## As-is behaviour` of a dated asset folder, its slug the heading lowercased with each other run of characters turned into `-`); a requirement an open change adds is `proposed`, every other unit `living`. A requirement's `source_hash` is its `hash`; another unit's is the SHA-256 of its text, and a screen's also covers its `Screenshot:` image. The [`delivery`](config.md#delivery) section filters the units: `exclude` globs and `requirement_types` move them to `excluded` with the reason, and `drop_sections` removes sections before the hash, `strip` after it. Text output is one line `<id> <kind> <status> <hash prefix>` per unit, then one line `<id>: <pattern>: <excerpt>` per leak found in the stripped text: `bead id` (the issue prefix of the task tracker), `technical question` (`TQ-<n>`), `epic line` (`Epic:`), `code citation` (`path.ext:line`), `html comment`, `email`, or `leak_patterns[<i>]`. JSON: `{"ref", "units", "excluded", "leaks"}`, `ref` being the full commit. A leak exits 1, and so does one in an approved item whose source is unchanged (the shown text of a translation or a diagram, each label of an annotation; the finding names the item id); an unknown ref, an invalid regular expression in `strip` or `leak_patterns`, a link in the committed specs, two screens of one folder with one slug, or a use case named `purpose` exits 2 |
+| `delivery items set UNIT --kind KIND [--lang L] --file F [--ref REF]` | Write a `draft` item of a unit with the unit's current `source_hash` (read from the same commit as `collect`), replacing any item of that id, to `<artifacts.delivery>/items/<unit id>/<kind>[.<lang>].json` (default `docs/delivery`; the items come from the working tree). `KIND` is `translation` (text of a purpose, requirement, use case, or screen), `annotation` (a screen), `link` (a screen), or `diagram` (a diagram); the item id is `<unit id>#<kind>`, plus `@<lang>` for a language item. `--lang` is a `delivery.languages` entry: `translation` and `diagram` take a target language (not the first), `annotation` any configured one, `link` none. An annotation file is JSON, a list of boxes `{n, x, y, w, h, label}`; another kind reads text (a link's text is stripped). The body is not validated here, so `items check` reports an invalid one. An unknown unit, a kind that does not apply to the unit, a wrong or missing `--lang`, or an annotation file that is not JSON exits 2 |
+| `delivery items approve ID... --by NAME [--ref REF]` | Set `approved`, `approved_by`, and today's date on each item. An item that is stale or invalid is refused: the command prints `stale: <id>` or `invalid: <id>: <reason>` for each, approves none of the given items, and exits 1; an item already approved stays as it is. An unknown item id or an empty `--by` exits 2 |
+| `delivery items list [--status S] [--lang L] [--ref REF]` | List items in unit order with their state: `draft`, `approved`, or `stale` (the unit is gone or its `source_hash` differs, whatever the status). Text: `<item id> <state>`; JSON: a list of item objects, each with `state` |
+| `delivery items check [--ref REF]` | One line per item that is not ready and per missing item, by unit order: `draft: <id>`, `stale: <id>`, `invalid: <id>: <reason>` (an item may have several reasons, each a line), `missing: <unit id>#<kind>[@<lang>]` (a translation per target language of each purpose, requirement, use case, and screen, and an annotation per configured language of each screen), and `invalid: <path>: <reason>` for an item file that cannot be read. An annotation is invalid when its body is no list of boxes, a box has `n` out of order (1, 2, ...), `x`, `y`, `w`, or `h` that is no number, `x` or `y` below 0, `w` or `h` not above 0, `x + w` or `y + h` over 100, or an empty `label`. JSON: `{"status", "findings"}`. Exit 1 when it prints a line |
+| `delivery review [--out FILE] [--ref REF]` | Write one self-contained, read-only HTML page (default `.agent-workflow/runtime/delivery/review.html`, overwritten) with each unit, its source text, and each of its items: the state, a preview (an annotation drawn as numbered boxes over the screenshot with its legend, any other body as text), the reason when stale or invalid, and for a draft the `gin specs delivery items approve <id> --by NAME` command to run (with `--ref` when given). A translation is shown beside the current source text. It holds no form, input, button, or script, and lists the `items check` findings at the top. It prints the path and exits 1 when a screenshot cannot be embedded (`missing image: <unit id>: <path>`); `--out` outside the repository exits 2 |
+| `delivery render [--out DIR] [--ref REF] [--decks]` | Write `delivery.html` into DIR (default `.agent-workflow/runtime/delivery`, overwritten) from the templates `delivery.html` and `delivery-capability.html`: one self-contained file, read from the same commit as `collect`, that holds every language of `delivery.languages` (the first is the source language) and draws diagrams offline with the vendored Mermaid library. With more than one language a switch at the top shows one language at a time; with one there is no switch. Each purpose, requirement, use case, and screen is written once per language: the source text in the source language, and in another language the approved translation. Only an item that is `approved` with an unchanged `source_hash` and valid is read, so a draft, stale, or invalid item is never shown, and an approved one is used by every later render with no new approval. A text with no such translation shows the source text under the label `not translated`, and the command prints `not translated: <unit id> (<lang>)`. A screen shows its `Screenshot:` image with the approved annotation of that language drawn over it as numbered boxes (percent of the image) and a legend under it; without one it shows the image alone and the command prints `not translated: <screen id>#annotation (<lang>)`. A requirement an open change adds carries the mark `proposed` in every language. The `strip` expressions of [`delivery`](config.md#delivery) apply to every shown text, a diagram shows its source file in every language, and the revision history lists the existing release manifests (see `delivery release`). The leak check of `collect` runs on every unit and approved item first. Any finding (a leak, a text or an annotation not translated, a `missing image: <unit id>: <path>` that cannot be embedded) exits 1 and writes nothing; `--out` outside the repository exits 2. JSON: `{"path", "untranslated", "missing", "leaks"}`, `path` null when nothing was written. `--decks` also writes one 16:9 slide deck per language, `deck-<lang>.pptx` beside the page, with the same approved items and fallbacks: a title slide (the document title and the date), then per capability a purpose slide, one slide per screen (the image fitted, a numbered rectangle per box, the legend, and the linked use case), one slide per diagram, and requirement slides of at most six statements. Diagrams are drawn with `mmdc -i <in> -o <out>.png` when `mmdc` resolves; a diagram it cannot draw (no `mmdc`, or a non-zero exit) is left out and named on stderr as `diagram left out of the deck: <id> (<lang>)`, with the exit code unchanged, and the JSON adds `left_out`. The decks need the optional `python-pptx` package: without it the command writes nothing and exits 2 with `Install it with: python3 -m pip install python-pptx`; without `--decks` it never imports it |
+| `delivery release [--note TEXT] [--out DIR] [--ref REF]` | Write the delivery for a customer and record it as the next revision: it runs `collect`, `items check`, and `render --decks` (the files go to `--out`, default as `render`), and refuses with exit 1 and nothing written on a leak (also in `--note`), a draft, stale, invalid, or missing item, a text not translated, or a `missing image`, printing one line each (`<id>: <pattern>: <excerpt>`, the `items check` lines, `not translated: <id> (<lang>)`, `missing image: <id>: <path>`). Without `python-pptx` a clean release writes nothing and exits 2, as `render --decks`. It writes `delivery.html`, the decks, and `releases/<NNN>.json` under `artifacts.delivery` (default `docs/delivery`) in one atomic step, `<NNN>` being the next three-digit number after the highest existing file; an earlier manifest is never rewritten. The manifest holds `revision`, `date`, `source_commit` (the full commit read, the tip of `main` else `master`, or `--ref`), `languages`, `note` (null without `--note`), `units` `[{id, status, source_hash}]`, `items` `[{id, source_hash, body_hash}]` of the approved items used (`body_hash` is the SHA-256 of the body as JSON with sorted keys), and `outputs` `[{path, sha256}]` (paths relative to the repository, the SHA-256 of the file written). The revision history of `delivery.html`, in this release and in every later `render`, has one row per manifest, oldest first: Revision, Date, Note, and the unit ids Added, Changed (a different `source_hash`), and Removed against the manifest before it; the release lists its own revision. The command runs no git command that writes and commits nothing; the BA commits the manifest. JSON: `{"manifest", "outputs", "findings", "left_out"}`, `manifest` null when refused and `outputs` the files written, the manifest last. A diagram a deck could not draw is named on stderr as for `render` |
 
-Exit codes: 0 ok; 1 findings (lint errors, untraced requirements of `trace --change`, archive conflicts, refused migration, images an export could not find, images or mockups an explain page could not embed); 2 usage or configuration error.
+Exit codes: 0 ok; 1 findings (lint errors, untraced requirements of `trace --change`, archive conflicts, refused migration, images an export could not find, images or mockups an explain page could not embed, leaks found by `delivery collect`, findings of `delivery items check`, items refused by `delivery items approve`, images `delivery review` could not embed, leaks, untranslated texts, and images found by `delivery render`, and the refusals of `delivery release`); 2 usage or configuration error.
 
 ### Requirement trace { #requirement-trace }
 
@@ -337,7 +345,8 @@ Opt-in team mode, active when the configuration has a `team:` section.
 
 | Command | Purpose |
 |---|---|
-| `init [--ci] [--force] [--all-repos]` | Write CODEOWNERS, the pull request template, and the commit-msg hook; `--ci` adds the CI workflow; `--force` overwrites files it did not generate. With `--all-repos`, write into each workable cloned child in the workspace with re-rooted CODEOWNERS globs. On `codecommit` it writes only the commit-msg hook, and `--ci` exits 2 because CodeCommit has no CI workflow file |
+| `init [--ci] [--force] [--all-repos]` | Write CODEOWNERS, the pull request template, the commit-msg hook, and `.claude/settings.json` (merges `enabledPlugins` `gin@gin-workflow-marketplace` and `extraKnownMarketplaces`; skipped when the file is not a JSON object or gin is `false` there, unless `--force`; not written when `harness` is not `claude`); `--ci` adds the CI workflow; `--force` overwrites files it did not generate. With `--all-repos`, write into each workable cloned child in the workspace with re-rooted CODEOWNERS globs. On `codecommit` it writes only the commit-msg hook, and `--ci` exits 2 because CodeCommit has no CI workflow file |
+| `join` | Do the member steps in one call, in order: `member` (your `git config user.email` is in `team.members`), `beads_store` (with a shared Beads remote: `bd init --remote <remote> --non-interactive --skip-agents` when `.beads` is missing, else add `origin` when it is absent; an `origin` that differs is left alone and reported), `hook` (the commit-msg hook, in each cloned workspace child too), `host_cli` (signed in), and `beads_sync` (`gin team sync`), then every failing `setup doctor` check that no step already reported. It writes no tracked file and never runs a login. Prints `joined: <email> (<roles>); nothing left to do` and exits 0, or numbers the steps left for a person and exits 1. `--format json` keys: `status` (`ready` or `steps_left`), `member`, `done`, `steps` (each `{check, action}`) |
 | `codeowners [--check]` | Print CODEOWNERS, or check it is up to date. Exits 2 on `codecommit`, which has no CODEOWNERS file |
 | `hooks [--all-repos]` | Install the commit-msg hook into git (exit 1 if another hook occupies it, 2 if the hook file is missing). With `--all-repos`, install into each workable cloned child in the workspace; a failed repository is reported as `error` (exit 1) and continues. The installed hook exits 0 when `.githooks/commit-msg` is absent and runs it with `sh`, so the executable bit is not needed. Rerun `gin team hooks` to upgrade a hook installed by an earlier version |
 | `whoami` | Show your member entry, roles, areas, and whether you hold a technical role (an area `lead` or a role in an area's `roles`), from `git config user.email`; the JSON adds `agent`, true for a member marked `agent: true`. Its `--format json` keys are listed in [JSON output](json.md#gin-team-whoami-format-json). |
@@ -357,7 +366,7 @@ Exit codes: 0 ok; 1 findings, rejection, or sync conflict; 2 usage, configuratio
 
 When a member has `agent: true`, `setup doctor` adds a `team: warning:` action, never a failed check, for `requirement_confirmed` of a `capability` epic and for `ship` when the gate has no policy or only agent members hold its roles. A `host` policy gives no warning.
 
-`gin setup doctor` checks the host CLI and its login for every host (`host_cli`, with the fix `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, or `aws configure` or `aws sso login`). When the CLI is installed and its sign-in check fails, the fix names that check instead. On `gitea` the check is `gt auth status --host <instance of origin>`. On `gitea` it also checks that `gt` is Gitea's CLI (`gitea_cli`), that it is logged in to the instance of `origin` (`host_login`), and that the instance runs Gitea 28 or later (`server_version`; Gitea 1.x passes with a note). On `codecommit` it adds a note that CodeCommit does not enforce code owners and an approval rule template is needed ([guide](../guides/team.md#aws-codecommit)).
+`gin setup doctor` checks the host CLI and its login for every host (`host_cli`, with the fix `gh auth login`, `glab auth login`, `gt auth login --host <instance URL>`, or `aws configure` or `aws sso login`). When the CLI is installed and its sign-in check fails, the fix names that check instead. On `gitea` the check is `gt auth status --host <instance of origin>`. On `gitea` it also checks that `gt` is Gitea's CLI (`gitea_cli`), that it is logged in to the instance of `origin` (`host_login`), and that the instance runs Gitea 28 or later (`server_version`; Gitea 1.x passes with a note). With `team.beads_sync.remote` or the Beads task tracker it also checks `bd_version`: `bd` must be 1.3.4 or later (a pre-release such as `1.4.0-rc1` counts as its `X.Y.Z` part), and the fix names the version problem. With `team.beads_sync.remote` the `beads_remote` check also probes that the Dolt server of the remote answers, and its fix says to check that the server runs and is reachable (VPN, firewall); a remote whose scheme is not probed adds the note `beads remote <scheme> not probed`. On `codecommit` it adds a note that CodeCommit does not enforce code owners and an approval rule template is needed ([guide](../guides/team.md#aws-codecommit)).
 
 ## `gin milestone`
 
@@ -569,6 +578,312 @@ In team mode the goal covers only the tracks assigned to you. `--lane NAME` pick
 
 Exit codes: 0 ok; 1 no epic recorded for the workflow, or the task backend is unavailable.
 
+## `gin batch`
+
+```
+gin batch prepare --stage spec|plan (--suggest | ID...) [--skills DIR] [--json] [--repository PATH]
+gin batch close --stage spec|plan (--results FILE | --epics ID...) [--json] [--repository PATH]
+gin batch close --abandon ID... [--repository PATH]
+gin batch page --close FILE [--summary FILE] [--translations FILE] --out FILE
+gin batch answers --close FILE --db FILE
+gin batch report [--json] [ID...] [--repository PATH]
+```
+
+`prepare` gives the step of each epic in one batch run, and the input of the `batch-draft` workflow for each epic to draft.
+It reads the epics, their comments and labels, the event log, and the branches of the main checkout.
+It writes no state file, only the input file of each epic to draft.
+
+It first runs these checks, in this order, and stops at the first that fails:
+
+| Case | Message | Exit |
+|---|---|---|
+| `artifacts.layout` is not `legacy` | `error: batch discuss supports the legacy layout only` | 1 |
+| The task backend is not Beads | `error: batch discuss needs Beads` | 1 |
+| Team mode is on | `error: batch discuss in team mode comes with part 2` | 1 |
+| An id is unknown, not an epic, or neither `open` nor `in_progress` | `error: <id> is not an open epic` | 1 |
+
+### Steps and specs
+
+The step of an epic is the first row that applies:
+
+| Step | When |
+|---|---|
+| `confirmed` | `requirement_confirmed` is recorded in the event log, under the epic id as workflow, or in the `gates` metadata of the epic |
+| `spec_questions` | a `[gin question] spec-<n>:` comment has no newer `[gin answer] spec-<n>:` comment |
+| `spec_redraft` | a `[gin correction] spec:` comment, or a `[gin answer] spec-<n>:` comment that is not the first option of its question, is newer than the draft time of the spec |
+| `spec_review` | a spec names the epic |
+| `no_spec` | none of the above |
+
+The spec of an epic is a `.planning/specs/<date>-<topic>-design.md` file with the line `Epic: <id>`.
+`prepare` looks for it in the working tree of the main checkout, then at the tip of each local `feat/*`, `spec/*`, and `plan/*` branch.
+The same path on several branches is one spec.
+It is read from `feat/<topic>`, `spec/<topic>`, or `plan/<topic>` when one of them holds it.
+Otherwise it is read from the main checkout when the file is there, else from the first branch in name order that holds it.
+Two different paths fail the epic with `two specs name <id>: <path>, <path>`.
+The draft time is the committer date of the last commit that changed the spec on that branch, or on `HEAD` for the main checkout.
+Without a draft time, every answer and correction counts as newer.
+
+The topic of an epic is the `<topic>` of its spec's file name.
+Without a spec, it is the first five words of the title, in lower case and joined by `-`.
+A suffix `-2`, `-3`, and so on is added while a branch `feat/<topic>` or `spec/<topic>` exists, locally or on `origin`, that is not the branch of the epic's worktree.
+
+### Suggestion
+
+`--suggest` lists the epics to discuss and writes nothing: no lock, label, worktree, or comment.
+It lists each epic that is `open` or `in_progress`, has no `requirement_confirmed`, and is not a container as [`gin schedule`](#gin-schedule) defines it.
+Each of its dependencies must also be closed or have `requirement_confirmed`.
+The dependencies are the Beads `blocks` dependencies and the ids on the `Depends on:` line of the epic's roadmap entry.
+The roadmap entry is the `### ` block of `.planning/roadmap.md` that holds the line `Epic: <id>`.
+
+Epics of an `active` milestone come first, then epics labelled `roadmap`, then the others.
+Within each group they are sorted by priority, then id.
+The text output prints `<epic>: <step> (<group>) <title>` per epic.
+With `--json` it prints `stage` and `suggestions`, a list of objects with `epic`, `title`, `step`, and `group` (`active`, `roadmap`, or `other`).
+The step is `failed` when the spec search fails, for example when two specs name the epic; `prepare` with the id gives the cause.
+
+### A run with ids
+
+With ids, each epic lands in exactly one list: `draft`, `pending`, `skipped`, or `failed`.
+An epic is skipped in these cases, checked in this order:
+
+| `reason` | Case | `next` |
+|---|---|---|
+| `held by another run` | the epic is labelled `batch:drafting` | `gin batch close --abandon <id> if that run stopped` |
+| `too_large` | the epic is labelled `batch:too-large` | `/gin:discuss <id>` |
+| `failed_twice` | two `[gin batch] spec: failed <cause>` comments came after the last `[gin batch] spec: evidence=` comment, or with none | `/gin:discuss <id>` |
+| `spec confirmed` | the step is `confirmed` | `/gin:batch-plan <id>` |
+
+An epic at `no_spec` or `spec_redraft` goes to `draft`.
+An epic at `spec_questions` or `spec_review` goes to `pending`, with its open questions.
+Both get the worktree `.planning/worktrees/<id>` on `feat/<topic>`.
+An existing worktree on that branch is reused.
+Otherwise the branch is checked out when it exists locally or on `origin`, else created from the default branch (`origin/HEAD`, else `main`).
+So an epic without a spec gets a new branch unless its worktree exists, because its topic skips every existing branch.
+Nothing is pushed.
+A worktree on another branch fails the epic with `worktree .planning/worktrees/<id> is on <branch>, not feat/<topic>`.
+
+`prepare` takes a lock on `.agent-workflow/runtime/batch.lock` and reads the labels and comments inside it.
+It then writes the input file of each epic of `draft` and labels the epic `batch:drafting`.
+The input file is `.agent-workflow/runtime/batch/<id>.<stage>.json` in the main checkout, with `rules` and `input`, the epic's `draft` item.
+The workflow's agents read their rules and input from it, so the workflow input stays short.
+When the lock stays held for 60 seconds, it exits 1 with `error: another batch prepare or close is running`.
+An epic whose spec search, worktree, input file, or label fails goes to `failed` with its `cause`; `prepare` writes no comment.
+An epic whose input file cannot be written gets no label.
+
+Drafting needs `--skills DIR`, the plugin's `skills/` folder, from which `prepare` reads `roadmap/references/story-points.md`.
+When the folder has no such file, it exits 2 with `error: --skills <dir> has no roadmap/references/story-points.md`.
+Without `--skills`, an epic to draft makes it exit 2 with `error: drafting needs --skills DIR`.
+Neither error writes a label or a worktree.
+
+`--json` prints one object:
+
+| Key | Value |
+|---|---|
+| `stage` | `spec` or `plan` |
+| `results_file` | `.agent-workflow/runtime/batch/<stage>.results.json`, relative to the main checkout |
+| `in_session` | why the drafts run in the session, else `null`: the main harness is not `claude`, or Claude Code workflows are disabled as [`gin execute`](#gin-execute) describes |
+| `rules` | `drafter` and `checker`, the texts of `templates/batch/spec-drafter.md` (`plan-drafter.md` for the plan stage) and `templates/batch/checker.md` of the plugin |
+| `draft` | the epics to draft |
+| `pending` | each epic with `epic`, `title`, `step`, `branch`, `worktree`, `file`, and `questions`, each with `key`, `text`, `options`, and `rejected` |
+| `skipped` | each epic with `epic`, `reason`, and `next` |
+| `failed` | each epic with `epic` and `cause` |
+| `warnings` | a list of strings |
+| `args` | the input of the `batch-draft` workflow: `stage`; `draft`, each draft item's `epic`, `worktree`, `drafter`, and `checker`, with `input_file`, the absolute path of its input file; and `pending`, the ids of the `pending` epics |
+
+Each `draft` item of the spec stage holds these keys:
+
+| Key | Value |
+|---|---|
+| `epic`, `title`, `text` | the epic, its title, and its description |
+| `roadmap_entry` | the roadmap entry of the epic, or `null` |
+| `comments` | every comment except `[gin batch]`, `[gin correction]`, `[gin learn]`, and the `spec-<n>` and `plan-<n>` questions and answers |
+| `answers`, `corrections` | each `key`, `question`, and `answer` of a `spec-<n>` answer, and the text of each `spec` correction |
+| `step`, `topic`, `branch`, `worktree` | the step, the topic, `feat/<topic>`, and the absolute path of the worktree |
+| `file`, `output` | the spec path relative to the worktree, or `null`; and `.planning/specs/<today>-<topic>-design.md` |
+| `templates` | the texts of the `design-spec.md` and `user-story.md` templates, a project override in `.agent-workflow/templates/` first |
+| `points_guide` | the text of `story-points.md` |
+| `next_question`, `max_questions` | the highest `spec-<n>` question number plus 1 (1 when none), and `clarify.max_questions` (default 8) |
+| `technical` | `true` |
+| `check` | `gin specs lint --spec <file or output>` |
+| `drafter`, `checker` | the `model` and `effort` of each agent |
+
+The drafter gets the strongest model of the main harness's catalog, with effort `high` when the catalog lists it.
+The checker gets the weakest model, with effort `low` when the catalog lists it.
+A harness without a catalog gives both a `null` model and effort.
+
+Without `--json`, it prints one line per epic.
+That line is `<epic>: <step>` for `draft` and `pending`, `<epic>: <reason>; <next>` for `skipped`, and `<epic>: failed <cause>` for `failed`.
+
+Exit codes: 0 ok, also when epics are skipped or failed.
+It exits 1 for a failed check, the lock, or a failed read of the tracker, event log, branches, roadmap, rule texts, or templates.
+It exits 2 for a usage error, a `--skills` error, or an invalid configuration.
+
+### Closing a run
+
+`close --results FILE` reads the summary the `batch-draft` workflow wrote, and writes the comments of each epic in it.
+The summary is checked against its schema first.
+An invalid summary, or one whose `stage` differs from `--stage`, exits 2 and changes nothing.
+The checks of `prepare` run next, then every epic of the summary and its `pending` list must be an open epic, else it exits 1 with `error: <id> is not an open epic`.
+`close` takes the same lock as `prepare`.
+
+For each epic of the summary, in order:
+
+| Case | Comments written |
+|---|---|
+| `state` is `failed` | `[gin batch] spec: failed <cause>` |
+| A commit is not on the branch of the epic's worktree | `[gin batch] spec: failed commit <sha> is not on <branch>` |
+| The spec fails `gin specs lint` | `[gin batch] spec: failed spec lint: <first error>` |
+| More than `clarify.max_questions` questions have class `asked` | `[gin batch] spec: too large, split`, and the epic gets the label `batch:too-large`; no question comment |
+| Otherwise | one `[gin question] spec-<n>: <text> \| <option> \| ...` per `asked` question whose `tq` is `null`, then `[gin batch] spec: evidence=<n> assumed=<n> asked=<n> citations_rejected=<n>` |
+
+The number `<n>` runs on from the highest `spec-<n>` question of the epic, answered or not.
+A question whose citation the checker rejected gets the text ` (citation rejected)` after its question.
+In the measurement, `evidence` counts the claims the drafter made, so it includes the rejected ones, and `asked` includes them too.
+Every epic of the summary loses the label `batch:drafting`, failed or not.
+
+`--epics ID...` writes nothing and takes no lock.
+It prints the same view for those epics, which the skill uses when `prepare` returned no `draft` entries.
+
+### What close prints
+
+After it writes, `close` derives the step of each epic of the summary, its `pending` list, and `--epics` again from fresh reads.
+When any is at `spec_questions`, it prints the question list.
+Each epic is a heading line, and each question is `<epic>-<n>: <text>` followed by its options, numbered, with the first marked `(recommended)`.
+Otherwise it prints the review table, a row per epic at `spec_review`:
+
+| Column | Value |
+|---|---|
+| File | the spec path relative to the epic's worktree |
+| Summary | the first three non-empty lines of `## Goal and scope`, each cut at 160 characters |
+| Assumptions, Citations | `assumed`, and `evidence` minus `citations_rejected`, from the latest `[gin batch] spec: evidence=` comment; `-` without one |
+
+Epics that failed or are too large are printed last, as `<epic>: failed <cause>` and `<epic>: too large, split`.
+With `--json`, `close` prints `stage`, `view` (`questions` or `review`), `questions` (`epic`, `key`, `text`, `options`, `rejected`), `review` (`epic`, `step`, `file`, `summary`, `assumptions`, `citations`), `failed` (`epic`, `cause`), and `too_large` (epic ids).
+
+### Stage plan
+
+`--stage plan` drafts the plans of epics with a confirmed spec.
+The checks and the lock are the same as for `--stage spec`, and so are the `held by another run`, `too_large`, and `failed_twice` skips, with `[gin batch] plan:` comments and `/gin:plan <id>` as the next step.
+An epic without `requirement_confirmed` is skipped with `spec not confirmed` and the next step `/gin:batch-discuss <id>`.
+
+The plan of an epic is a `.planning/plans/<date>-<topic>.md` file with the line `Epic: <id>`, found the same way as the spec.
+The topic is the one of the spec, and the worktree and branch are the same.
+An epic without a spec fails with `no spec names <id>`.
+The open technical questions are the `- TQ-<n>:` lines of the spec that have no `Decision:` line, read from the epic's worktree when it holds the spec.
+
+The step of an epic is the first row that applies:
+
+| Step | When |
+|---|---|
+| `orchestrated` | `orchestration_ready` is recorded |
+| `orchestrate_pending` | `plan_approved` is recorded |
+| `plan_questions` | a `[gin question] plan-<n>:` comment has no answer, or an open technical question exists |
+| `plan_redraft` | a `[gin correction] plan:` comment, or a `[gin answer] plan-<n>:` comment that is not the first option of its question, is newer than the draft time of the plan |
+| `plan_review` | a plan names the epic |
+| `plan_draft` | every dependency is closed |
+| `plan_waiting` | a dependency is not closed |
+
+`plan_draft` and `plan_redraft` go to `draft`.
+`plan_questions`, `plan_review`, and `orchestrate_pending` go to `pending`, and the open technical questions are listed in `questions` with the key `TQ-<n>` and no options.
+`orchestrated` and `plan_waiting` go to `skipped`: the reasons are `plan orchestrated` (next `/gin:execute <id>`) and `waiting on <ids>` (next `/gin:batch-plan <id>`).
+
+`--suggest` lists each epic that is `open` or `in_progress`, has `requirement_confirmed`, and has no `orchestration_ready`, at any step.
+The order is the one of the spec stage.
+With `--json`, each item also has `waiting_on`, the open dependencies, and `selectable`, which is `false` at `plan_waiting`.
+
+A draft item differs from the spec stage:
+
+| Key | Value |
+|---|---|
+| `file`, `output` | the plan path relative to the worktree, or `null`; and `.planning/plans/<today>-<topic>.md` |
+| `spec` | the spec path relative to the worktree |
+| `templates` | `plan-schema.md`, the text of `plan/plan-schema.md` from `--skills DIR` |
+| `catalog` | `models` and `efforts` of the main harness's catalog |
+| `check` | `gin orchestrate --plan <file or output> --workflow-id <id> --check --repository <worktree>` |
+
+A plan item has no `points_guide` and no `technical` key, and its `answers` and `corrections` come from `plan-<n>` and `plan` comments.
+The error for a `--skills` folder without the schema is `error: --skills <dir> has no plan/plan-schema.md`.
+
+For each epic with a confirmed spec in the run, `warnings` gets `<id>: the spec of <dependency> changed after <id> was confirmed` when the commit date of the dependency's spec is later than the epic's latest `requirement.confirmed` event.
+Nothing is reopened.
+This holds for `--stage spec` too.
+
+`close --stage plan` runs `gin orchestrate --check` on the reported plan instead of spec lint.
+A failed check writes `[gin batch] plan: failed orchestrate --check: <first diagnostic>`.
+A question with `tq` set gets no comment.
+The question list adds each open technical question as `<epic>-TQ<n>: <text>`.
+The review table has the extra column `Approvals`, the names of the `- Approval needed: <name>` lines under `## Notes` of the plan, among `production-impacting parallel work`, `change of execution strategy`, and `skip worktrees`.
+Its Summary column reads `## Objective`.
+With `--json`, each `review` item also has `approvals`, a list.
+
+### Abandoning a held epic
+
+`close --abandon ID...` removes the label `batch:drafting` from each epic that has it, under the same lock, and changes nothing else.
+It prints `<id>: abandoned` or `<id>: not held` per epic, and exits 1 with `error: <id> is not a bead` for an unknown id.
+It needs no `--stage`.
+
+### Answers page
+
+`page` renders the question list of a `close --json` result as one HTML page, from the plugin template `templates/batch/answers-page.html`.
+The batch skills publish it as a claude-artifacts page when the session has those tools.
+It reads no repository and writes only `--out`, creating its parent folders, then prints its path.
+
+The page has one card per question, grouped by epic, with the options as radio buttons, the first checked and marked `recommended`.
+Each card also has a free-text answer and a box to ask Claude about the question.
+A question whose text ends in ` (citation rejected)` shows it as a mark instead.
+A technical question has no options, only the free text.
+The question id is `<epic>-<n>`, or `<epic>-TQ<n>`, as in the question list.
+
+`--summary FILE` takes the summary of the run, the `results_file` that `close --results` read, and adds what the drafter wrote.
+Each card shows the drafter's `answer` and `citation` when either is set.
+Each epic shows its `assumed` items, with their answer and citation, in a collapsed list.
+Only epics of the summary with state `drafted` count.
+Their `asked` questions without `tq` map in order onto the epic's `<stage>-<n>` questions, the order in which `close` numbered them.
+A question with `tq` maps onto the `TQ-<n>` question it names, when the page has it.
+
+`--translations FILE` adds an English and Vietnamese switch.
+The file is `{"questions": {"<question id>": {"text": "...", "options": [...], "answer": "..."}}, "assumed": {"<epic>": [{"text": "...", "answer": "..."}, ...]}}`.
+Every key but `questions` may be left out.
+`options` must list one text per option, and `assumed` one item per assumed item of the epic, in order.
+An `answer` needs a drafter answer on the page to translate.
+The texts are embedded in a JSON script with each `<` written as `\u003c`, and every value is set as text, never as markup.
+
+The page saves through the claude-artifacts database:
+
+| Document | Value |
+|---|---|
+| `answers/<question id>` | `choice`, the option index or `-1` for the free text; `text`; and `at` |
+| `asks/<question id>` | `text` and `at`; Claude adds `reply`, which the page shows under the question |
+| `meta/status` | `done`, `at`, and `chosen`, the number of answered questions, when the user presses `I am done` |
+
+`answers` reads the documents back as the reply lines of the question list.
+`--db FILE` holds `{"answers": [{"id": "<question id>", "data": {...}}, ...]}`; other keys, such as `asks`, are not read.
+It prints `<question id>: <answer>` per answered question, in the order of the question list.
+A choice prints the full text of the option at that index; `-1` prints the free text with its whitespace joined into single spaces.
+A free text that is empty prints no line, so the question takes its recommended option.
+
+Both commands exit 2 with `error: <cause>` for invalid input:
+
+- a file that cannot be read or parsed
+- a close result without stage `spec` or `plan`, or without questions
+- a summary that fails its schema or is of another stage, or one whose asked questions without `tq` for an epic differ in number from that epic's `<stage>-<n>` questions on the page, when it has any
+- a translation of an unknown question or epic, with the wrong number of options or items, or of an answer the page does not show
+- a `--db` file without an `answers` list
+- an answer to an unknown question, a second answer to one question, or a choice that is neither `-1` nor an option index
+
+`page` exits 1 when the template cannot be read or `--out` cannot be written.
+
+### Report
+
+`report` sums the `[gin batch]` measurement and review comments, per epic and stage, per stage, and in total.
+Without ids it sums every epic, open or closed, with such a comment, and reads only the epics that have comments: `close` and the batch skills write these comments on epics only.
+Each sum holds `evidence`, `assumed`, `asked`, `citations_rejected`, `corrected`, `answers_changed`, and `runs`, the number of comments summed.
+The text output is one table; with `--json` it prints `epics`, `stages`, and `total`.
+It runs the same checks as `prepare` and exits 1 with `error: <id> is not a bead` for an unknown id.
+
+`close` and `report` exit 0 when epics fail, and 1 for a failed check, an unknown id, a held lock, or a failed read of the tracker.
+`close` exits 2 for an invalid or unreadable summary or a usage error.
+
 ## `gin schedule`
 
 ```
@@ -585,7 +900,7 @@ gin schedule status [--format text|json] [--repository PATH]
 
 Sorts the open work of a repository into what an agent can finish alone and what needs you, queues the first kind, and prints one Claude Code `/goal` that resumes the run. The schedule needs Beads, because the queue is two labels: with another task backend every subcommand exits 1 with `error: the schedule needs Beads`. It runs only on Claude Code.
 
-An item is an epic, or a standalone bead: a bead with a description or acceptance criteria that is not an epic and is not labelled `roadmap` or `prep`, and that has no parent or a parent that is a container. A container is an epic that only groups beads: it has no `roadmap`, `kind:*`, or `workflow:*` label, none of `requirement_confirmed`, `plan_approved`, and `orchestration_ready` recorded (in the event log or the `gates` metadata of its bead), and no child that is a track (a `track:` or `lane:` label, or a `Plan: <path>, Track <N>` line). In team mode a bead assigned to another member is in no group. `list` puts each open item in the first group that fits:
+An item is an epic, or a standalone bead: a bead with a description or acceptance criteria that is not an epic and is not labelled `roadmap` or `prep`, and that has no parent or a parent that is a container. A container is an epic that only groups beads: it has at least one child, no `roadmap`, `kind:*`, or `workflow:*` label, none of `requirement_confirmed`, `plan_approved`, and `orchestration_ready` recorded (in the event log or the `gates` metadata of its bead), and no child that is a track (a `track:` or `lane:` label, or a `Plan: <path>, Track <N>` line). In team mode a bead assigned to another member is in no group. `list` puts each open item in the first group that fits:
 
 1. `blocked`: labelled `schedule:blocked`.
 2. `queued`: labelled `schedule:queued`.
@@ -679,6 +994,7 @@ When `gin team deps --bead <id>` would report a missing merge for a track, the t
 Every selected track is reviewed `independent` with reason `null`, and `parallel` is `false`, because the tracks of a lane share one worktree.
 
 `--json` prints one object, and with `status: ready` the same object is written to `run_file` in the main checkout.
+The `text` of each track is also written to `.agent-workflow/runtime/execute/<track id>.md` there, which the workflow's agents read.
 `prepare` then removes a `results_file` left from an earlier run.
 
 | Key | Value |
@@ -691,6 +1007,7 @@ Every selected track is reviewed `independent` with reason `null`, and `parallel
 | `run_file`, `results_file` | `.agent-workflow/runtime/execute/<id>.run.json` and `.results.json`, relative to the main checkout |
 | `tracks` | the selected tracks |
 | `left` | the open tracks not selected, each with `id`, `title`, `reason`, and `next` |
+| `args` | with `status: ready`, the input of the `run-tracks` workflow: `workflow_id`, `epic`, `parallel`, and `tracks`, each track without `text` and with `text_file`, the absolute path of its text file; else `null` |
 
 Each `tracks` item holds these keys:
 
@@ -710,7 +1027,7 @@ With nothing to select, `status` is `nothing_ready` and `tracks` is `[]`.
 The `reason` is then `every track of epic <epic> is closed`, `open tracks wait on dependencies`, or `only tracks that need a person are left`.
 Without `--json`, it prints one line per selected track and per left track, and with `status: ready` a line with a `reason` that is not `null`.
 
-Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, a track's worktree `HEAD` cannot be read, or `run_file` cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
+Exit codes: 0 with any of the three statuses; 1 when no epic is recorded, the tracker is unavailable, or the event log cannot be read; 1 also when a track's plan cannot be read or has no `Track <N>`, a claim is refused, a track without a worktree has no feature branch, a track's worktree `HEAD` cannot be read, or `run_file` or a text file cannot be written; 2 for a usage error, an unsafe workflow id, an invalid configuration, `--lane` outside team mode, or a selected track with no route in the manifest.
 In team mode it also exits 1 when git `user.email` is not in `team.members` or the member has no claimed lane.
 It exits 2 when the member holds two claimed lanes without `--lane`, or when `--lane` names a lane with no open track.
 
@@ -843,7 +1160,7 @@ Exit codes: 0 created, removed, or nothing to remove; 1 invalid track id, existi
 gin task <bd arguments>
 ```
 
-The task-tracking entry point skills and agents use. With `providers.task_tracking: beads` it runs `bd` with the arguments unchanged, with one exception. `ready` also leaves out a bead of type `milestone` and a bead whose `external:<project>:<capability>` dependency is not shipped yet: no closed `provides:<capability>` bead exists in the database `external_projects.<project>` names. bd 1.0.5 reports such dependencies as resolved. `gin team ready` applies the same check. If bd cannot explain its ready list, `ready` exits 1 rather than list beads it could not check. Write `external_projects` paths as absolute paths or relative to the repo root, which is the main checkout when you run from a linked worktree; `~` is expanded. With `markdown` it serves the same subset in process from `.planning/tasks/` (git-ignored, local to this machine): `create`, `show`, `update` (`--claim` sets `in_progress` and the assignee from `BD_ACTOR`, else `git config user.email`), `close`, `reopen`, `list` (`--assignee` filters by assignee), `ready`, `blocked`, `dep add|remove|list`, `config get issue_prefix`, `remember`, `memories`, with `bd`-shaped `--json` output. `comments <id> --json` and `comment <id> "<text>"` reach `bd` with the Beads backend. They do not exist with `markdown`. `list` and `ready` take `--exclude-label <label>` on both backends; repeat it or separate labels with commas to leave out beads with any of them. The markdown `create` accepts `--no-inherit-labels` and ignores it, because it never copies labels from the parent. Epic comments are described in `docs/concepts/lifecycle.md`.
+The task-tracking entry point skills and agents use. With `providers.task_tracking: beads` it runs `bd` with the arguments unchanged, with one exception. `ready` also leaves out a bead of type `milestone` and a bead whose `external:<project>:<capability>` dependency is not shipped yet: no closed `provides:<capability>` bead exists in the database `external_projects.<project>` names. bd 1.0.5 reports such dependencies as resolved. `gin team ready` applies the same check. If bd cannot explain its ready list, `ready` exits 1 rather than list beads it could not check. Write `external_projects` paths as absolute paths or relative to the repo root, which is the main checkout when you run from a linked worktree; `~` is expanded. With `markdown` it serves the same subset in process from `.planning/tasks/` (git-ignored, local to this machine): `create`, `show`, `update` (`--claim` sets `in_progress` and the assignee from `BD_ACTOR`, else `git config user.email`), `close`, `reopen`, `list` (`--assignee` filters by assignee), `ready`, `blocked`, `dep add|remove|list`, `config get issue_prefix`, `remember`, `memories`, with `bd`-shaped `--json` output. `comments <id> --json` and `comment <id> "<text>"` reach `bd` with the Beads backend. They do not exist with `markdown`. `list` and `ready` take `--exclude-label <label>` on both backends; repeat it or separate labels with commas to leave out beads with any of them. Both also take `--parent <id>`; with `markdown` it keeps the direct children of that bead. The markdown `create` accepts `--no-inherit-labels` and ignores it, because it never copies labels from the parent. Epic comments are described in `docs/concepts/lifecycle.md`.
 
 `close` has one guard of its own. With `project.review_ledger: true`, closing a bead that has a parent epic (a track) needs a review ledger with a live approval. Otherwise the command names the ledger state, closes nothing, and exits 2. `--waive-review <reason> --actor <id>` records a `review.waived` event and then closes, in the same workflow as a review of that bead. The event records the tip of the track branch `feat/<topic>-t<N>`, else the HEAD of the track worktree. When neither exists it records no commit and prints a note on stderr. `ship` lists those tracks. A bead without a parent, or `review_ledger: false`, closes as before. Running `bd close` directly skips the guard.
 
@@ -858,6 +1175,9 @@ gin ship pr      [same flags] [--branch NAME] [--title TEXT] [--body-file PATH]
 gin ship keep    [same flags]
 gin ship discard [same flags] [--confirm discard]
 gin ship close   [same flags] [--actor ID] [--evidence COMMIT|PR-URL]
+gin ship batch list  [--format text|json] [--repository PATH]
+gin ship batch check --workflow-id ID [--workflow-id ID ...] [--base BRANCH] [--format text|json]
+gin ship batch merge --workflow-id ID [--workflow-id ID ...] [--base BRANCH] [--actor ID] [--format text|json]
 ```
 
 `gin ship` runs the steps of the `ship` stage for one workflow and stops at the first failed step. `--workflow-id` defaults to `default-workflow`, as in `gin state`. `--lane` names the lane to ship in [team mode](#lanes-in-team-mode); outside team mode it exits 2. It works from the main checkout or a linked worktree, without changing directory: the main checkout is the parent of `git rev-parse --path-format=absolute --git-common-dir`.
@@ -895,14 +1215,16 @@ While the newest commit since the base that touches `.planning/reviews/` is the 
 
 A requirement ID that `lint` finds already used on the base fails `sdd` with `next: gin specs renumber, then run the check again`. `pull request` is skipped on a detached HEAD, without an `origin` remote, or when the host CLI cannot be asked.
 
+A standalone bead that recorded no branch ships `feat/<bead>`, whatever branch is checked out. When `HEAD` is on any other named branch, `check` prints a first step, `branch`, that fails with `HEAD is on <branch>`, the cause `check runs on feat/<bead>`, and `next: run gin ship check from <path>` when a worktree has `feat/<bead>` checked out, else `git checkout feat/<bead>, then run gin ship check again`. The steps that follow run as before. In every other case `check` has no `branch` step. `merge`, `pr`, and `discard` fail at their own `branch` step in the same way, with their own subcommand in the cause and in `next:`.
+
 `options` lists `1. Merge back to <base> locally`, `2. Push and create a Pull Request`, `3. Keep the branch as-is`, and `4. Discard this work` on a named branch. On a detached HEAD it lists `1. Push as new branch and create a PR`, `2. Keep as-is`, and `3. Discard`. With a `team.approvals.ship` policy, only the pull request and keep options remain.
 
 ### `gin ship merge`
 
-`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it is a plain branch name, else `feat/<topic>`, else the current branch. For a standalone bead run from the base, it is `feat/<bead>`. In team mode it is the lane branch. The steps run in this order:
+`merge` merges the feature branch into the base in the main checkout, removes the track worktrees and the feature branch, and closes the epic. It never pushes the base. The feature branch is the third field of the evidence of the workflow's latest `orchestration.ready` event when it is a plain branch name, else `feat/<topic>`, else the current branch. For a standalone bead that recorded no branch, it is `feat/<bead>`, whatever the current branch is. In team mode it is the lane branch. The steps run in this order:
 
 1. `clean tree`: fails when the worktree or the main checkout has uncommitted or untracked files, and names them.
-2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch.
+2. `branch`: fails on a detached HEAD, and when `HEAD` is not the feature branch, unless the base has already merged the feature branch. A standalone bead fails on any branch other than `feat/<bead>` and the base, with the cause `merge runs on feat/<bead>`.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate`: in the worktree, `git merge --no-edit` of each track branch that `pending` lists. A conflict runs `git merge --abort` and fails with both branches and the conflicting files.
 5. `archive`: with the SDD layout, `gin specs archive --change <epic>`, then the commit `docs(specs): archive <epic>` of the living specs and changes folders. Exit 1 of the archive fails with its findings. It is skipped while `sdd` lists requirements left to other lanes.
@@ -942,7 +1264,7 @@ A failed close stops the step with `next: fix the tracker, then run the same gin
 `pr` pushes the branch and opens a pull request. It closes no bead and removes no branch or worktree; after the pull request merges, [`close`](#gin-ship-close) does both. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails.
+2. `branch`: `HEAD` must be a named branch other than the base. On a detached HEAD, `--branch <name>` creates that branch with `git checkout -b`, and `done:` lists `branch`; without it the step fails with `next: run gin ship pr --branch <name>`. A `--branch` that differs from a named `HEAD` fails. A standalone bead fails on any branch other than `feat/<bead>` and the base, with the cause `pr runs on feat/<bead>`.
 3. The steps of [`gin ship check`](#gin-ship-check), in the same order, without `options`.
 4. `integrate` and `archive`, as in `merge`.
 5. `host`: the host CLI (`gh`, in team mode the CLI of `team.host`) is on PATH, answers its sign-in check, and `origin` exists. Otherwise the command exits 2 before anything is pushed. The output of the sign-in check is not shown.
@@ -965,14 +1287,14 @@ Without `--confirm discard`, `discard` changes nothing: it lists what it deletes
 
 With `--confirm discard`, `reset` runs `git reset --hard HEAD` and `git clean -fd` in the worktree. For a named branch, `remove` then removes the track worktrees as `cleanup` does, runs `git checkout <base>` in the main checkout, and runs `git branch -D <feature branch>`. On a detached HEAD only the tree is reset, because the harness owns that checkout.
 
-`discard` fails when `HEAD` is a named branch other than the feature branch, and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
+`discard` fails when `HEAD` is a named branch other than the feature branch (for a standalone bead, `feat/<bead>`, with the cause `discard runs on feat/<bead>`), and when the main checkout has uncommitted files while it is not the worktree. The worktree's own changes are what it deletes. It changes no bead, and says that the epic stays open. A `--confirm` value other than `discard` exits 2.
 
 ### `gin ship close`
 
 `close` cleans up and closes out after a merge that happened on the host. It changes no bead and removes nothing unless its `merged` step proved the merge. The steps run in this order:
 
 1. `clean tree`: as in `merge`.
-2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`. The feature branch is known from the lane in team mode, the workflow's record, the `Branch` line of the plan, or a standalone bead's `feat/<bead>`. The current branch alone never names it, and without a known one the step fails with `the feature branch is unknown`.
+2. `branch`: `HEAD` must be the feature branch or the base. Any other branch fails with `next: run gin ship close from the <feature> checkout`; for a standalone bead the cause is `close runs on feat/<bead> or on <base>`. The feature branch is known from the lane in team mode, the workflow's record, the `Branch` line of the plan, or a standalone bead's `feat/<bead>`. The current branch alone never names it, and without a known one the step fails with `the feature branch is unknown`.
 3. `gate`: as in `check`. Open tracks stop `close` before it looks at the merge.
 4. `merged`: proves that the feature branch was merged, then names the commit it found. Anything else fails with exit 1.
 5. `cleanup`: as in `merge`.
@@ -1037,6 +1359,32 @@ Outside team mode, a workspace ships one item per child repository that a track 
 In a workspace, `close` takes `--evidence <repo>:<merge commit>` once per child repository and `--evidence parent:<merge commit>`, each optional. A repository without one is looked up on the host. Any other value, a repeated repository, or a hash that does not resolve in that repository exits 2.
 
 `discard` exits 2 in a workspace, and `next:` names `gin worktree cleanup --repository` and the `git checkout` and `git branch -D` commands for each repository. `check` and `keep` run in every mode.
+
+### `gin ship batch`
+
+`gin ship batch list`, `check`, and `merge` work on several finished workflows.
+
+A workflow is finished when its `orchestration.ready` event is in the event log of the main checkout, all its tracks are closed (a standalone bead: the bead itself is closed), and it is not shipped (the epic is closed, or a standalone bead has a `delivery.shipped` event). `list` reads the tracker once for all workflows and writes nothing. It runs in every mode.
+
+Each line is `<workflow_id> <epic> <branch or unknown> <checkout or none> <base>: <title>`, oldest `orchestration.ready` first; with none, the line is `no finished workflow`. The branch is the recorded one, else the `feat/` branch of the approved plan, else `feat/<bead>` for a standalone bead; the current branch is never used. The checkout is the worktree that has the branch checked out. `--format json` prints `{"status": "ok", "subcommand": "batch list", "workflows": [{"workflow_id", "epic", "title", "branch", "checkout", "base"}]}`, with `checkout` null when there is none. An unavailable tracker exits 2 with `next: fix the tracker, then run the same gin ship command again`.
+
+`check` and `merge` take two or more `--workflow-id` values, each once, in the order the items merge. In team mode and in a workspace they exit 2 with `next: /gin:ship <id> for each workflow`. `check` writes no commit, bead, or event, and no file outside the trial worktree it removes. `merge` runs every step of `check` first, so a failure there changes nothing. The steps of `check` are:
+
+- `items`: each id is finished, as `list` reads it, or already shipped. A shipped item is `already done`: it is listed with that status and left out of every later step. Fewer than two ids exit 2 with `next: gin ship check --workflow-id <id>`, and a repeated id exits 2. An item that is neither finished nor shipped, or whose feature branch is unknown, exits 2. A feature branch that does not exist exits 2 with `next: gin ship close --workflow-id <id> --evidence <merge commit> when it was merged`, and one checked out nowhere with `next: git worktree add .planning/worktrees/<id> <branch>`. Only the first item to merge may be checked out in the main checkout, because its `base` step checks out the base there; a later one exits 2 and `next:` names the order or the commands that move it to a linked worktree. `merge` also refuses a standalone item without an actor here, as `gin ship merge` does.
+- `base`: every item resolves the same base, as `gin ship` resolves it, or `--base`. Two bases exit 2 and name each item's base.
+- `checks`: `gin ship check` of each item in its checkout, in order, under a line `item <id>: <branch> in <checkout>`, its step lines indented by two spaces. The first failed item fails the step with `cause: <id>: <step>: <cause>` and that step's `next:`. An item for which `check` offers no `merge` option fails with `next: /gin:ship <id>`.
+- `trial`: removes any `.planning/worktrees/ship-batch-trial-*` that a killed run left, then adds a detached worktree `.planning/worktrees/ship-batch-trial-<pid>` at the base. It merges each item's feature branch there, then that item's track branches that `gin ship merge` would integrate, in order, as `gin <gin@localhost>`. The detail names each merged branch and the trial tree. A conflict fails with `cause: <id>: merging <branch> conflicts in <files>; merged before it: <ids or none>`.
+- `trial checks`: one run of the pre-push verify commands in the trial worktree, recorded nowhere; their output goes to stderr. With `verify.run_at: host` the step is `skipped`, and the trial proves only that the branches merge. A failure names the trial tree.
+
+The trial worktree is removed after `trial checks`, on success and on failure, before any merge starts.
+
+`merge` then runs the steps of `gin ship merge` for each item in its checkout, in order, under the same `item` lines. The `evidence` step of each item reads `ok` with `covered by the batch trial <tree>` when `trial checks` ran, and runs nothing. The first failed step stops the batch; the merges that landed stay, and nothing is rolled back.
+
+After the steps, text output prints one line per item: `<id>: merged <commit>`, `<id>: already done`, `<id>: failed` with indented `cause:` and `next:` lines, or `<id>: not merged`. `check` prints `checked`, `failed`, `not checked`, or `already done`. `--format json` prints `{"status": "ok" | "failed", "subcommand": "batch check" | "batch merge", "steps", "items", "done"}`. `steps` holds the batch steps; each item has `workflow_id`, `branch`, `checkout`, `status`, `merge_commit`, and `steps`, its check steps then its merge steps. `done` lists the ids merged or already done. Exit 2 prints `{"status": "error", "subcommand", "cause", "next", "steps", "items"}`.
+
+Exit codes: 0 every item checked, merged, or already done; 1 a failure at `checks`, `trial`, `trial checks`, or an item's merge; 2 team mode, a workspace, a problem at `items` or `base`, bad arguments, or an unavailable tracker.
+
+A second run with the same ids goes on where the first stopped: the items merged before are `already done`, and the trial runs again from the new tip of the base.
 
 ## `review-ledger.py`
 

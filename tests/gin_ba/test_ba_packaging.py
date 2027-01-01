@@ -38,6 +38,7 @@ class BaPackagingTests(unittest.TestCase):
             "mockup": ["../capture/SKILL.md", "../capture/SKILL.md", "references/mockup-html.md",
                        "references/mockup-html.md", "../capture/SKILL.md"],
             "capture": ["references/legacy-description.md"],
+            "deliver": ["../capture/SKILL.md"],
         }
         self.assertEqual(sorted(expected), sorted(p.name for p in (BA / "src/skills").iterdir()))
         self.assertLessEqual(description_chars(BA / "src"), 1_000)
@@ -81,6 +82,27 @@ class BaPackagingTests(unittest.TestCase):
         capture = (BA / "src/skills/capture/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("gin workspace status --json", capture)
         self.assertIn("gin workspace clone <path>", capture)
+
+    def test_deliver_names_only_existing_delivery_commands(self):
+        from workflow_core import specs_cli
+
+        specs = next(a for a in specs_cli._parser()._actions if getattr(a, "choices", None))
+        delivery = specs.choices["delivery"]._subparsers._group_actions[0].choices
+        items = delivery["items"]._subparsers._group_actions[0].choices
+        text = (BA / "src/skills/deliver/SKILL.md").read_text(encoding="utf-8")
+        for word in re.findall(r"gin specs delivery items ([a-z-]+)", text):
+            with self.subTest(items=word):
+                self.assertIn(word, items)
+        for word in re.findall(r"gin specs delivery (?!items )([a-z-]+)", text):
+            with self.subTest(delivery=word):
+                self.assertIn(word, delivery)
+        self.assertGreaterEqual(len(set(re.findall(r"gin specs delivery (?:items )?[a-z-]+", text))), 7)
+
+    def test_deliver_holds_the_approval_rule(self):
+        text = (BA / "src/skills/deliver/SKILL.md").read_text(encoding="utf-8")
+        for needle in ("items approve", "--by", "explicitly approves", "Do not commit"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
 
     def test_no_code_or_agents(self):
         self.assertFalse((BA / "src/scripts").exists())

@@ -23,6 +23,7 @@ flowchart LR
    /plugin install gin-qa@gin-workflow-marketplace
    ```
    The last line is the optional [QA add-on](guides/qa.md). For Codex, Antigravity, OpenCode, or Copilot, run `install.sh`; on Windows PowerShell, see the [Windows guide](guides/windows.md) to use `install.ps1`.
+   A member of a team repository runs one bootstrap script instead of the steps above: `gin-team.ps1` in PowerShell on Windows, or `gin-team.sh` in WSL Ubuntu. It installs Python, Git, `bd`, the host CLI, Claude Code, and the plugin. See [Join it (member)](guides/team.md#join-it-member), then run `/gin:team-setup`. The lead of a team runs `gin team init`, which also writes `.claude/settings.json`.
 3. Optional: [Beads](https://github.com/gastownhall/beads) (`bd`) 1.3.4 or later for task tracking (`brew install beads` or `npm install -g @beads/bd`, then `bd init` in your repository). Without it, tasks are local Markdown files.
 4. Optional: [recommended tools](guides/recommended-tools.md) such as CodeGraph, which gives agents faster code lookup.
 

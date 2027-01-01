@@ -62,8 +62,9 @@ def literal(text: str, prefix: str) -> object:
 
 def track(bead="t.1", *, mode="independent", reason=None, cycle=1, max_cycles=3, model="sonnet",
           effort="medium", files=("a.py",), role="backend", base=None):
-    return {"id": bead, "number": 1, "title": "Track", "plan": ".planning/plans/p.md", "text": f"Track text of {bead}",
-            "files": list(files), "reads": [], "provider_role": role, "worktree": f"/w/{bead}",
+    return {"id": bead, "number": 1, "title": "Track", "plan": ".planning/plans/p.md",
+            "text_file": f"/r/.agent-workflow/runtime/execute/{bead}.md", "files": list(files), "reads": [],
+            "provider_role": role, "worktree": f"/w/{bead}",
             "branch": "feat/topic", "developer": {"model": model, "effort": effort, "actor": f"developer:claude:{bead}"},
             "review": {"mode": mode, "reason": reason, "model": model, "effort": effort,
                        "actor": "reviewer:claude:session-1", "cycle": cycle, "base": base},
@@ -88,7 +89,10 @@ FINDING = {"id": "F1", "severity": "IMPORTANT", "summary": "missing check", "loc
 
 
 def run(tracks, responses, *, parallel=False):
-    args = {"workflow_id": "wf-1", "epic": "ep", "parallel": parallel, "tracks": tracks}
+    return run_raw({"workflow_id": "wf-1", "epic": "ep", "parallel": parallel, "tracks": tracks}, responses)
+
+
+def run_raw(args, responses):
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "runner.cjs"
         runner.write_text(RUNNER, encoding="utf-8")
@@ -170,6 +174,17 @@ class BehaviourTests(unittest.TestCase):
         self.assertIn("--actor reviewer:claude:session-1", review_prompt)
         self.assertIn("gin rules --files $(git diff --name-only aaa0000..HEAD)", review_prompt)
         self.assertIn("/w/t.1", out["calls"][0]["prompt"])
+        self.assertIn("Track text: read the file /r/.agent-workflow/runtime/execute/t.1.md.", out["calls"][0]["prompt"])
+        self.assertIn("Requirement: the track text in /r/.agent-workflow/runtime/execute/t.1.md.", review_prompt)
+
+    def test_bad_input_throws(self):
+        whole = track()
+        whole["text"] = whole.pop("text_file")  # a track of the whole prepare JSON, not of its args
+        for args in ({"workflow_id": "wf-1", "epic": "ep", "parallel": False, "tracks": [whole]},
+                     {"workflow_id": "wf-1", "tracks": {}}, None):
+            with self.subTest(args=args):
+                with self.assertRaisesRegex(AssertionError, "run-tracks needs the args of gin execute prepare"):
+                    run_raw(args, {})
 
     def test_resumed_track_reviews_from_the_recorded_base(self):
         out = run([track(base="bbb0000")], {"t.1 develop": [dev()], "t.1 review 1": [rev()]})

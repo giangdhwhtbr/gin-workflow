@@ -26,6 +26,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("codeowners", parents=[common]).add_argument("--check", action="store_true")
     item = sub.add_parser("hooks", parents=[common])
     item.add_argument("--all-repos", action="store_true")
+    sub.add_parser("join", parents=[common])
     sub.add_parser("whoami", parents=[common])
     item = sub.add_parser("check", parents=[common])
     item.add_argument("url")
@@ -127,7 +128,7 @@ def _run(args: argparse.Namespace) -> int:
                         for item in row.get("unchanged", []):
                             text_lines.append(f"{p}: unchanged {item}")
                         for item in row.get("skipped", []):
-                            text_lines.append(f"{p}: skipped {item} (no marker; --force overwrites)")
+                            text_lines.append(f"{p}: skipped {item} ({row.get('reasons', {}).get(item, 'no marker; --force overwrites')})")
                         if "note" in row:
                             text_lines.append(f"{p}: note: {row['note']}")
                 if gap:
@@ -142,7 +143,8 @@ def _run(args: argparse.Namespace) -> int:
             result = team_init.init(root, team, config, ci=args.ci, force=args.force)
             lines = [f"wrote {item}" for item in result["written"]]
             lines += [f"unchanged {item}" for item in result["unchanged"]]
-            lines += [f"skipped {item} (no marker; --force overwrites)" for item in result["skipped"]]
+            lines += [f"skipped {item} ({result['reasons'].get(item, 'no marker; --force overwrites')})"
+                      for item in result["skipped"]]
             gap = team_init.gate_policy_gap(team)
             if gap:
                 lines.append(f"warning: gates without a role policy: {', '.join(gap)} (set team.approvals.<gate>, "
@@ -207,6 +209,17 @@ def _run(args: argparse.Namespace) -> int:
         text = team_init.codeowners(team, config)
         _emit({"path": team_init.codeowners_path(team), "text": text}, args.format, text.rstrip("\n"))
         return 0
+    if args.command == "join":
+        from . import team_join
+
+        result = team_join.join(root, team, config)
+        if result["steps"]:
+            text = "\n".join(f"{number}. {step['action']}" for number, step in enumerate(result["steps"], 1))
+        else:
+            member = team.member(result["member"])
+            text = f"joined: {member.email} ({', '.join(member.roles)}); nothing left to do"
+        _emit(result, args.format, text)
+        return 1 if result["steps"] else 0
     if args.command == "check-plan":
         findings = (team_core.check_lane_plan(team, args.plan, root) if team_core.plan_lane(args.plan)
                     else team_core.check_plan(team, args.plan))

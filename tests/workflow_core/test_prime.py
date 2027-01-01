@@ -395,6 +395,15 @@ class BeadsLinesTests(PrimeCase):
         ]
         self.assertEqual(["t-2: keep the old flag?"], prime.open_questions(comments))
 
+    def test_open_questions_lists_spec_questions_apart(self):
+        comments = [
+            {"text": "[gin question] spec-1: which port?", "created_at": "2026-11-01T00:00:00Z"},
+            {"text": "[gin question] spec-2: keep the flag?", "created_at": "2026-11-01T00:00:01Z"},
+            {"text": "[gin answer] spec-1: 8080", "created_at": "2026-11-02T00:00:00Z"},
+        ]
+        self.assertEqual(["spec-2: keep the flag?"], prime.open_questions(comments))
+        self.assertEqual(["spec-1: which port?", "spec-2: keep the flag?"], prime.open_questions(comments[:2]))
+
     def comment_calls(self, **answers):
         calls = []
 
@@ -557,6 +566,14 @@ class BeadsLinesTests(PrimeCase):
         with mock.patch("workflow_core.team.require_member"), mock.patch("workflow_core.team_beads.ready", return_value=[]), \
                 mock.patch("workflow_core.team_pending.pending", return_value=[]):
             self.assertIn("Review cycles: t-1 1/2", self.cards())
+
+    def test_a_markdown_project_lists_the_ready_tracks_of_its_epic(self):
+        from workflow_core import task_markdown
+        epic = task_markdown.query(self.root, ["create", "--type", "epic", "E"])["id"]
+        track = task_markdown.query(self.root, ["create", "A", "--parent", epic])["id"]
+        self.add("orchestration.ready", "wf-1", {"epic": epic, "evidence": "plan.md"})
+        out = self.prime("--workflow-id", "wf-1")[1]
+        self.assertIn(f"Ready tracks:\n  - {track} A\n", out)
 
     def test_a_markdown_project_has_no_memories_section(self):
         out = self.prime("--workflow-id", "wf-1")[1]

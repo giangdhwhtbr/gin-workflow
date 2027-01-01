@@ -186,6 +186,18 @@ An export of one capability keeps only the revisions that touch it, its actors, 
 
 A file that holds a diagram embeds the vendored Mermaid 11.4.1 library, so it draws and prints its diagrams offline; a file without a diagram embeds nothing and does not grow. A missing vendored file stops the export with an error that names its path. The export does not lint, so run `specs lint` first. A local image it cannot find, one outside the repository, or a file that is not an image shows as its alt text, and the command exits 1 naming it. The cover, logo, customer, and section order come from the templates `srs.html` and `srs-capability.html`; see [SRS export templates](customizing-templates.md#srs-export-templates).
 
+## Delivering to a customer
+
+`gin specs delivery` builds a document for a customer from the living specs, with the internal detail left out and every text in the customer's languages. The [`delivery`](../reference/config.md#delivery) config section sets the languages (the first is the source language), what to exclude, and what to strip. The commands read the committed tip of `main` (else `master`), or `--ref`, never the working tree, and run in this order:
+
+1. `collect` lists the units a customer may see: each purpose, requirement, use case, diagram, and screen. It exits 1 on a leak (a bead id, `TQ-<n>`, an `Epic:` line, a code citation, an email, or a `leak_patterns` match); fix the spec, not the delivery.
+2. `items set`, `items check`, and `items list` manage the items kept under `artifacts.delivery` (default `docs/delivery`): a translation of each text, an annotation of each screen (numbered boxes over its `Screenshot:` image), a link from a screen to its use case, and a diagram in each language. An item is `draft`, `approved`, or `stale` once its unit changes.
+3. `review` writes a read-only page of the items for a person to read.
+4. `items approve <id>... --by <name>` approves items. Only an approved item with an unchanged source is shown; a text with none shows the source text marked `not translated`.
+5. `render` writes `delivery.html` with every language and a switch, and `--decks` adds one `deck-<lang>.pptx` per language (it needs `python3 -m pip install python-pptx`). `release` runs all the checks and records `releases/<NNN>.json`, which the revision history of the page lists.
+
+The `/gin-ba:deliver` skill runs this sequence with the BA; it approves only on the BA's explicit word. See the [BA guide](ba.md#build-a-delivery) and [`gin specs`](../reference/cli.md#gin-specs).
+
 ## Explaining a capability
 
 `/gin:explain <capability>` writes one interactive page about a capability. The agent reads its spec, diagrams, and dated folders, writes a short summary that cites REQ-IDs, and runs `gin specs explain <capability> --narrative <file>`. The page is `<explain>/<capability>/<capability>.html`, where `<explain>` is `artifacts.explain` (default `.agent-workflow/runtime/explain`); `gin setup` ignores that default folder, so the page is never committed, and each run overwrites it. `/gin:explain <capability> --legacy` writes one page per frozen workspace app instead, from the code of that app. Run the command alone to get the page without the summary.
