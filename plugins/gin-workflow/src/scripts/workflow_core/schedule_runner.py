@@ -190,9 +190,10 @@ def tick(root: Path, permissions: str = "auto") -> int:
         return _locked_tick(root, permissions)
 
 
-def _show(root: Path) -> tuple[schedule.Snapshot, schedule.Show]:
-    # the reads of `gin schedule show`: detail only for the queued epics
-    shot = schedule_cli.snapshot(root, lambda row: schedule_cli._needs_detail(SimpleNamespace(command="show"), row))
+def _show(root: Path, stepped: str | None = None) -> tuple[schedule.Snapshot, schedule.Show]:
+    # the reads of `gin schedule show`: detail only for the queued epics, and for the item a step just ran
+    shot = schedule_cli.snapshot(root, lambda row: row["id"] == stepped
+                                 or schedule_cli._needs_detail(SimpleNamespace(command="show"), row))
     return shot, schedule.show(shot)
 
 
@@ -229,9 +230,11 @@ def _locked_tick(root: Path, permissions: str) -> int:
     if step is None:
         step = _run_step(main, claude, permissions, item.id, f"/gin:execute --scheduled {target}")
     state["resume"] = None
-    shot, shown = _show(root)
+    shot, shown = _show(root, item.id)
     if item.id not in {entry.id for entry in shown.order}:
-        outcome = "finished" if item.id in {entry.id for entry in shown.finished} else "blocked"
+        # the step removes a finished item from the queue itself, so `shown.finished` no longer has it
+        blocked = schedule.BLOCKED in schedule._labels(shot.beads.get(item.id, {}))
+        outcome = "finished" if not blocked and schedule.is_finished(shot, item.id) else "blocked"
     else:
         outcome = "usage_limit" if step.stream.usage_limit else "failed"
     if step.stream.usage_limit:

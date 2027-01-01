@@ -311,6 +311,13 @@ def _stale_reason(snapshot: Snapshot, bead: str) -> str | None:
     return None
 
 
+def is_finished(snapshot: Snapshot, bead: str) -> bool:
+    """A closed bead, or an epic whose track selection has nothing open, queued or not."""
+    row = snapshot.beads.get(bead, {})
+    selection = snapshot.selections.get(bead) if _is_epic(row) else None
+    return row.get("status") == "closed" or (selection is not None and not selection.open)
+
+
 def show(snapshot: Snapshot) -> Show:
     finished: list[Item] = []
     stale: list[Item] = []
@@ -318,8 +325,7 @@ def show(snapshot: Snapshot) -> Show:
     for bead, row in snapshot.beads.items():
         if QUEUED not in _labels(row):
             continue
-        selection = snapshot.selections.get(bead) if _is_epic(row) else None
-        if row.get("status") == "closed" or (selection is not None and not selection.open):
+        if is_finished(snapshot, bead):
             finished.append(_item(snapshot, bead, "finished"))
         elif reason := _stale_reason(snapshot, bead):
             stale.append(_item(snapshot, bead, reason))

@@ -14,13 +14,14 @@ import sys
 import tempfile
 import threading
 import time
+from typing import NamedTuple
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "plugins/gin-workflow/src/scripts"))
 
-from workflow_core import executable_resolver, schedule, schedule_cli, schedule_runner, tasks  # noqa: E402
+from workflow_core import execute, executable_resolver, schedule, schedule_cli, schedule_runner, tasks  # noqa: E402
 
 FIXTURES = ROOT / "tests/fixtures/schedule_runner"
 SESSION = "11111111-2222-3333-4444-555555555555"
@@ -77,6 +78,12 @@ def item(bead: str, workflow_id: str | None = None) -> schedule.Item:
     return schedule.Item(bead, f"Title {bead}", "epic" if workflow_id else "bead", workflow_id, 2, "queued", None, ())
 
 
+class Shot(NamedTuple):
+    order: list
+    finished: list
+    beads: dict = {}
+
+
 class Queue:
     """A scripted `gin schedule show`: each snapshot takes the next `(order, finished)` state, the last repeats."""
 
@@ -89,12 +96,15 @@ class Queue:
     def snapshot(self, root, *args, **options):
         state = self.states[min(self.reads, len(self.states) - 1)]
         self.reads += 1
-        return state
+        return Shot(*state)
 
     def show(self, shot) -> schedule.Show:
-        order, finished = shot
+        order, finished = shot.order, shot.finished
         as_item = lambda entry: entry if isinstance(entry, schedule.Item) else item(entry)  # noqa: E731
         return schedule.Show([as_item(e) for e in order], [as_item(e) for e in finished], [], [])
+
+    def is_finished(self, shot, bead):
+        return bead in [entry.id if isinstance(entry, schedule.Item) else entry for entry in shot.finished]
 
     def remove(self, root, shot, ids):
         self.removed += list(ids)
@@ -111,6 +121,7 @@ class Queue:
     def patched(self):
         with mock.patch.object(schedule_cli, "snapshot", self.snapshot), \
                 mock.patch.object(schedule, "show", self.show), \
+                mock.patch.object(schedule, "is_finished", self.is_finished), \
                 mock.patch.object(schedule_cli, "_remove", self.remove), \
                 mock.patch.object(schedule_cli, "_block", self.block):
             yield
@@ -219,6 +230,52 @@ class Tick(unittest.TestCase):
         queue = Queue(([], ["a", "b"]))
         self.assertEqual(self.tick(queue)[:2], (0, "removed a\nremoved b\nidle: nothing to run\n"))
         self.assertEqual((queue.removed, self.fake.calls()), (["a", "b"], []))
+
+    def outcome_after_step(self, kind: str, *, status="open", labels=(), open_tracks=()) -> tuple[str, str, list]:
+        """One tick over real snapshots: `x` is queued before the step, and has `status` and `labels` after it. As in
+        `schedule_cli.snapshot`, an epic has gates and a selection only when it is open and `detailed` accepts it."""
+        detail: list[bool] = []
+
+        def snapshot(root, detailed):
+            after = bool(detail)
+            row = {"id": "x", "title": "X", "issue_type": kind, "description": "work",
+                   "status": status if after else "open", "labels": list(labels if after else [schedule.QUEUED])}
+            detail.append(detailed(row))
+            gates, selections = {}, {}
+            if kind == "epic" and row["status"] != "closed" and detail[-1]:
+                tracks = tuple(open_tracks) if after else ("t",)
+                gates["x"] = schedule.Gates("wf-x", True, True, True)
+                selections["x"] = execute.Selection("wf-x", "x", tracks, tracks, (), None, None, None)
+            return schedule.Snapshot({"x": row}, gates, selections, {}, frozenset() if kind == "epic" else
+                                     frozenset({"x"}), None)
+
+        out = io.StringIO()
+        with mock.patch.object(schedule_cli, "snapshot", snapshot), contextlib.redirect_stdout(out):
+            self.assertEqual(schedule_runner.tick(self.root), 0)
+        return self.state()["last_step"]["outcome"], out.getvalue(), detail
+
+    def test_a_step_that_removed_its_epic_with_no_open_track_is_finished(self):
+        outcome, out, detail = self.outcome_after_step("epic")
+        self.assertEqual(outcome, "finished")
+        self.assertRegex(out, r"^step x: finished \(log .*-x\.log\)\n$")
+        self.assertEqual(detail, [True, True])  # the unqueued epic is still read in detail after its step
+
+    def test_a_step_that_removed_its_closed_bead_is_finished(self):
+        outcome, out, _ = self.outcome_after_step("task", status="closed")
+        self.assertEqual(outcome, "finished")
+        self.assertRegex(out, r"^step x: finished ")
+
+    def test_an_item_labelled_blocked_is_blocked_even_with_nothing_open(self):
+        for kind, status in (("epic", "open"), ("task", "closed")):
+            with self.subTest(kind):
+                outcome, out, _ = self.outcome_after_step(kind, status=status, labels=(schedule.BLOCKED,))
+                self.assertEqual(outcome, "blocked")
+                self.assertRegex(out, r"^step x: blocked ")
+
+    def test_an_item_removed_with_work_still_open_is_blocked(self):
+        for kind, open_tracks in (("epic", ("t",)), ("task", ())):
+            with self.subTest(kind):
+                self.assertEqual(self.outcome_after_step(kind, open_tracks=open_tracks)[0], "blocked")
 
     def test_one_step_per_tick_for_the_first_item(self):
         queue = Queue(([item("a", "wf-a"), "b"], []), (["b"], ["a"]), (["b"], ["a"]), ([], ["a", "b"]))
@@ -446,7 +503,7 @@ class Tick(unittest.TestCase):
             if Path(root) == self.root:
                 inside.set()
                 go.wait(10)
-            return ([], [])
+            return Shot([], [])
 
         out = io.StringIO()
         results: list[int] = []
