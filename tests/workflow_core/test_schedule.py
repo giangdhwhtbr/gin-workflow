@@ -302,6 +302,25 @@ class ShowTests(unittest.TestCase):
         shown = schedule.show(snap(rows, gates={"e": READY}, selections={"e": sel("e")}))
         self.assertEqual(["e"], ids(shown.finished))
 
+    def show_after_selection_error(self, *children):
+        """`show` of a queued epic `e` whose selection has no open track and an error."""
+        rows = [row("e", epic=True, labels=(QUEUED,)), *children]
+        return schedule.show(snap(rows, gates={"e": READY},
+                                  selections={"e": sel("e", lane_problem="unreadable")}))
+
+    def test_show_lists_an_epic_with_a_selection_error_and_an_open_child_as_stale(self):
+        for status, labels in (("open", ("track:a",)), ("in_progress", ("track:a",)), ("open", ())):  # () is a bug
+            with self.subTest(status=status, labels=labels):
+                shown = self.show_after_selection_error(row("t", status=status, labels=labels, parent="e"))
+                self.assertEqual([("e", "unreadable")], [(item.id, item.reason) for item in shown.stale])
+                self.assertEqual([], shown.finished)
+
+    def test_show_lists_an_epic_with_a_selection_error_and_no_open_work_as_finished(self):
+        shown = self.show_after_selection_error(row("t", status="closed", labels=("track:a",), parent="e"),
+                                                row("p", labels=("prep",), parent="e"))
+        self.assertEqual(["e"], ids(shown.finished))
+        self.assertEqual([], shown.stale)
+
 
 class GoalTests(unittest.TestCase):
     def test_goal_line_names_each_item_with_its_workflow_id(self):

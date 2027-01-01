@@ -258,7 +258,7 @@ class Tick(unittest.TestCase):
         for child in ("open", "in_progress"):
             with self.subTest(child):
                 self.assertEqual(self.tick_over_a_failed_read("closed", child),
-                                 ("idle: nothing to run\n", "warning: x stays queued: unreadable\n", []))
+                                 ("idle: nothing to run\n", "", []))
 
     def test_a_queued_epic_with_a_selection_error_and_every_child_closed_is_removed(self):
         self.assertEqual(self.tick_over_a_failed_read("closed", "closed"),

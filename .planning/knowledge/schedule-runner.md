@@ -135,13 +135,13 @@ Both bugs were fixed on `feat/scheduled-runs-without-an-open` after the manual r
 - `gin-workflow-schedule-runner.5` (`3febab9b`, `b952130b`): an item that its own step removed from the queue is recorded as `finished`. A tick still prints no `removed <id>` for it.
 - `gin-workflow-schedule-runner.6` (`8c63495b`): SIGINT, SIGTERM, or SIGHUP to the tick stops the step's process group before the lock is freed.
 
-`gin-workflow-sf5s` is open: `gin schedule show` lists an unfinished epic as `finished` when its track read fails. A tick keeps such an epic in the queue while it has an open child without the `prep` label.
+A later fix, `gin-workflow-sf5s`, covers an epic whose track read fails while it has an open child that is not a prep bead. `gin schedule show` lists it under `stale` with the error as its reason. A tick keeps it in the queue.
 
 ## Decisions and lessons
 
 These hold for later changes to the runner.
 - `locking.file_lock` reads its default timeout at call time, so `timeout=None` means `LOCK_TIMEOUT`. A default of `timeout=LOCK_TIMEOUT` is fixed at definition and breaks the tests that patch `locking.LOCK_TIMEOUT`.
-- A `Selection` with an empty `open` does not prove that an epic is finished. `schedule_cli.snapshot` stores the same shape, with the error in `lane_problem`, when `execute.selection` raises. In team mode an epic with every track closed looks the same, so `_is_finished` in `schedule_runner.py` checks the children.
+- A `Selection` with an empty `open` does not prove that an epic is finished. `schedule_cli.snapshot` stores the same shape, with the error in `lane_problem`, when `execute.selection` raises. In team mode an epic with every track closed looks the same, so `schedule.is_finished` checks the children when the selection has an error.
 - `_Interrupts` in `schedule_runner.py` holds a signal in a handler while `subprocess.Popen` runs. `pthread_sigmask` would not work: the child inherits the blocked mask and would not receive the later SIGTERM, while `exec` resets caught signals.
 - SIGKILL of a tick still leaves its step running.
 

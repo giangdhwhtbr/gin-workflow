@@ -10,6 +10,7 @@ from typing import Any, Mapping, Sequence
 
 from . import execute, team_beads, team_pending
 from .goal import HUMAN_GATE
+from .prep import tracks_of
 
 QUEUED = "schedule:queued"
 BLOCKED = "schedule:blocked"
@@ -312,10 +313,16 @@ def _stale_reason(snapshot: Snapshot, bead: str) -> str | None:
 
 
 def is_finished(snapshot: Snapshot, bead: str) -> bool:
-    """A closed bead, or an epic whose track selection has nothing open, queued or not."""
+    """A closed bead, or an epic whose track selection has nothing open, queued or not. A selection with an error
+    names no open track, so then every child that is not prep must be closed."""
     row = snapshot.beads.get(bead, {})
+    if row.get("status") == "closed":
+        return True
     selection = snapshot.selections.get(bead) if _is_epic(row) else None
-    return row.get("status") == "closed" or (selection is not None and not selection.open)
+    if selection is None or selection.open:
+        return False
+    children = [child for child in snapshot.beads.values() if child.get("parent") == bead]
+    return not selection.lane_problem or all(child.get("status") == "closed" for child in tracks_of(children))
 
 
 def show(snapshot: Snapshot) -> Show:

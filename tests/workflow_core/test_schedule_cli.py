@@ -366,6 +366,17 @@ class OnBeads(unittest.TestCase):
         found = [item for item in json.loads(out)["needs_you"] if item["id"] == self.epic]
         self.assertEqual([item["reason"] for item in found], ["no lane could be chosen"])
 
+    def test_show_keeps_a_queued_epic_stale_when_its_selection_read_fails(self):
+        self.assertEqual(run(self.root, "add", self.epic)[0], 0)
+        error = execute.PrepareError("tracker read failed", 1)
+        with mock.patch.object(execute, "selection", side_effect=error):
+            code, out, _ = run(self.root, "show", "--format", "json")
+        self.assertEqual(code, 0)
+        shown = json.loads(out)
+        self.assertEqual([(item["id"], item["reason"]) for item in shown["stale"]],
+                         [(self.epic, "tracker read failed")])
+        self.assertEqual(shown["finished"], [])
+
     def folder(self) -> Path:
         return self.root / ".agent-workflow/runtime/schedule"
 
