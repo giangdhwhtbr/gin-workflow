@@ -22,4 +22,5 @@ Read-only: this ends with a report.
 4. Report open gate waivers (gates shown as `waived(<reason>)` by `gin state`) and check their follow-up tasks with `gin task show`, so that they do not become a habit.
 5. With Beads, for each open epic in the report, list each `[gin question] <track>:` comment (`gin task comments <epic> --json`) that has no newer `[gin answer] <track>:` comment, with its date and text, as open questions for the BA. The markdown backend has no comments.
 6. Label worker and worktree details as derived runtime metadata, never authoritative state.
-7. Return the report. Never mutate state or chain into another stage.
+7. Schedule suggestion: on `claude` with Beads, run `gin schedule list --format json`. When `unattended` has items, name them and suggest `/gin:schedule`, which queues and runs them. When `queued` has items, name them and suggest `gin schedule goal`, which prints the line that resumes them. With neither, suggest nothing; when the command fails, say so in one line and go on. Only suggest: never queue or start an item here.
+8. Return the report. Never mutate state or chain into another stage.

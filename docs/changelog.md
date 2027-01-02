@@ -13,6 +13,7 @@ This page lists what changed in each release of gin-workflow and its add-ons (gi
 
 - `gin specs delivery` builds a customer document from the living specs on `main`: `collect` lists the units and stops on an internal detail that would leak, `items` keeps reviewed translations, screenshot annotations, links, and diagrams, `review` writes a page to read them, `render` writes `delivery.html` in every language (and `--decks` a slide deck per language), and `release` records a numbered revision. A translation is shown only once a person approved it. See [Delivering to a customer](guides/sdd.md#delivering-to-a-customer), the [`delivery`](reference/config.md#delivery) config, and the [delivery templates](guides/customizing-templates.md#delivery-templates).
 - `/gin-ba:deliver <capability|--all> [--lang L]` drafts the items and runs the sequence with the BA; it approves only on the BA's explicit word and never edits a spec or commits. See [BA](guides/ba.md#build-a-delivery).
+- `/gin:ship` and `/gin:progress` name the items that can run unattended and suggest `/gin:schedule`, or `gin schedule goal` for items already queued. They do so on Claude Code with Beads, and they start nothing.
 
 ## [3.6.2] - 2026-12-18
 

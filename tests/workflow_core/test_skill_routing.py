@@ -507,6 +507,16 @@ def line_with(text: str, *needles: str) -> str:
     return next((line for line in text.splitlines() if all(n in line for n in needles)), "")
 
 
+class ScheduleSuggestionTests(unittest.TestCase):
+    def test_ship_and_progress_suggest_the_schedule_and_start_nothing(self):
+        for skill in ("ship", "progress"):
+            with self.subTest(skill=skill):
+                line = line_with(read(f"skills/{skill}/SKILL.md"), "gin schedule list --format json")
+                for needle in ("`claude` with Beads", "`unattended`", "`/gin:schedule`", "`queued`",
+                               "`gin schedule goal`", "never queue or start"):
+                    self.assertIn(needle, line)
+
+
 class BatchDiscussTests(unittest.TestCase):
     def test_batch_discuss_calls_prepare_workflow_and_close_in_order(self):
         text = read("skills/batch-discuss/SKILL.md")
